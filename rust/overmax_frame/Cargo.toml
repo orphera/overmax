@@ -16,5 +16,4 @@ name = "overmax_frame"
 path = "src/lib.rs"
 
 [dependencies]
-overmax-core = { path = "../overmax_core" }
 overmax_cv = { path = "../overmax_cv" }

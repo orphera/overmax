@@ -44,9 +44,10 @@ overmax_core / overmax_cv   공통 타입 · CV 알고리즘
 | `overmax_runtime::auto_upload` | `AutoUploadScheduler` | 자동 업로드 대기·발사 판단 (시간은 호출자가 주입) |
 | `overmax_data::config` | `varchive_account`, `steam_session`, `settings_writer` | 계정 설정 조회, Steam 로그인 사용자, 설정 디바운스 저장 |
 | `overmax_data::RecordManager` | `try_handle_verified_play`, `try_upsert`, `try_delete` | 저장 실패(`Err`)와 변경 없음(`Ok(false)`)을 구분하는 기록 API |
-| `overmax_frame` | `CapturedFrame`, `ImageView`, `ImageRegion`, `RoiRect`, `RawRoiRect`, `WindowRect`, `WindowSnapshot`, `crop_roi`, `region_mean_bgr`, `compute_pixel_checksum`, `make_thumbnail`, `thumbnail_changed`, `mean_abs_diff`, `AtlasSlot`, `ATLAS_SLOTS`, `ATLAS_WIDTH`/`ATLAS_HEIGHT`/`ATLAS_SLOT_COUNT`, `build_virtual_atlas` | 캡처와 감지가 공유하는 프레임·사각형·창 기하 타입, GPU 아틀라스 슬롯 표 |
+| `overmax_frame` | `CapturedFrame`, `ImageView`, `ImageRegion`, `RoiRect`, `RawRoiRect`, `WindowRect`, `WindowSnapshot`, `crop_roi`, `region_mean_bgr`, `compute_pixel_checksum`, `make_thumbnail`, `thumbnail_changed`, `mean_abs_diff`, `AtlasLayout`, `AtlasCopy`, `build_atlas` | 캡처와 감지가 공유하는 프레임·사각형·창 기하 타입, 범용 아틀라스 레이아웃 |
 | `overmax_detect` | `DetectionPipeline<J>`, `DetectionOutput`, `SleepHint`, `JacketMatchStatus`, `JacketIndex`, `JacketHit` | 감지 파이프라인과 자켓 인덱스 경계 (§3.3) |
 | `overmax_detect` | `RoiManager`, `GlobalRoiConfig`, `SceneRoiConfig`, `AtlasTranslator` | ROI 표와 아틀라스 좌표 해석 |
+| `overmax_detect` | `AtlasSlot`, `ATLAS_SLOTS`, `ATLAS_WIDTH`/`ATLAS_HEIGHT`/`ATLAS_SLOT_COUNT`, `atlas_layout_for_side`, `build_virtual_atlas`, `build_virtual_atlas_for_side`, `result_panel_right_dx` | DJMAX GPU 아틀라스 슬롯 표와, 캡처·가상 아틀라스에 넘길 `AtlasLayout` 생성 |
 | `overmax_detect` | `detect_static_scene`, `check_open_match_badge`, `detect_freestyle_result_colorbar_match`, `detect_button_mode`, `detect_difficulty`, `detect_max_combo`, `MIN_VALID_RATE`, `templates::*` | 단일 프레임 판독 함수 (도구·테스트용) |
 | `overmax_detect` | `RuntimeTelemetry`, `PipelineStatsCollector`, `PipelineTelemetrySnapshot`, `DetectionDeliveryTelemetry`, `TimingAggregator`, `format_duration_us`, `current_timestamp_str` | 감지·전달 텔레메트리 |
 | `overmax_capture` | `CaptureEngine`, `CaptureErrorAction`, `AdaptiveCaptureEngine`, `PreferredCaptureEngine` (Windows), `hdr_pipeline` (Windows) | 화면 캡처 엔진 |
@@ -169,8 +170,8 @@ overmax-capture = { git = "https://github.com/orphera/overmax", package = "overm
 | 크레이트 | 용도 | 플랫폼 | DJMAX 의존 | 재사용 |
 |:---|:---|:---|:---|:---|
 | `overmax_cv` | 이미지 해시(aHash/dHash/pHash), HOG, 그리드 히스토그램, 이진화, 비트마스크 문자 템플릿 매칭 | 전체 (순수 Rust, 외부 의존 없음) | 없음 | ✅ 그대로 사용 가능 |
-| `overmax-frame` | BGRA 프레임 버퍼, ROI 사각형·크롭 뷰, 썸네일 변화 감지, 픽셀 체크섬, 창 기하 타입 | 전체 | `atlas_layout` (DJMAX ROI 46개 슬롯 표, `overmax-core::SceneType` 사용)만 해당 | ✅ 아틀라스 항목 제외하고 사용 |
-| `overmax-capture` | 게임 창 추적 + 저부하 화면 캡처 (Windows: DXGI/WGC/GDI 적응형, HDR→SDR 복원 / Linux: XComposite·MIT-SHM, XDG Portal) | Windows, Linux | GPU 아틀라스 모드(`set_enable_gpu_atlas`, 기본 꺼짐)만 해당 | ✅ 아틀라스 모드를 끈 채로 사용 |
+| `overmax-frame` | BGRA 프레임 버퍼, ROI 사각형·크롭 뷰, 썸네일 변화 감지, 픽셀 체크섬, 창 기하 타입 | 전체 | 없음 (DJMAX 슬롯 표는 `overmax-detect`에 있음) | ✅ 그대로 사용 가능 |
+| `overmax-capture` | 게임 창 추적 + 저부하 화면 캡처 (Windows: DXGI/WGC/GDI 적응형, HDR→SDR 복원 / Linux: XComposite·MIT-SHM, XDG Portal) | Windows, Linux | 없음 (GPU 아틀라스 모드는 호출자가 `set_atlas_layout`으로 넘긴 범용 `AtlasLayout`대로 복사) | ✅ 그대로 사용 가능 |
 | `overmax-core` | 게임 상태·기록 도메인 타입 | 전체 | 전부 | ❌ 앱 전용 (`publish = false`) |
 | `overmax-detect` | DJMAX 화면 판독 파이프라인 | 전체 | 전부 | ❌ 앱 전용 |
 | `overmax-engine` | 캡처+판독 워커 | Windows, Linux | 전부 | ❌ 앱 전용 |
@@ -179,4 +180,4 @@ overmax-capture = { git = "https://github.com/orphera/overmax", package = "overm
 | `overmax-app` | egui 오버레이 앱 | Windows, Linux | 전부 | ❌ 앱 전용 |
 
 - 재사용 크레이트의 API도 `0.x`이며 버전 보장이 없다. 외부에서 쓸 때는 `rev = "<커밋>"`으로 고정한다.
-- 각 재사용 크레이트의 범위와 DJMAX 전용 항목은 해당 `lib.rs`의 크레이트 문서(`cargo doc -p <크레이트> --open`)에 적혀 있다.
+- 각 재사용 크레이트의 범위는 해당 `lib.rs`의 크레이트 문서(`cargo doc -p <크레이트> --open`)에 적혀 있다. 재사용 크레이트는 `overmax-core`를 포함한 앱 전용 크레이트에 의존하지 않는다.

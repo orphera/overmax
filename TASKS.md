@@ -258,7 +258,8 @@ Overmax 활성 작업 목록 및 마일스톤 로드맵입니다.
   - [x] 재사용 후보(`overmax_cv` / `overmax-frame` / `overmax-capture`) 크레이트 문서(`//!`)와 doctest
   - [x] Cargo 메타데이터(`description`/`keywords`/`categories`/`repository`), 앱 전용 크레이트 `publish = false`
   - [x] 재사용 가능한 크레이트 표 ([module-contracts.md §6](docs/guides/module-contracts.md#6-재사용-가능한-크레이트))
-  - [ ] DJMAX 전용 코드 경계 분리: `overmax-frame`의 `atlas_layout`(→ `overmax-core` 의존)과 capture의 GPU 아틀라스 모드를 이동하거나 feature 뒤로
+  - [x] DJMAX 전용 코드 경계 분리: 슬롯 표(`atlas_layout`)를 `overmax-detect`로 이동, capture는 범용 `AtlasLayout`대로 복사, `overmax-frame`의 `overmax-core` 의존 제거 ([계획](docs/plans/2026-12-05-djmax-boundary-plan.md))
+  - [ ] 경계 분리 후 실제 게임에서 아틀라스 캡처 확인 (SDR/HDR, 1080p·비-1080p, 캡처 지연)
   - [ ] 재사용 크레이트별 `examples/` (예: capture "창 제목으로 1프레임 캡처해 PNG 저장", cv "이미지 해시 비교")
 - [ ] **13.5 [orphera/overmax#46](https://github.com/orphera/overmax/issues/46) 기어가 오른쪽일 때 오픈매치 결과창 수집**
   - 원인: 기어가 오른쪽이면 내 결과 패널이 오른쪽에 뜨는데(2인 +980px, 1인·3인 이상 +1180px, 1080p 기준) ROI가 왼쪽 고정이라 수집을 놓치고, 2인에서는 왼쪽 상대 패널을 내 기록으로 읽을 수 있었음

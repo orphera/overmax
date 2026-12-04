@@ -1,10 +1,10 @@
 //! `frame::atlas_layout` 슬롯 표와 detector의 ROI 설정·아틀라스 해석이 맞물리는지 확인하는 테스트.
 //! (슬롯 표는 frame에 있지만, 이 검사들은 detector 타입이 필요해 detector 쪽에 둔다.)
 
+use crate::atlas_layout::*;
 use crate::roi_config::GlobalRoiConfig;
 use overmax_core::{Difficulty, SceneType};
 use overmax_frame::CapturedFrame;
-use overmax_frame::*;
 
 #[test]
 fn test_src_rect_matches_global_roi_config() {

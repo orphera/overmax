@@ -1,6 +1,10 @@
-use crate::RawRoiRect;
-use crate::{AtlasCopy, AtlasLayout, CapturedFrame};
+//! DJMAX RESPECT V 전용 GPU 아틀라스 슬롯 표.
+//!
+//! 1080p 화면의 판독 ROI를 512×512 아틀라스에 배치한 고정 표와, 이를 범용
+//! [`AtlasLayout`]으로 바꿔 캡처·가상 아틀라스에 넘기는 함수들이다.
+
 use overmax_core::{PanelSide, SceneType};
+use overmax_frame::{AtlasCopy, AtlasLayout, CapturedFrame, RawRoiRect};
 
 /// GPU 아틀라스 텍스처 규격 (512x512 RGBA8, 1 MB)
 pub const ATLAS_WIDTH: u32 = 512;
@@ -910,7 +914,7 @@ pub fn build_virtual_atlas(frame: &CapturedFrame) -> CapturedFrame {
 
 /// 캡처가 `side` 쪽 결과창 패널을 복사할 때와 같은 가상 아틀라스를 만든다.
 pub fn build_virtual_atlas_for_side(frame: &CapturedFrame, side: PanelSide) -> CapturedFrame {
-    crate::build_atlas(frame, &atlas_layout_for_side(side))
+    overmax_frame::build_atlas(frame, &atlas_layout_for_side(side))
 }
 
 /// 오픈매치 결과창 내 패널이 `side`에 있을 때의 범용 아틀라스 레이아웃.

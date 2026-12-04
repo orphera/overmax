@@ -129,7 +129,7 @@ impl RoiManager {
             }
             return self.get_roi_for_scene(name, scene);
         }
-        let dx = overmax_frame::result_panel_right_dx(scene)?;
+        let dx = crate::atlas_layout::result_panel_right_dx(scene)?;
         let roi = self.config.scenes.get(&scene)?.rois.get(name)?;
         Some(self.transform_roi(RoiRect {
             x1: roi.x + dx,

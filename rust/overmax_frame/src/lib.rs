@@ -11,10 +11,9 @@
 //!   매 프레임 무거운 판독을 건너뛰기 위한 변화 감지
 //! - [`WindowRect`], [`WindowSnapshot`]: 화면 좌표의 창 위치·상태
 //!
-//! # DJMAX 전용 항목
-//! [`ATLAS_SLOTS`], [`AtlasSlot`], [`build_virtual_atlas`], `ATLAS_*` 상수는 DJMAX RESPECT V의
-//! 1080p ROI들을 512×512 텍스처에 배치한 고정 표다. 다른 게임에는 의미가 없으며,
-//! 이 항목 때문에 앱 전용 크레이트 `overmax-core`에 의존한다. (분리는 후속 작업)
+//! # 아틀라스
+//! [`AtlasLayout`], [`AtlasCopy`], [`build_atlas`]: 화면의 여러 사각형을 작은 프레임 한 장에 모으는
+//! 범용 레이아웃과 CPU 구현. 게임별 슬롯 표는 이 크레이트 밖에서 만든다.
 //!
 //! ```
 //! use overmax_frame::{crop_roi, CapturedFrame, RawRoiRect, RoiRect};
@@ -28,17 +27,12 @@
 //! 재사용 범위와 의존 방법: `docs/guides/module-contracts.md` §6.
 
 mod atlas;
-mod atlas_layout;
 mod captured_frame;
 mod roi_rect;
 mod utils;
 mod window;
 
 pub use atlas::{build_atlas, AtlasCopy, AtlasLayout};
-pub use atlas_layout::{
-    atlas_layout_for_side, build_virtual_atlas, build_virtual_atlas_for_side,
-    result_panel_right_dx, AtlasSlot, ATLAS_HEIGHT, ATLAS_SLOTS, ATLAS_SLOT_COUNT, ATLAS_WIDTH,
-};
 pub use captured_frame::CapturedFrame;
 pub use roi_rect::{RawRoiRect, RoiRect};
 pub use utils::{

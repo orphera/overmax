@@ -483,8 +483,8 @@ impl AtlasTranslator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::atlas_layout::{ATLAS_HEIGHT, ATLAS_SLOTS, ATLAS_WIDTH};
     use crate::roi::RoiManager;
-    use overmax_frame::{ATLAS_HEIGHT, ATLAS_SLOTS, ATLAS_WIDTH};
 
     #[test]
     fn test_all_slots_resolvable_via_translator() {

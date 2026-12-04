@@ -6,6 +6,7 @@ macro_rules! debug_println {
     };
 }
 
+mod atlas_layout;
 #[cfg(test)]
 mod atlas_layout_tests;
 mod atlas_translator;
@@ -18,6 +19,10 @@ mod roi_config;
 mod telemetry;
 pub mod templates;
 
+pub use atlas_layout::{
+    atlas_layout_for_side, build_virtual_atlas, build_virtual_atlas_for_side,
+    result_panel_right_dx, AtlasSlot, ATLAS_HEIGHT, ATLAS_SLOTS, ATLAS_SLOT_COUNT, ATLAS_WIDTH,
+};
 pub use atlas_translator::AtlasTranslator;
 pub use detection_pipeline::{
     check_open_match_badge, detect_freestyle_result_colorbar_match, detect_static_scene,

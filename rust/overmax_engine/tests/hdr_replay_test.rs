@@ -2278,7 +2278,7 @@ fn test_analyze_user_capture_9858() {
     }
 
     // 4. Virtual Atlas (512x512) Pipeline Analysis (Exact match for enable_gpu_atlas: true)
-    let atlas_frame = overmax_frame::build_virtual_atlas(&frame_1080p);
+    let atlas_frame = overmax_detect::build_virtual_atlas(&frame_1080p);
     let mut rois_atlas = RoiManager::new(512, 512);
     rois_atlas.set_scene(SceneType::Freestyle);
 
@@ -2342,7 +2342,7 @@ fn test_diagnose_user_openmatch() {
         };
 
         // Virtual Atlas (512x512)
-        let atlas_frame = overmax_frame::build_virtual_atlas(&frame_1080p);
+        let atlas_frame = overmax_detect::build_virtual_atlas(&frame_1080p);
         let mut rois_atlas = RoiManager::new(512, 512);
         rois_atlas.set_scene(SceneType::OpenMatch);
 

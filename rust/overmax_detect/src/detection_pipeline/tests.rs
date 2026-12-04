@@ -747,9 +747,9 @@ fn gameplay_atlas_and_full_frame_return_same_candidate_for_equivalent_evidence()
 /// 엣지를 읽는다. 아틀라스 모드에서도 그 마진은 이웃 슬롯이 아닌 실제 화면 픽셀이어야 한다.
 #[test]
 fn open_match_player_panel_edge_margin_is_identical_in_atlas() {
+    use crate::atlas_layout::build_virtual_atlas;
     use crate::roi::RoiManager;
     use overmax_core::SceneType;
-    use overmax_frame::build_virtual_atlas;
     use overmax_frame::crop_roi;
 
     let (w, h) = (1920usize, 1080usize);

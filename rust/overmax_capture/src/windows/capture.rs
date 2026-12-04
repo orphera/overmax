@@ -36,7 +36,7 @@ pub struct AdaptiveCaptureEngine {
     last_dxgi_init_attempt: std::time::Instant,
     preferred_engine: PreferredCaptureEngine,
     enable_gpu_atlas: bool,
-    atlas_panel_side: overmax_core::PanelSide,
+    atlas_src_rects: overmax_frame::AtlasSrcRects,
     hdr_sdr_white_level: Option<f32>,
 }
 
@@ -50,7 +50,7 @@ impl AdaptiveCaptureEngine {
                 .unwrap_or_else(std::time::Instant::now),
             preferred_engine: PreferredCaptureEngine::Gdi,
             enable_gpu_atlas: false,
-            atlas_panel_side: overmax_core::PanelSide::Left,
+            atlas_src_rects: overmax_frame::default_atlas_src_rects(),
             hdr_sdr_white_level: None,
         })
     }
@@ -70,10 +70,10 @@ impl AdaptiveCaptureEngine {
         }
     }
 
-    pub fn set_atlas_panel_side(&mut self, side: overmax_core::PanelSide) {
-        self.atlas_panel_side = side;
+    pub fn set_atlas_src_rects(&mut self, rects: overmax_frame::AtlasSrcRects) {
+        self.atlas_src_rects = rects;
         if let Some(ref mut dxgi) = self.dxgi_backend {
-            dxgi.set_atlas_panel_side(side);
+            dxgi.set_atlas_src_rects(rects);
         }
     }
 
@@ -121,8 +121,8 @@ impl CaptureEngine for AdaptiveCaptureEngine {
         self.set_hdr_sdr_white_level(level);
     }
 
-    fn set_atlas_panel_side(&mut self, side: overmax_core::PanelSide) {
-        self.set_atlas_panel_side(side);
+    fn set_atlas_src_rects(&mut self, rects: overmax_frame::AtlasSrcRects) {
+        self.set_atlas_src_rects(rects);
     }
 
     fn capture_bgra(&mut self, rect: WindowRect) -> Result<CapturedFrame, String> {
@@ -153,7 +153,7 @@ impl CaptureEngine for AdaptiveCaptureEngine {
                     match DxgiCaptureEngine::new() {
                         Ok(mut dxgi) => {
                             dxgi.set_enable_gpu_atlas(self.enable_gpu_atlas);
-                            dxgi.set_atlas_panel_side(self.atlas_panel_side);
+                            dxgi.set_atlas_src_rects(self.atlas_src_rects);
                             dxgi.set_hdr_sdr_white_level(self.hdr_sdr_white_level);
                             self.dxgi_backend = Some(dxgi);
                         }

@@ -33,7 +33,7 @@ pub struct DxgiCaptureEngine {
     atlas_frames_captured: usize,
     normalizer: Option<super::normalizer::D3d11Normalizer>,
     enable_gpu_atlas: bool,
-    atlas_panel_side: overmax_core::PanelSide,
+    atlas_src_rects: overmax_frame::AtlasSrcRects,
     width: u32,
     height: u32,
     output_bounds: RECT,
@@ -155,7 +155,7 @@ impl DxgiCaptureEngine {
                 atlas_frames_captured: 0,
                 normalizer: None,
                 enable_gpu_atlas: false,
-                atlas_panel_side: overmax_core::PanelSide::Left,
+                atlas_src_rects: overmax_frame::default_atlas_src_rects(),
                 width,
                 height,
                 output_bounds,
@@ -426,8 +426,8 @@ impl DxgiCaptureEngine {
         self.enable_gpu_atlas = enable;
     }
 
-    pub fn set_atlas_panel_side(&mut self, side: overmax_core::PanelSide) {
-        self.atlas_panel_side = side;
+    pub fn set_atlas_src_rects(&mut self, rects: overmax_frame::AtlasSrcRects) {
+        self.atlas_src_rects = rects;
     }
 
     #[allow(dead_code)]
@@ -568,7 +568,7 @@ impl CaptureEngine for DxgiCaptureEngine {
                                     local_top,
                                     self.width,
                                     self.height,
-                                    self.atlas_panel_side,
+                                    &self.atlas_src_rects,
                                 );
                             } else {
                                 // Normalizer path: GPU bilinear blit to 1920x1080 render target
@@ -595,7 +595,7 @@ impl CaptureEngine for DxgiCaptureEngine {
                                     0,
                                     super::normalizer::NORMALIZED_WIDTH,
                                     super::normalizer::NORMALIZED_HEIGHT,
-                                    self.atlas_panel_side,
+                                    &self.atlas_src_rects,
                                 );
                             }
 
@@ -800,10 +800,9 @@ unsafe fn copy_slots_to_atlas(
     local_top: i32,
     desktop_width: u32,
     desktop_height: u32,
-    panel_side: overmax_core::PanelSide,
+    src_rects: &overmax_frame::AtlasSrcRects,
 ) {
-    for slot in ATLAS_SLOTS.iter() {
-        let src_rect = slot.src_rect_for(panel_side);
+    for (slot, src_rect) in ATLAS_SLOTS.iter().zip(src_rects) {
         let src_x = local_left + src_rect.x;
         let src_y = local_top + src_rect.y;
 

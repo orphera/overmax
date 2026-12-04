@@ -13,12 +13,15 @@ pub(super) fn initialize_winrt(log_tx: &Sender<String>) {
 /// Windows-only worker state. Mirrors `linux::PlatformState`.
 pub(super) struct PlatformState {
     pub(super) cached_window_id: Option<u64>,
+    /// 캡처에 마지막으로 넘긴 오픈매치 결과창 패널 쪽 (아틀라스 원본 좌표 갱신용).
+    pub(super) atlas_panel_side: overmax_core::PanelSide,
 }
 
 impl PlatformState {
     pub(super) fn new() -> Self {
         Self {
             cached_window_id: None,
+            atlas_panel_side: overmax_core::PanelSide::Left,
         }
     }
 }
@@ -159,7 +162,11 @@ impl DetectionWorker {
                     pipeline.detect(&self.frame_buffer, self.start.elapsed().as_secs_f64());
                 let detect_elapsed = detect_start.elapsed().as_micros() as u64;
                 pipeline.stats.detect.update(detect_elapsed);
-                capturer.set_atlas_panel_side(pipeline.atlas_panel_side());
+                let side = pipeline.atlas_panel_side();
+                if self.platform.atlas_panel_side != side {
+                    self.platform.atlas_panel_side = side;
+                    capturer.set_atlas_src_rects(overmax_frame::atlas_src_rects_for_side(side));
+                }
 
                 out.telemetry_snapshot = pipeline.stats.maybe_take_snapshot(5.0);
                 if let Some(ref snap) = out.telemetry_snapshot {

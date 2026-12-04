@@ -61,19 +61,6 @@ impl AtlasSlot {
     }
 }
 
-/// 아틀라스 슬롯마다 화면에서 복사할 원본 좌표 (`ATLAS_SLOTS` 순서).
-pub type AtlasSrcRects = [RawRoiRect; ATLAS_SLOT_COUNT];
-
-/// 슬롯 표의 기본 원본 좌표.
-pub fn default_atlas_src_rects() -> AtlasSrcRects {
-    atlas_src_rects_for_side(PanelSide::Left)
-}
-
-/// 오픈매치 결과창 내 패널이 `side`에 있을 때의 원본 좌표.
-pub fn atlas_src_rects_for_side(side: PanelSide) -> AtlasSrcRects {
-    std::array::from_fn(|i| ATLAS_SLOTS[i].src_rect_for(side))
-}
-
 /// 컴파일 타임에 2D MaxRects 알고리즘으로 100% 무손실 배치된 정적 정적 슬롯 테이블 (Zero Heap Allocation)
 pub const ATLAS_SLOTS: [AtlasSlot; ATLAS_SLOT_COUNT] = [
     AtlasSlot {

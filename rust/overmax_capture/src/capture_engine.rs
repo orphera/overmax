@@ -1,6 +1,6 @@
 use crate::window_tracker::{WindowRect, WindowSnapshot};
 #[cfg(target_os = "windows")]
-use overmax_frame::AtlasSrcRects;
+use overmax_frame::AtlasLayout;
 use overmax_frame::CapturedFrame;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,8 +35,8 @@ pub trait CaptureEngine: Send + Sync {
     #[cfg(target_os = "windows")]
     fn set_hdr_sdr_white_level(&mut self, _level: Option<f32>) {}
 
-    /// GPU 아틀라스 각 슬롯을 화면 어디에서 복사할지 정한다 (`ATLAS_SLOTS` 순서).
-    /// 기본값은 슬롯 표의 `src_rect`다.
+    /// GPU 아틀라스 모드에서 화면의 어떤 사각형을 아틀라스 어디에 복사할지 정한다.
+    /// `None`(기본)이면 아틀라스 모드를 켜도 전체 프레임으로 캡처한다.
     #[cfg(target_os = "windows")]
-    fn set_atlas_src_rects(&mut self, _rects: AtlasSrcRects) {}
+    fn set_atlas_layout(&mut self, _layout: Option<AtlasLayout>) {}
 }

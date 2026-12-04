@@ -14,10 +14,10 @@
 //!
 //! 공통 인터페이스는 [`CaptureEngine`] 트레이트다.
 //!
-//! # DJMAX 전용 항목
-//! Windows의 `set_enable_gpu_atlas(true)`는 DJMAX ROI만 512×512 아틀라스로 잘라 받는
-//! 모드다(`overmax_frame::ATLAS_SLOTS`). 기본값은 꺼짐이며, 끈 상태에서는 일반 전체 창
-//! 캡처로 동작한다.
+//! # GPU 아틀라스 모드
+//! Windows의 `set_enable_gpu_atlas(true)`와 `set_atlas_layout(Some(..))`를 함께 주면 화면 전체
+//! 대신 레이아웃(`overmax_frame::AtlasLayout`)에 적힌 사각형만 작은 아틀라스로 모아 받는다.
+//! 기본값은 꺼짐이며, 레이아웃이 없으면 일반 전체 창 캡처로 동작한다.
 //!
 //! ```no_run
 //! # #[cfg(target_os = "windows")]

@@ -1,7 +1,7 @@
 use crate::capture_engine::CaptureEngine;
 use crate::window_tracker::WindowRect;
+use overmax_frame::AtlasLayout;
 use overmax_frame::CapturedFrame;
-use overmax_frame::{ATLAS_HEIGHT, ATLAS_SLOTS, ATLAS_WIDTH};
 
 use windows::core::Interface;
 use windows::Win32::Foundation::{HMODULE, RECT};
@@ -33,7 +33,7 @@ pub struct DxgiCaptureEngine {
     atlas_frames_captured: usize,
     normalizer: Option<super::normalizer::D3d11Normalizer>,
     enable_gpu_atlas: bool,
-    atlas_src_rects: overmax_frame::AtlasSrcRects,
+    atlas_layout: Option<AtlasLayout>,
     width: u32,
     height: u32,
     output_bounds: RECT,
@@ -155,7 +155,7 @@ impl DxgiCaptureEngine {
                 atlas_frames_captured: 0,
                 normalizer: None,
                 enable_gpu_atlas: false,
-                atlas_src_rects: overmax_frame::default_atlas_src_rects(),
+                atlas_layout: None,
                 width,
                 height,
                 output_bounds,
@@ -426,8 +426,16 @@ impl DxgiCaptureEngine {
         self.enable_gpu_atlas = enable;
     }
 
-    pub fn set_atlas_src_rects(&mut self, rects: overmax_frame::AtlasSrcRects) {
-        self.atlas_src_rects = rects;
+    /// 아틀라스 모드에서 복사할 레이아웃을 정한다. `None`이면 아틀라스 모드를 켜도
+    /// 전체 프레임으로 캡처한다. 크기가 바뀌면 스테이징 텍스처를 다시 만든다.
+    pub fn set_atlas_layout(&mut self, layout: Option<AtlasLayout>) {
+        let size = |l: &Option<AtlasLayout>| l.as_ref().map(|l| (l.width, l.height));
+        if size(&self.atlas_layout) != size(&layout) {
+            self.staging_atlas_textures = [None, None];
+            self.atlas_frames_captured = 0;
+            self.atlas_write_idx = 0;
+        }
+        self.atlas_layout = layout;
     }
 
     #[allow(dead_code)]
@@ -435,11 +443,11 @@ impl DxgiCaptureEngine {
         self.enable_gpu_atlas
     }
 
-    fn ensure_staging_atlas_textures(&mut self) -> Result<(), String> {
+    fn ensure_staging_atlas_textures(&mut self, width: u32, height: u32) -> Result<(), String> {
         unsafe {
             let desc = D3D11_TEXTURE2D_DESC {
-                Width: ATLAS_WIDTH,
-                Height: ATLAS_HEIGHT,
+                Width: width,
+                Height: height,
                 MipLevels: 1,
                 ArraySize: 1,
                 Format: if self.is_hdr_format {
@@ -512,10 +520,14 @@ impl CaptureEngine for DxgiCaptureEngine {
         self.ensure_output_for_rect(rect)?;
 
         unsafe {
-            let use_atlas = self.enable_gpu_atlas;
+            let atlas_size = self
+                .atlas_layout
+                .as_ref()
+                .filter(|_| self.enable_gpu_atlas)
+                .map(|l| (l.width, l.height));
 
-            if use_atlas {
-                self.ensure_staging_atlas_textures()?;
+            if let Some((atlas_width, atlas_height)) = atlas_size {
+                self.ensure_staging_atlas_textures(atlas_width, atlas_height)?;
                 let is_1080p_exact = rect.width == 1920 && rect.height == 1080;
                 if !is_1080p_exact {
                     self.ensure_normalizer()?;
@@ -568,7 +580,7 @@ impl CaptureEngine for DxgiCaptureEngine {
                                     local_top,
                                     self.width,
                                     self.height,
-                                    &self.atlas_src_rects,
+                                    self.atlas_layout.as_ref().ok_or("Atlas layout missing")?,
                                 );
                             } else {
                                 // Normalizer path: GPU bilinear blit to 1920x1080 render target
@@ -595,7 +607,7 @@ impl CaptureEngine for DxgiCaptureEngine {
                                     0,
                                     super::normalizer::NORMALIZED_WIDTH,
                                     super::normalizer::NORMALIZED_HEIGHT,
-                                    &self.atlas_src_rects,
+                                    self.atlas_layout.as_ref().ok_or("Atlas layout missing")?,
                                 );
                             }
 
@@ -611,6 +623,7 @@ impl CaptureEngine for DxgiCaptureEngine {
                                     &self.context,
                                     staging_write,
                                     out_frame,
+                                    (atlas_width, atlas_height),
                                     self.is_hdr_format,
                                     self.active_sdr_white_level,
                                 );
@@ -625,6 +638,7 @@ impl CaptureEngine for DxgiCaptureEngine {
                                     &self.context,
                                     staging_read,
                                     out_frame,
+                                    (atlas_width, atlas_height),
                                     self.is_hdr_format,
                                     self.active_sdr_white_level,
                                 );
@@ -660,6 +674,7 @@ impl CaptureEngine for DxgiCaptureEngine {
                     &self.context,
                     staging_read,
                     out_frame,
+                    (atlas_width, atlas_height),
                     self.is_hdr_format,
                     self.active_sdr_white_level,
                 );
@@ -800,9 +815,17 @@ unsafe fn copy_slots_to_atlas(
     local_top: i32,
     desktop_width: u32,
     desktop_height: u32,
-    src_rects: &overmax_frame::AtlasSrcRects,
+    layout: &AtlasLayout,
 ) {
-    for (slot, src_rect) in ATLAS_SLOTS.iter().zip(src_rects) {
+    for copy in &layout.copies {
+        let src_rect = copy.src;
+        if copy.dst_x < 0
+            || copy.dst_y < 0
+            || (copy.dst_x as u32 + src_rect.width as u32) > layout.width
+            || (copy.dst_y as u32 + src_rect.height as u32) > layout.height
+        {
+            continue;
+        }
         let src_x = local_left + src_rect.x;
         let src_y = local_top + src_rect.y;
 
@@ -826,8 +849,8 @@ unsafe fn copy_slots_to_atlas(
         context.CopySubresourceRegion(
             staging_atlas,
             0,
-            slot.atlas_rect.x as u32,
-            slot.atlas_rect.y as u32,
+            copy.dst_x as u32,
+            copy.dst_y as u32,
             0,
             src_texture,
             0,
@@ -840,6 +863,7 @@ unsafe fn copy_atlas_to_buffer(
     context: &ID3D11DeviceContext,
     staging_atlas: &ID3D11Texture2D,
     out_frame: &mut CapturedFrame,
+    (atlas_width, atlas_height): (u32, u32),
     is_hdr: bool,
     white_level: f32,
 ) -> Result<(), String> {
@@ -852,14 +876,14 @@ unsafe fn copy_atlas_to_buffer(
     let row_pitch = mapped.RowPitch as usize;
     let data_ptr = mapped.pData as *const u8;
 
-    let w = ATLAS_WIDTH as usize;
-    let h = ATLAS_HEIGHT as usize;
+    let w = atlas_width as usize;
+    let h = atlas_height as usize;
 
     let row_bytes = w * 4;
     let len = row_bytes * h;
 
-    out_frame.width = ATLAS_WIDTH as i32;
-    out_frame.height = ATLAS_HEIGHT as i32;
+    out_frame.width = atlas_width as i32;
+    out_frame.height = atlas_height as i32;
     out_frame.bgra.resize(len, 0);
 
     let dst_ptr = out_frame.bgra.as_mut_ptr();

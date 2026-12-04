@@ -36,7 +36,7 @@ pub struct AdaptiveCaptureEngine {
     last_dxgi_init_attempt: std::time::Instant,
     preferred_engine: PreferredCaptureEngine,
     enable_gpu_atlas: bool,
-    atlas_src_rects: overmax_frame::AtlasSrcRects,
+    atlas_layout: Option<overmax_frame::AtlasLayout>,
     hdr_sdr_white_level: Option<f32>,
 }
 
@@ -50,7 +50,7 @@ impl AdaptiveCaptureEngine {
                 .unwrap_or_else(std::time::Instant::now),
             preferred_engine: PreferredCaptureEngine::Gdi,
             enable_gpu_atlas: false,
-            atlas_src_rects: overmax_frame::default_atlas_src_rects(),
+            atlas_layout: None,
             hdr_sdr_white_level: None,
         })
     }
@@ -70,11 +70,11 @@ impl AdaptiveCaptureEngine {
         }
     }
 
-    pub fn set_atlas_src_rects(&mut self, rects: overmax_frame::AtlasSrcRects) {
-        self.atlas_src_rects = rects;
+    pub fn set_atlas_layout(&mut self, layout: Option<overmax_frame::AtlasLayout>) {
         if let Some(ref mut dxgi) = self.dxgi_backend {
-            dxgi.set_atlas_src_rects(rects);
+            dxgi.set_atlas_layout(layout.clone());
         }
+        self.atlas_layout = layout;
     }
 
     pub fn set_hdr_sdr_white_level(&mut self, level: Option<f32>) {
@@ -121,8 +121,8 @@ impl CaptureEngine for AdaptiveCaptureEngine {
         self.set_hdr_sdr_white_level(level);
     }
 
-    fn set_atlas_src_rects(&mut self, rects: overmax_frame::AtlasSrcRects) {
-        self.set_atlas_src_rects(rects);
+    fn set_atlas_layout(&mut self, layout: Option<overmax_frame::AtlasLayout>) {
+        self.set_atlas_layout(layout);
     }
 
     fn capture_bgra(&mut self, rect: WindowRect) -> Result<CapturedFrame, String> {
@@ -153,7 +153,7 @@ impl CaptureEngine for AdaptiveCaptureEngine {
                     match DxgiCaptureEngine::new() {
                         Ok(mut dxgi) => {
                             dxgi.set_enable_gpu_atlas(self.enable_gpu_atlas);
-                            dxgi.set_atlas_src_rects(self.atlas_src_rects);
+                            dxgi.set_atlas_layout(self.atlas_layout.clone());
                             dxgi.set_hdr_sdr_white_level(self.hdr_sdr_white_level);
                             self.dxgi_backend = Some(dxgi);
                         }

@@ -37,6 +37,9 @@ impl DetectionWorker {
         capturer.set_preferred_engine(pref);
         let atlas_enabled = self.settings.screen_capture().enable_gpu_atlas;
         capturer.set_enable_gpu_atlas(atlas_enabled);
+        capturer.set_atlas_layout(Some(overmax_frame::atlas_layout_for_side(
+            self.platform.atlas_panel_side,
+        )));
         let white_level = self.settings.screen_capture().hdr_sdr_white_level;
         capturer.set_hdr_sdr_white_level(white_level);
     }
@@ -165,7 +168,7 @@ impl DetectionWorker {
                 let side = pipeline.atlas_panel_side();
                 if self.platform.atlas_panel_side != side {
                     self.platform.atlas_panel_side = side;
-                    capturer.set_atlas_src_rects(overmax_frame::atlas_src_rects_for_side(side));
+                    capturer.set_atlas_layout(Some(overmax_frame::atlas_layout_for_side(side)));
                 }
 
                 out.telemetry_snapshot = pipeline.stats.maybe_take_snapshot(5.0);

@@ -27,16 +27,18 @@
 //!
 //! 재사용 범위와 의존 방법: `docs/guides/module-contracts.md` §6.
 
+mod atlas;
 mod atlas_layout;
 mod captured_frame;
 mod roi_rect;
 mod utils;
 mod window;
 
+pub use atlas::{build_atlas, AtlasCopy, AtlasLayout};
 pub use atlas_layout::{
-    atlas_src_rects_for_side, build_virtual_atlas, build_virtual_atlas_for_side,
-    default_atlas_src_rects, result_panel_right_dx, AtlasSlot, AtlasSrcRects, ATLAS_HEIGHT,
-    ATLAS_SLOTS, ATLAS_SLOT_COUNT, ATLAS_WIDTH,
+    atlas_layout_for_side, atlas_src_rects_for_side, build_virtual_atlas,
+    build_virtual_atlas_for_side, default_atlas_src_rects, result_panel_right_dx, AtlasSlot,
+    AtlasSrcRects, ATLAS_HEIGHT, ATLAS_SLOTS, ATLAS_SLOT_COUNT, ATLAS_WIDTH,
 };
 pub use captured_frame::CapturedFrame;
 pub use roi_rect::{RawRoiRect, RoiRect};

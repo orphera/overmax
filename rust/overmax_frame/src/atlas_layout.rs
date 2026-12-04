@@ -1,5 +1,5 @@
-use crate::CapturedFrame;
 use crate::RawRoiRect;
+use crate::{AtlasCopy, AtlasLayout, CapturedFrame};
 use overmax_core::{PanelSide, SceneType};
 
 /// GPU 아틀라스 텍스처 규격 (512x512 RGBA8, 1 MB)
@@ -923,43 +923,22 @@ pub fn build_virtual_atlas(frame: &CapturedFrame) -> CapturedFrame {
 
 /// 캡처가 `side` 쪽 결과창 패널을 복사할 때와 같은 가상 아틀라스를 만든다.
 pub fn build_virtual_atlas_for_side(frame: &CapturedFrame, side: PanelSide) -> CapturedFrame {
-    let mut atlas_bgra = vec![0u8; (ATLAS_WIDTH * ATLAS_HEIGHT * 4) as usize];
-    let frame_w = frame.width;
-    let frame_h = frame.height;
-    let atlas_stride = (ATLAS_WIDTH * 4) as usize;
-    let src_stride = (frame_w * 4) as usize;
+    crate::build_atlas(frame, &atlas_layout_for_side(side))
+}
 
-    for slot in &ATLAS_SLOTS {
-        let src = slot.src_rect_for(side);
-        let sx = src.x;
-        let sy = src.y;
-        let sw = src.width;
-        let sh = src.height;
-
-        let ax = slot.atlas_rect.x;
-        let ay = slot.atlas_rect.y;
-
-        if sx < 0 || sy < 0 || sx + sw > frame_w || sy + sh > frame_h {
-            continue;
-        }
-
-        let copy_bytes = (sw * 4) as usize;
-        for row in 0..sh {
-            let src_y = (sy + row) as usize;
-            let dst_y = (ay + row) as usize;
-
-            let src_idx = (src_y * src_stride) + (sx as usize * 4);
-            let dst_idx = (dst_y * atlas_stride) + (ax as usize * 4);
-
-            atlas_bgra[dst_idx..dst_idx + copy_bytes]
-                .copy_from_slice(&frame.bgra[src_idx..src_idx + copy_bytes]);
-        }
-    }
-
-    CapturedFrame {
-        width: ATLAS_WIDTH as i32,
-        height: ATLAS_HEIGHT as i32,
-        bgra: atlas_bgra,
+/// 오픈매치 결과창 내 패널이 `side`에 있을 때의 범용 아틀라스 레이아웃.
+pub fn atlas_layout_for_side(side: PanelSide) -> AtlasLayout {
+    AtlasLayout {
+        width: ATLAS_WIDTH,
+        height: ATLAS_HEIGHT,
+        copies: ATLAS_SLOTS
+            .iter()
+            .map(|slot| AtlasCopy {
+                src: slot.src_rect_for(side),
+                dst_x: slot.atlas_rect.x,
+                dst_y: slot.atlas_rect.y,
+            })
+            .collect(),
     }
 }
 

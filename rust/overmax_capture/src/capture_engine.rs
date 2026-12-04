@@ -32,4 +32,8 @@ pub trait CaptureEngine: Send + Sync {
 
     #[cfg(target_os = "windows")]
     fn set_hdr_sdr_white_level(&mut self, _level: Option<f32>) {}
+
+    /// GPU 아틀라스가 오픈매치 결과창의 어느 쪽 패널을 복사할지 정한다.
+    #[cfg(target_os = "windows")]
+    fn set_atlas_panel_side(&mut self, _side: overmax_core::PanelSide) {}
 }

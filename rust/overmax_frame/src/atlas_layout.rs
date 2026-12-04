@@ -1,6 +1,6 @@
 use crate::CapturedFrame;
 use crate::RawRoiRect;
-use overmax_core::SceneType;
+use overmax_core::{PanelSide, SceneType};
 
 /// GPU 아틀라스 텍스처 규격 (512x512 RGBA8, 1 MB)
 pub const ATLAS_WIDTH: u32 = 512;
@@ -18,6 +18,47 @@ pub struct AtlasSlot {
     pub src_rect: RawRoiRect,
     /// 512x512 아틀라스 텍스처 내부의 정적 배치 좌표 (x, y, w, h)
     pub atlas_rect: RawRoiRect,
+}
+
+/// 기어가 오른쪽일 때 오픈매치 결과창 패널이 옮겨 가는 x 거리 (1080p 기준).
+/// 2인은 312→1292, 1인·3인 이상은 212→1392 (실측). 패널 안의 배치는 뒤집히지 않는다.
+pub const fn result_panel_right_dx(scene: SceneType) -> Option<i32> {
+    match scene {
+        SceneType::ResultOpen2 => Some(980),
+        SceneType::ResultOpen3 => Some(1180),
+        _ => None,
+    }
+}
+
+impl AtlasSlot {
+    /// 내 패널과 함께 움직이는 오픈매치 결과창 슬롯인지. 패널 쪽 고정 탐지 슬롯
+    /// (`dj_power_probe_*`), 상단 자켓, 2인·3인 합집합 슬롯(`player_panel`)은 제외한다.
+    pub fn follows_result_panel(&self) -> bool {
+        matches!(self.scene, SceneType::ResultOpen2 | SceneType::ResultOpen3)
+            && matches!(
+                self.name,
+                "score"
+                    | "rate"
+                    | "max_combo_badge"
+                    | "openmatch_diff"
+                    | "openmatch_mode"
+                    | "dj_power"
+            )
+    }
+
+    /// 내 패널 쪽에 맞춰 화면에서 복사할 원본 좌표를 반환한다.
+    pub fn src_rect_for(&self, side: PanelSide) -> RawRoiRect {
+        let dx = match side {
+            PanelSide::Right if self.follows_result_panel() => {
+                result_panel_right_dx(self.scene).unwrap_or(0)
+            }
+            _ => 0,
+        };
+        RawRoiRect {
+            x: self.src_rect.x + dx,
+            ..self.src_rect
+        }
+    }
 }
 
 /// 컴파일 타임에 2D MaxRects 알고리즘으로 100% 무손실 배치된 정적 정적 슬롯 테이블 (Zero Heap Allocation)
@@ -864,6 +905,11 @@ pub const ATLAS_SLOTS: [AtlasSlot; ATLAS_SLOT_COUNT] = [
 ///
 /// 이는 CPU 오프라인 검증 및 테스트 하네스를 위한 무손실 가상 아틀라스 빌더입니다.
 pub fn build_virtual_atlas(frame: &CapturedFrame) -> CapturedFrame {
+    build_virtual_atlas_for_side(frame, PanelSide::Left)
+}
+
+/// 캡처가 `side` 쪽 결과창 패널을 복사할 때와 같은 가상 아틀라스를 만든다.
+pub fn build_virtual_atlas_for_side(frame: &CapturedFrame, side: PanelSide) -> CapturedFrame {
     let mut atlas_bgra = vec![0u8; (ATLAS_WIDTH * ATLAS_HEIGHT * 4) as usize];
     let frame_w = frame.width;
     let frame_h = frame.height;
@@ -871,10 +917,11 @@ pub fn build_virtual_atlas(frame: &CapturedFrame) -> CapturedFrame {
     let src_stride = (frame_w * 4) as usize;
 
     for slot in &ATLAS_SLOTS {
-        let sx = slot.src_rect.x;
-        let sy = slot.src_rect.y;
-        let sw = slot.src_rect.width;
-        let sh = slot.src_rect.height;
+        let src = slot.src_rect_for(side);
+        let sx = src.x;
+        let sy = src.y;
+        let sw = src.width;
+        let sh = src.height;
 
         let ax = slot.atlas_rect.x;
         let ay = slot.atlas_rect.y;

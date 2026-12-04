@@ -129,7 +129,7 @@ impl RoiManager {
             }
             return self.get_roi_for_scene(name, scene);
         }
-        let dx = result_panel_right_dx(scene)?;
+        let dx = overmax_frame::result_panel_right_dx(scene)?;
         let roi = self.config.scenes.get(&scene)?.rois.get(name)?;
         Some(self.transform_roi(RoiRect {
             x1: roi.x + dx,
@@ -241,16 +241,6 @@ fn is_result_panel_roi(name: &str) -> bool {
             | "player_panel"
             | "dj_power"
     )
-}
-
-/// 기어가 오른쪽일 때 오픈매치 결과창 패널이 옮겨 가는 x 거리 (1080p 기준).
-/// 2인은 312→1292, 1인·3인 이상은 212→1392 (실측).
-fn result_panel_right_dx(scene: SceneType) -> Option<i32> {
-    match scene {
-        SceneType::ResultOpen2 => Some(980),
-        SceneType::ResultOpen3 => Some(1180),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

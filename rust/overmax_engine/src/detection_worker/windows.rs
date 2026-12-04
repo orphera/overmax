@@ -159,6 +159,7 @@ impl DetectionWorker {
                     pipeline.detect(&self.frame_buffer, self.start.elapsed().as_secs_f64());
                 let detect_elapsed = detect_start.elapsed().as_micros() as u64;
                 pipeline.stats.detect.update(detect_elapsed);
+                capturer.set_atlas_panel_side(pipeline.atlas_panel_side());
 
                 out.telemetry_snapshot = pipeline.stats.maybe_take_snapshot(5.0);
                 if let Some(ref snap) = out.telemetry_snapshot {

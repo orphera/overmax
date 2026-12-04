@@ -34,7 +34,8 @@ mod utils;
 mod window;
 
 pub use atlas_layout::{
-    build_virtual_atlas, AtlasSlot, ATLAS_HEIGHT, ATLAS_SLOTS, ATLAS_SLOT_COUNT, ATLAS_WIDTH,
+    build_virtual_atlas, build_virtual_atlas_for_side, result_panel_right_dx, AtlasSlot,
+    ATLAS_HEIGHT, ATLAS_SLOTS, ATLAS_SLOT_COUNT, ATLAS_WIDTH,
 };
 pub use captured_frame::CapturedFrame;
 pub use roi_rect::{RawRoiRect, RoiRect};

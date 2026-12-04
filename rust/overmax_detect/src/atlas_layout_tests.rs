@@ -231,3 +231,41 @@ fn test_virtual_atlas_diff_panel_pixel_perfect_identity() {
         }
     }
 }
+
+#[test]
+fn test_right_panel_shift_only_moves_panel_slots() {
+    use overmax_core::PanelSide;
+    for slot in &ATLAS_SLOTS {
+        let left = slot.src_rect_for(PanelSide::Left);
+        let right = slot.src_rect_for(PanelSide::Right);
+        assert_eq!(left, slot.src_rect, "{} {:?}", slot.name, slot.scene);
+        let expected_dx = if slot.follows_result_panel() {
+            result_panel_right_dx(slot.scene).unwrap()
+        } else {
+            0
+        };
+        assert_eq!(
+            right.x - left.x,
+            expected_dx,
+            "{} {:?}",
+            slot.name,
+            slot.scene
+        );
+        assert_eq!(
+            (right.y, right.width, right.height),
+            (left.y, left.width, left.height)
+        );
+        // 오른쪽으로 옮긴 슬롯도 1080p 화면 안에 있어야 한다.
+        assert!(
+            right.x + right.width <= 1920,
+            "{} {:?}",
+            slot.name,
+            slot.scene
+        );
+    }
+    // 고정 탐지 슬롯은 패널을 따라 움직이지 않는다.
+    assert!(ATLAS_SLOTS
+        .iter()
+        .filter(|s| s.name.starts_with("dj_power_probe"))
+        .all(|s| !s.follows_result_panel()));
+}

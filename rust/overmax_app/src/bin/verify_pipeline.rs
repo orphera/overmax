@@ -2,7 +2,7 @@ use overmax_app::bin_utils::load_frame;
 use overmax_core::SceneType;
 use overmax_data::ImageIndexDb;
 use overmax_engine::DetectionPipeline;
-use overmax_frame::build_virtual_atlas;
+use overmax_frame::build_virtual_atlas_for_side;
 use overmax_frame::CapturedFrame;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -59,10 +59,37 @@ fn run_detection(
     now: f64,
     song_titles: &HashMap<i32, String>,
 ) -> Verdict {
+    run_detection_with(pipeline, |_| frame.clone(), now, song_titles)
+}
+
+/// 실 캡처처럼 매 프레임 직전에 파이프라인이 요청한 결과창 패널 쪽으로 가상 아틀라스를 만든다.
+fn run_atlas_detection(
+    pipeline: &mut DetectionPipeline,
+    frame: &CapturedFrame,
+    now: f64,
+    song_titles: &HashMap<i32, String>,
+) -> Verdict {
+    run_detection_with(
+        pipeline,
+        |p| build_virtual_atlas_for_side(frame, p.atlas_panel_side()),
+        now,
+        song_titles,
+    )
+}
+
+fn run_detection_with(
+    pipeline: &mut DetectionPipeline,
+    mut next_frame: impl FnMut(&DetectionPipeline) -> CapturedFrame,
+    now: f64,
+    song_titles: &HashMap<i32, String>,
+) -> Verdict {
     pipeline.reset();
-    pipeline.detect(frame, now - 4.0);
-    pipeline.detect(frame, now - 2.0);
-    let out = pipeline.detect(frame, now);
+    let f = next_frame(pipeline);
+    pipeline.detect(&f, now - 4.0);
+    let f = next_frame(pipeline);
+    pipeline.detect(&f, now - 2.0);
+    let f = next_frame(pipeline);
+    let out = pipeline.detect(&f, now);
 
     let song_id = match out.current_song_id {
         Some(id) => id.to_string(),
@@ -235,12 +262,7 @@ fn main() {
 
             // 실 캡처는 GPU 아틀라스(512x512) 경로를 타므로, 같은 프레임을 가상 아틀라스로도 판독해 비교한다.
             let full = run_detection(&mut pipeline, &frame, now, &song_titles);
-            let atlas = run_detection(
-                &mut pipeline,
-                &build_virtual_atlas(&frame),
-                now + 5.0,
-                &song_titles,
-            );
+            let atlas = run_atlas_detection(&mut pipeline, &frame, now + 5.0, &song_titles);
             let atlas_str = if atlas == full {
                 "OK".to_string()
             } else {

@@ -16,6 +16,7 @@ name = "overmax_capture"
 path = "src/lib.rs"
 
 [dependencies]
+overmax-core = { path = "../overmax_core" }
 overmax-frame = { path = "../overmax_frame" }
 serde_json = "1"
 image = { version = "0.25.10", default-features = false, features = ["png", "ico", "jpeg"] }

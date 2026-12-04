@@ -33,6 +33,7 @@ pub struct DxgiCaptureEngine {
     atlas_frames_captured: usize,
     normalizer: Option<super::normalizer::D3d11Normalizer>,
     enable_gpu_atlas: bool,
+    atlas_panel_side: overmax_core::PanelSide,
     width: u32,
     height: u32,
     output_bounds: RECT,
@@ -154,6 +155,7 @@ impl DxgiCaptureEngine {
                 atlas_frames_captured: 0,
                 normalizer: None,
                 enable_gpu_atlas: false,
+                atlas_panel_side: overmax_core::PanelSide::Left,
                 width,
                 height,
                 output_bounds,
@@ -424,6 +426,10 @@ impl DxgiCaptureEngine {
         self.enable_gpu_atlas = enable;
     }
 
+    pub fn set_atlas_panel_side(&mut self, side: overmax_core::PanelSide) {
+        self.atlas_panel_side = side;
+    }
+
     #[allow(dead_code)]
     pub fn enable_gpu_atlas(&self) -> bool {
         self.enable_gpu_atlas
@@ -562,6 +568,7 @@ impl CaptureEngine for DxgiCaptureEngine {
                                     local_top,
                                     self.width,
                                     self.height,
+                                    self.atlas_panel_side,
                                 );
                             } else {
                                 // Normalizer path: GPU bilinear blit to 1920x1080 render target
@@ -588,6 +595,7 @@ impl CaptureEngine for DxgiCaptureEngine {
                                     0,
                                     super::normalizer::NORMALIZED_WIDTH,
                                     super::normalizer::NORMALIZED_HEIGHT,
+                                    self.atlas_panel_side,
                                 );
                             }
 
@@ -783,6 +791,7 @@ unsafe fn crop_texture_to_buffer(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe fn copy_slots_to_atlas(
     context: &ID3D11DeviceContext,
     src_texture: &ID3D11Texture2D,
@@ -791,15 +800,17 @@ unsafe fn copy_slots_to_atlas(
     local_top: i32,
     desktop_width: u32,
     desktop_height: u32,
+    panel_side: overmax_core::PanelSide,
 ) {
     for slot in ATLAS_SLOTS.iter() {
-        let src_x = local_left + slot.src_rect.x;
-        let src_y = local_top + slot.src_rect.y;
+        let src_rect = slot.src_rect_for(panel_side);
+        let src_x = local_left + src_rect.x;
+        let src_y = local_top + src_rect.y;
 
         if src_x < 0
             || src_y < 0
-            || (src_x as u32 + slot.src_rect.width as u32) > desktop_width
-            || (src_y as u32 + slot.src_rect.height as u32) > desktop_height
+            || (src_x as u32 + src_rect.width as u32) > desktop_width
+            || (src_y as u32 + src_rect.height as u32) > desktop_height
         {
             continue;
         }
@@ -808,8 +819,8 @@ unsafe fn copy_slots_to_atlas(
             left: src_x as u32,
             top: src_y as u32,
             front: 0,
-            right: (src_x + slot.src_rect.width) as u32,
-            bottom: (src_y + slot.src_rect.height) as u32,
+            right: (src_x + src_rect.width) as u32,
+            bottom: (src_y + src_rect.height) as u32,
             back: 1,
         };
 

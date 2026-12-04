@@ -3,7 +3,8 @@ use crate::jacket_index::JacketIndex;
 use crate::play_state::PlayStateDetector;
 use crate::roi::RoiManager;
 use crate::telemetry::{PipelineStatsCollector, PipelineTelemetrySnapshot};
-use overmax_core::{GameSessionState, SceneType, VerifiedPlayEvent};
+use crate::templates::result_panel::probe_own_result_panel;
+use overmax_core::{GameSessionState, PanelSide, SceneType, VerifiedPlayEvent};
 use overmax_frame::CapturedFrame;
 use overmax_frame::WindowSnapshot;
 use overmax_frame::{make_thumbnail, mean_abs_diff, thumbnail_changed};
@@ -98,6 +99,8 @@ pub struct DetectionPipeline<J: JacketIndex> {
     unknown_since: Option<f64>,
     last_top_jacket_similarity: Option<f32>,
     recovering_from_suspension: bool,
+    /// 아틀라스 캡처가 복사해야 할 오픈매치 결과창 패널 쪽 (고정 탐지 슬롯 기준).
+    atlas_panel_side: PanelSide,
 }
 
 impl<J: JacketIndex> DetectionPipeline<J> {
@@ -124,12 +127,18 @@ impl<J: JacketIndex> DetectionPipeline<J> {
             unknown_since: None,
             last_top_jacket_similarity: None,
             recovering_from_suspension: false,
+            atlas_panel_side: PanelSide::Left,
         }
     }
 
     /// 갱신된 자켓 인덱스로 교체한다. 곡/씬 이력은 유지하고 인덱스만 바꾼다.
     pub fn replace_jacket_index(&mut self, jacket_index: J) {
         self.jacket_index = jacket_index;
+    }
+
+    /// 아틀라스 캡처가 다음 프레임부터 복사해야 할 오픈매치 결과창 패널 쪽.
+    pub fn atlas_panel_side(&self) -> PanelSide {
+        self.atlas_panel_side
     }
 
     pub fn reset(&mut self) {
@@ -346,6 +355,11 @@ impl<J: JacketIndex> DetectionPipeline<J> {
             final_scene = self.commit_scene(gameplay_scene);
         } else {
             let is_unknown = !self.last_scene.is_record_scene();
+            if self.rois.is_atlas_mode() {
+                if let Some((_, side)) = probe_own_result_panel(frame, &self.rois) {
+                    self.atlas_panel_side = side;
+                }
+            }
             let (static_scene, miss_diag) =
                 parse_static_scene(frame, &self.rois, &self.jacket_index, is_unknown);
             if let Some((scene, side, matched_song_id)) = static_scene {

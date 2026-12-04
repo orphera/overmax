@@ -2981,6 +2981,7 @@ dependencies = [
  "futures-util",
  "image",
  "memmap2",
+ "overmax-core",
  "overmax-frame",
  "pipewire",
  "serde",

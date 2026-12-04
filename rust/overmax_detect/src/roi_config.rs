@@ -66,6 +66,8 @@ impl Default for GlobalRoiConfig {
                 "score" => (211, 753, 317, 74),
                 "player_panel" => (212, 830, 316, 40),
                 "dj_power" => (216, 952, 76, 16),
+                "dj_power_probe_left" => (216, 952, 76, 16),
+                "dj_power_probe_right" => (1396, 952, 76, 16),
             },
             SceneType::ResultOpen2 => {
                 "jacket" => (705, 14, 60, 60),
@@ -76,6 +78,8 @@ impl Default for GlobalRoiConfig {
                 "score" => (311, 753, 320, 72),
                 "player_panel" => (312, 830, 316, 40),
                 "dj_power" => (316, 952, 76, 16),
+                "dj_power_probe_left" => (316, 952, 76, 16),
+                "dj_power_probe_right" => (1296, 952, 76, 16),
             },
         ];
 

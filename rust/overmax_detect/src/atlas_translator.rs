@@ -157,6 +157,42 @@ impl AtlasTranslator {
                 x2: 15,
                 y2: 511,
             }),
+            (SceneType::ResultOpen3, b"dj_power") => Some(RoiRect {
+                x1: 329,
+                y1: 240,
+                x2: 405,
+                y2: 256,
+            }),
+            (SceneType::ResultOpen2, b"dj_power") => Some(RoiRect {
+                x1: 403,
+                y1: 268,
+                x2: 479,
+                y2: 284,
+            }),
+            (SceneType::ResultOpen3, b"dj_power_probe_left") => Some(RoiRect {
+                x1: 403,
+                y1: 284,
+                x2: 479,
+                y2: 300,
+            }),
+            (SceneType::ResultOpen3, b"dj_power_probe_right") => Some(RoiRect {
+                x1: 207,
+                y1: 289,
+                x2: 283,
+                y2: 305,
+            }),
+            (SceneType::ResultOpen2, b"dj_power_probe_left") => Some(RoiRect {
+                x1: 283,
+                y1: 289,
+                x2: 359,
+                y2: 305,
+            }),
+            (SceneType::ResultOpen2, b"dj_power_probe_right") => Some(RoiRect {
+                x1: 97,
+                y1: 299,
+                x2: 173,
+                y2: 315,
+            }),
             // [Freestyle]
             (SceneType::Unknown, b"gp_center_left") => Some(RoiRect {
                 x1: 0,

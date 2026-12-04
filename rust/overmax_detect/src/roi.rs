@@ -112,7 +112,8 @@ impl RoiManager {
 
     /// 오픈매치 결과창 ROI를 내 패널 쪽에 맞춰 반환한다.
     /// 오른쪽 패널은 왼쪽 패널 배치를 그대로 x축으로 옮긴 것이다(뒤집히지 않음).
-    /// 아틀라스에는 오른쪽 패널 슬롯이 없으므로 아틀라스 모드에서 `Right`는 `None`이다.
+    /// 아틀라스 모드에서는 캡처가 패널 슬롯을 옮겨 복사하므로 같은 슬롯을 그대로 가리킨다.
+    /// 단, 2인·3인 패널 합집합 슬롯(`player_panel`)은 옮겨 복사하지 않으므로 `Right`면 `None`이다.
     pub fn get_roi_for_scene_side(
         &self,
         name: &str,
@@ -123,7 +124,10 @@ impl RoiManager {
             return self.get_roi_for_scene(name, scene);
         }
         if self.is_atlas {
-            return None;
+            if name == "player_panel" {
+                return None;
+            }
+            return self.get_roi_for_scene(name, scene);
         }
         let dx = result_panel_right_dx(scene)?;
         let roi = self.config.scenes.get(&scene)?.rois.get(name)?;

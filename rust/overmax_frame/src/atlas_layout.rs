@@ -5,7 +5,7 @@ use overmax_core::SceneType;
 /// GPU 아틀라스 텍스처 규격 (512x512 RGBA8, 1 MB)
 pub const ATLAS_WIDTH: u32 = 512;
 pub const ATLAS_HEIGHT: u32 = 512;
-pub const ATLAS_SLOT_COUNT: usize = 46;
+pub const ATLAS_SLOT_COUNT: usize = 52;
 
 /// 정적 아틀라스 내부의 개별 ROI 슬롯 배치 정보
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,8 +20,8 @@ pub struct AtlasSlot {
     pub atlas_rect: RawRoiRect,
 }
 
-/// 컴파일 타임에 2D MaxRects 알고리즘으로 100% 무손실 배치된 46개 정적 슬롯 테이블 (Zero Heap Allocation)
-pub const ATLAS_SLOTS: [AtlasSlot; 46] = [
+/// 컴파일 타임에 2D MaxRects 알고리즘으로 100% 무손실 배치된 정적 정적 슬롯 테이블 (Zero Heap Allocation)
+pub const ATLAS_SLOTS: [AtlasSlot; ATLAS_SLOT_COUNT] = [
     AtlasSlot {
         scene: SceneType::Unknown,
         name: "gp_center_left",
@@ -758,6 +758,104 @@ pub const ATLAS_SLOTS: [AtlasSlot; 46] = [
             y: 506,
             width: 5,
             height: 5,
+        },
+    },
+    // 오픈매치 결과창 DJ POWER 라벨. `dj_power`는 내 패널과 함께 움직이는 확인용 슬롯이고,
+    // `dj_power_probe_*`는 패널 쪽을 정하기 위해 좌우 고정 위치를 항상 복사하는 탐지 슬롯이다.
+    AtlasSlot {
+        scene: SceneType::ResultOpen3,
+        name: "dj_power",
+        src_rect: RawRoiRect {
+            x: 216,
+            y: 952,
+            width: 76,
+            height: 16,
+        },
+        atlas_rect: RawRoiRect {
+            x: 329,
+            y: 240,
+            width: 76,
+            height: 16,
+        },
+    },
+    AtlasSlot {
+        scene: SceneType::ResultOpen2,
+        name: "dj_power",
+        src_rect: RawRoiRect {
+            x: 316,
+            y: 952,
+            width: 76,
+            height: 16,
+        },
+        atlas_rect: RawRoiRect {
+            x: 403,
+            y: 268,
+            width: 76,
+            height: 16,
+        },
+    },
+    AtlasSlot {
+        scene: SceneType::ResultOpen3,
+        name: "dj_power_probe_left",
+        src_rect: RawRoiRect {
+            x: 216,
+            y: 952,
+            width: 76,
+            height: 16,
+        },
+        atlas_rect: RawRoiRect {
+            x: 403,
+            y: 284,
+            width: 76,
+            height: 16,
+        },
+    },
+    AtlasSlot {
+        scene: SceneType::ResultOpen3,
+        name: "dj_power_probe_right",
+        src_rect: RawRoiRect {
+            x: 1396,
+            y: 952,
+            width: 76,
+            height: 16,
+        },
+        atlas_rect: RawRoiRect {
+            x: 207,
+            y: 289,
+            width: 76,
+            height: 16,
+        },
+    },
+    AtlasSlot {
+        scene: SceneType::ResultOpen2,
+        name: "dj_power_probe_left",
+        src_rect: RawRoiRect {
+            x: 316,
+            y: 952,
+            width: 76,
+            height: 16,
+        },
+        atlas_rect: RawRoiRect {
+            x: 283,
+            y: 289,
+            width: 76,
+            height: 16,
+        },
+    },
+    AtlasSlot {
+        scene: SceneType::ResultOpen2,
+        name: "dj_power_probe_right",
+        src_rect: RawRoiRect {
+            x: 1296,
+            y: 952,
+            width: 76,
+            height: 16,
+        },
+        atlas_rect: RawRoiRect {
+            x: 97,
+            y: 299,
+            width: 76,
+            height: 16,
         },
     },
 ];

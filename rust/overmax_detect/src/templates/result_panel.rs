@@ -20,25 +20,42 @@ const CANDIDATES: [(SceneType, PanelSide); 4] = [
     (SceneType::ResultOpen3, PanelSide::Right),
 ];
 
-/// "DJ POWER" 라벨이 있는 패널 자리를 반환한다. 어느 자리에도 없으면 `None`.
-pub fn detect_own_result_panel(
+/// 고정 탐지 위치(`dj_power_probe_*`) 중 "DJ POWER" 라벨이 있는 패널 자리를 찾는다.
+/// 어느 자리에도 없으면 `None`. 아틀라스 모드에서 캡처가 어느 쪽 패널을 복사할지 정하는 데 쓴다.
+pub fn probe_own_result_panel(
     frame: &CapturedFrame,
     rois: &RoiManager,
 ) -> Option<(SceneType, PanelSide)> {
     let mut best: Option<((SceneType, PanelSide), f64)> = None;
     for (scene, side) in CANDIDATES {
-        let Some(crop) = rois
-            .get_roi_for_scene_side("dj_power", scene, side)
-            .and_then(|roi| roi.crop(frame))
-        else {
+        let name = match side {
+            PanelSide::Left => "dj_power_probe_left",
+            PanelSide::Right => "dj_power_probe_right",
+        };
+        let Some(score) = dj_power_score_at(frame, rois.get_roi_for_scene(name, scene)) else {
             continue;
         };
-        let score = dj_power_score(&crop);
         if score >= DJ_POWER_MIN && best.is_none_or(|(_, b)| score > b) {
             best = Some(((scene, side), score));
         }
     }
     best.map(|(candidate, _)| candidate)
+}
+
+/// 내 패널 자리를 찾고, 그 패널을 읽는 ROI(`dj_power`)에도 라벨이 보이는지 확인한다.
+/// 아틀라스 모드에서 캡처가 아직 반대쪽 패널을 복사하고 있으면 확인에 실패해 `None`이 된다.
+pub fn detect_own_result_panel(
+    frame: &CapturedFrame,
+    rois: &RoiManager,
+) -> Option<(SceneType, PanelSide)> {
+    let (scene, side) = probe_own_result_panel(frame, rois)?;
+    let panel = dj_power_score_at(frame, rois.get_roi_for_scene_side("dj_power", scene, side))?;
+    (panel >= DJ_POWER_MIN).then_some((scene, side))
+}
+
+fn dj_power_score_at(frame: &CapturedFrame, roi: Option<overmax_frame::RoiRect>) -> Option<f64> {
+    roi.and_then(|roi| roi.crop(frame))
+        .map(|crop| dj_power_score(&crop))
 }
 
 /// 크롭을 템플릿 격자 칸마다 평균 내어 줄인 뒤 정규화 상호상관을 구한다(해상도 무관).

@@ -70,18 +70,16 @@ pub fn check_open_match_badge(frame: &CapturedFrame, rois: &RoiManager) -> Optio
 ///
 /// 2인 화면은 상대 패널도 같은 모양이라 테두리만으로는 내 쪽을 고를 수 없다. 내 패널 아래에만
 /// 뜨는 "DJ POWER" 라벨로 자리를 정하고, 그 자리의 패널 테두리로 한 번 더 확인한다.
-/// 아틀라스 모드에는 라벨·오른쪽 패널 슬롯이 없어 기존 왼쪽 테두리 검사만 쓴다.
+/// 아틀라스 모드의 오른쪽 패널은 테두리 슬롯이 없어 라벨 확인만으로 정한다.
 fn detect_open_match_result(
     frame: &CapturedFrame,
     rois: &RoiManager,
 ) -> Option<(SceneType, PanelSide)> {
-    if rois.is_atlas_mode() {
-        return check_open_match_badge(frame, rois).map(|scene| (scene, PanelSide::Left));
-    }
     let (scene, side) = detect_own_result_panel(frame, rois)?;
-    let edge = rois
-        .get_roi_for_scene_side("player_panel", scene, side)
-        .and_then(|roi| detect_rect_edges(frame, roi))?;
+    let Some(panel_roi) = rois.get_roi_for_scene_side("player_panel", scene, side) else {
+        return Some((scene, side));
+    };
+    let edge = detect_rect_edges(frame, panel_roi)?;
     (edge >= STRICT_EDGE_THRESHOLD).then_some((scene, side))
 }
 

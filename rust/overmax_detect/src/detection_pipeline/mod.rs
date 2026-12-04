@@ -348,7 +348,7 @@ impl<J: JacketIndex> DetectionPipeline<J> {
             let is_unknown = !self.last_scene.is_record_scene();
             let (static_scene, miss_diag) =
                 parse_static_scene(frame, &self.rois, &self.jacket_index, is_unknown);
-            if let Some((scene, matched_song_id)) = static_scene {
+            if let Some((scene, side, matched_song_id)) = static_scene {
                 if let Some(song_id) = matched_song_id {
                     self.current_song_id = Some(song_id);
                     self.last_jacket_match_ts = now;
@@ -362,7 +362,7 @@ impl<J: JacketIndex> DetectionPipeline<J> {
                     scene
                 );
                 if scene.is_record_scene() {
-                    self.rois.set_scene(scene);
+                    self.rois.set_scene_with_side(scene, side);
                 }
                 final_scene = self.commit_scene(scene);
             } else {

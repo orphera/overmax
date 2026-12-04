@@ -3,8 +3,9 @@
 use super::SceneMissDiag;
 use crate::jacket_index::JacketIndex;
 use crate::roi::RoiManager;
+use crate::templates::result_panel::detect_own_result_panel;
 use crate::templates::FREESTYLE_RESULT_MODE_COLORS;
-use overmax_core::SceneType;
+use overmax_core::{PanelSide, SceneType};
 use overmax_cv::Bgr;
 use overmax_frame::CapturedFrame;
 
@@ -65,19 +66,38 @@ pub fn check_open_match_badge(frame: &CapturedFrame, rois: &RoiManager) -> Optio
     None
 }
 
+/// 오픈매치 결과창의 인원 배치와 내 패널 쪽을 판별한다.
+///
+/// 2인 화면은 상대 패널도 같은 모양이라 테두리만으로는 내 쪽을 고를 수 없다. 내 패널 아래에만
+/// 뜨는 "DJ POWER" 라벨로 자리를 정하고, 그 자리의 패널 테두리로 한 번 더 확인한다.
+/// 아틀라스 모드에는 라벨·오른쪽 패널 슬롯이 없어 기존 왼쪽 테두리 검사만 쓴다.
+fn detect_open_match_result(
+    frame: &CapturedFrame,
+    rois: &RoiManager,
+) -> Option<(SceneType, PanelSide)> {
+    if rois.is_atlas_mode() {
+        return check_open_match_badge(frame, rois).map(|scene| (scene, PanelSide::Left));
+    }
+    let (scene, side) = detect_own_result_panel(frame, rois)?;
+    let edge = rois
+        .get_roi_for_scene_side("player_panel", scene, side)
+        .and_then(|roi| detect_rect_edges(frame, roi))?;
+    (edge >= STRICT_EDGE_THRESHOLD).then_some((scene, side))
+}
+
 fn detect_result_scene_via_edge(
     frame: &CapturedFrame,
     rois: &RoiManager,
     matcher: &impl JacketIndex,
     is_unknown: bool,
-) -> Option<(SceneType, i32)> {
+) -> Option<(SceneType, PanelSide, i32)> {
     // ResultFreestyle, ResultOpen3, ResultOpen2 재킷 ROI는 같은 위치를 공유함
     let jacket_roi = rois.get_roi_for_scene("jacket", SceneType::ResultFreestyle)?;
     let colorbar_roi = rois.get_roi_for_scene("mode_colorbar", SceneType::ResultFreestyle)?;
     let mean = overmax_frame::region_mean_bgr(frame, colorbar_roi);
 
     let is_freestyle_result = detect_freestyle_result_colorbar_match(mean);
-    let open_match_scene = check_open_match_badge(frame, rois);
+    let open_match_scene = detect_open_match_result(frame, rois);
     let gate_ok = is_freestyle_result || open_match_scene.is_some();
 
     if gate_ok {
@@ -129,12 +149,12 @@ fn detect_result_scene_via_edge(
         if let Some(id) = song_id {
             if is_freestyle_result {
                 debug_println!("    [detect_result_scene_via_edge] Result screen detected via freestyle colorbar!");
-                return Some((SceneType::ResultFreestyle, id));
+                return Some((SceneType::ResultFreestyle, PanelSide::Left, id));
             }
 
-            if let Some(fallback_scene) = open_match_scene {
-                debug_println!("    [detect_result_scene_via_edge] Result screen detected via openmatch badge!");
-                return Some((fallback_scene, id));
+            if let Some((open_scene, side)) = open_match_scene {
+                debug_println!("    [detect_result_scene_via_edge] Result screen detected via openmatch DJ POWER label! side={:?}", side);
+                return Some((open_scene, side, id));
             }
         }
     }
@@ -247,10 +267,12 @@ pub(super) fn parse_static_scene(
     rois: &RoiManager,
     matcher: &impl JacketIndex,
     is_unknown: bool,
-) -> (Option<(SceneType, Option<i32>)>, SceneMissDiag) {
+) -> (Option<(SceneType, PanelSide, Option<i32>)>, SceneMissDiag) {
     // 1. 결과창 감지 우선 (Native CV)
-    if let Some((scene, song_id)) = detect_result_scene_via_edge(frame, rois, matcher, is_unknown) {
-        return (Some((scene, Some(song_id))), SceneMissDiag::default());
+    if let Some((scene, side, song_id)) =
+        detect_result_scene_via_edge(frame, rois, matcher, is_unknown)
+    {
+        return (Some((scene, side, Some(song_id))), SceneMissDiag::default());
     }
 
     // 2. 프리스타일 및 오픈매치 선곡창 자켓 매칭 동시 비교하여 경합 (Native CV)
@@ -276,14 +298,14 @@ pub(super) fn parse_static_scene(
             // 둘 다 임계치를 넘었을 경우, 유사도(Similarity)가 더 높은 씬을 승자로 채택
             if f_sim >= o_sim {
                 debug_println!("    [parse_static_scene] Both matched. Freestyle selected by similarity ({:.4} vs {:.4})", f_sim, o_sim);
-                Some((f_scene, Some(f_id)))
+                Some((f_scene, PanelSide::Left, Some(f_id)))
             } else {
                 debug_println!("    [parse_static_scene] Both matched. OpenMatch selected by similarity ({:.4} vs {:.4})", o_sim, f_sim);
-                Some((o_scene, Some(o_id)))
+                Some((o_scene, PanelSide::Left, Some(o_id)))
             }
         }
-        (Some((f_scene, f_id, _)), None) => Some((f_scene, Some(f_id))),
-        (None, Some((o_scene, o_id, _))) => Some((o_scene, Some(o_id))),
+        (Some((f_scene, f_id, _)), None) => Some((f_scene, PanelSide::Left, Some(f_id))),
+        (None, Some((o_scene, o_id, _))) => Some((o_scene, PanelSide::Left, Some(o_id))),
         (None, None) => None,
     };
     (result, diag)
@@ -296,7 +318,7 @@ pub fn detect_static_scene(
 ) -> SceneType {
     parse_static_scene(frame, rois, matcher, true)
         .0
-        .map(|(scene, _)| scene)
+        .map(|(scene, _, _)| scene)
         .unwrap_or(SceneType::Unknown)
 }
 

@@ -16,6 +16,7 @@ pub struct RoiManager {
     offset_x: i32,
     offset_y: i32,
     current_scene: SceneType,
+    panel_side: PanelSide,
     is_atlas: bool,
     pub(crate) config: GlobalRoiConfig,
 }
@@ -29,6 +30,7 @@ impl RoiManager {
             offset_x: 0,
             offset_y: 0,
             current_scene: SceneType::Unknown,
+            panel_side: PanelSide::Left,
             is_atlas: width == 512 && height == 512,
             config: GlobalRoiConfig::default(),
         };
@@ -38,8 +40,22 @@ impl RoiManager {
         manager
     }
 
+    /// 씬을 지정한다. 같은 씬이 다시 들어오면 판별해 둔 패널 쪽을 유지하고,
+    /// 씬이 바뀌면 왼쪽으로 되돌린다.
     pub fn set_scene(&mut self, scene: SceneType) {
+        if scene != self.current_scene {
+            self.set_scene_with_side(scene, PanelSide::Left);
+        }
+    }
+
+    /// 씬과 함께 오픈매치 결과창의 내 패널 쪽을 지정한다. `get_roi`가 이 쪽을 따른다.
+    pub fn set_scene_with_side(&mut self, scene: SceneType, side: PanelSide) {
         self.current_scene = scene;
+        self.panel_side = side;
+    }
+
+    pub fn panel_side(&self) -> PanelSide {
+        self.panel_side
     }
 
     pub fn current_scene(&self) -> SceneType {
@@ -103,7 +119,7 @@ impl RoiManager {
         scene: SceneType,
         side: PanelSide,
     ) -> Option<RoiRect> {
-        if side == PanelSide::Left {
+        if side == PanelSide::Left || !is_result_panel_roi(name) {
             return self.get_roi_for_scene(name, scene);
         }
         if self.is_atlas {
@@ -131,7 +147,7 @@ impl RoiManager {
     }
 
     pub fn get_roi(&self, name: &str) -> Option<RoiRect> {
-        self.get_roi_for_scene(name, self.current_scene)
+        self.get_roi_for_scene_side(name, self.current_scene, self.panel_side)
     }
 
     pub fn and_then_roi<'a, T>(
@@ -207,6 +223,20 @@ impl RoiManager {
             self.offset_y + (y as f32 * self.scale) as i32,
         )
     }
+}
+
+/// 내 패널과 함께 움직이는 결과창 ROI. 상단 자켓처럼 패널 밖 요소는 제외한다.
+fn is_result_panel_roi(name: &str) -> bool {
+    matches!(
+        name,
+        "score"
+            | "rate"
+            | "max_combo_badge"
+            | "openmatch_diff"
+            | "openmatch_mode"
+            | "player_panel"
+            | "dj_power"
+    )
 }
 
 /// 기어가 오른쪽일 때 오픈매치 결과창 패널이 옮겨 가는 x 거리 (1080p 기준).

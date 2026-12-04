@@ -65,6 +65,7 @@ impl Default for GlobalRoiConfig {
                 "max_combo_badge" => (437, 591, 75, 75),
                 "score" => (211, 753, 317, 74),
                 "player_panel" => (212, 830, 316, 40),
+                "dj_power" => (216, 952, 76, 16),
             },
             SceneType::ResultOpen2 => {
                 "jacket" => (705, 14, 60, 60),
@@ -74,6 +75,7 @@ impl Default for GlobalRoiConfig {
                 "max_combo_badge" => (537, 591, 75, 75),
                 "score" => (311, 753, 320, 72),
                 "player_panel" => (312, 830, 316, 40),
+                "dj_power" => (316, 952, 76, 16),
             },
         ];
 

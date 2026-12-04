@@ -195,6 +195,14 @@ impl SceneType {
     }
 }
 
+/// 오픈매치 결과창에서 내 패널이 놓인 쪽. 기어가 오른쪽이면 패널도 오른쪽에 뜬다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PanelSide {
+    #[default]
+    Left,
+    Right,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayContext {
     pub song_id: i32,

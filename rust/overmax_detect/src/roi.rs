@@ -1,5 +1,5 @@
 use crate::roi_config::GlobalRoiConfig;
-use overmax_core::{Difficulty, SceneType};
+use overmax_core::{Difficulty, PanelSide, SceneType};
 use overmax_frame::CapturedFrame;
 use overmax_frame::ImageView;
 pub use overmax_frame::RoiRect;
@@ -94,6 +94,31 @@ impl RoiManager {
         Some(self.transform_roi(RoiRect::from(*roi)))
     }
 
+    /// 오픈매치 결과창 ROI를 내 패널 쪽에 맞춰 반환한다.
+    /// 오른쪽 패널은 왼쪽 패널 배치를 그대로 x축으로 옮긴 것이다(뒤집히지 않음).
+    /// 아틀라스에는 오른쪽 패널 슬롯이 없으므로 아틀라스 모드에서 `Right`는 `None`이다.
+    pub fn get_roi_for_scene_side(
+        &self,
+        name: &str,
+        scene: SceneType,
+        side: PanelSide,
+    ) -> Option<RoiRect> {
+        if side == PanelSide::Left {
+            return self.get_roi_for_scene(name, scene);
+        }
+        if self.is_atlas {
+            return None;
+        }
+        let dx = result_panel_right_dx(scene)?;
+        let roi = self.config.scenes.get(&scene)?.rois.get(name)?;
+        Some(self.transform_roi(RoiRect {
+            x1: roi.x + dx,
+            y1: roi.y,
+            x2: roi.x + roi.width + dx,
+            y2: roi.y + roi.height,
+        }))
+    }
+
     pub fn get_global_roi(&self, name: &str) -> Option<RoiRect> {
         if self.is_atlas {
             return crate::atlas_translator::AtlasTranslator::get_roi_for_scene(
@@ -181,6 +206,16 @@ impl RoiManager {
             self.offset_x + (x as f32 * self.scale) as i32,
             self.offset_y + (y as f32 * self.scale) as i32,
         )
+    }
+}
+
+/// 기어가 오른쪽일 때 오픈매치 결과창 패널이 옮겨 가는 x 거리 (1080p 기준).
+/// 2인은 312→1292, 1인·3인 이상은 212→1392 (실측).
+fn result_panel_right_dx(scene: SceneType) -> Option<i32> {
+    match scene {
+        SceneType::ResultOpen2 => Some(980),
+        SceneType::ResultOpen3 => Some(1180),
+        _ => None,
     }
 }
 

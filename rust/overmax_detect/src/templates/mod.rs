@@ -1,5 +1,6 @@
 pub mod colors;
 pub(crate) mod gameplay_scene;
+pub mod result_panel;
 #[rustfmt::skip]
 pub mod digit;
 

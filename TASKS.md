@@ -260,3 +260,10 @@ Overmax 활성 작업 목록 및 마일스톤 로드맵입니다.
   - [x] 재사용 가능한 크레이트 표 ([module-contracts.md §6](docs/guides/module-contracts.md#6-재사용-가능한-크레이트))
   - [ ] DJMAX 전용 코드 경계 분리: `overmax-frame`의 `atlas_layout`(→ `overmax-core` 의존)과 capture의 GPU 아틀라스 모드를 이동하거나 feature 뒤로
   - [ ] 재사용 크레이트별 `examples/` (예: capture "창 제목으로 1프레임 캡처해 PNG 저장", cv "이미지 해시 비교")
+- [ ] **13.5 [orphera/overmax#46](https://github.com/orphera/overmax/issues/46) 기어가 오른쪽일 때 오픈매치 결과창 수집**
+  - 원인: 기어가 오른쪽이면 내 결과 패널이 오른쪽에 뜨는데(2인 +980px, 1인·3인 이상 +1180px, 1080p 기준) ROI가 왼쪽 고정이라 수집을 놓치고, 2인에서는 왼쪽 상대 패널을 내 기록으로 읽을 수 있었음
+  - [x] 내 패널 아래에만 뜨는 "DJ POWER" 라벨(76×16 템플릿)로 인원 배치와 패널 쪽(`PanelSide`)을 판별, 그 패널 테두리로 재확인
+  - [x] `RoiManager`가 결과창 패널 ROI를 판별한 쪽으로 옮겨 읽음 (상단 자켓 제외)
+  - [x] GPU 아틀라스: 좌우 고정 탐지 슬롯 4개 + 패널 확인 슬롯 2개 추가(46→52), 캡처가 요청된 쪽의 패널 슬롯을 옮겨 복사, 확인 슬롯으로 1프레임 지연 프레임 배제
+  - [x] `verify_pipeline` 샘플 50장 전체 화면·아틀라스 일치 (오른쪽 1인·2인 3장 포함)
+  - [ ] 실제 게임에서 기어 오른쪽 오픈매치 결과 저장 확인 (DXGI 경로)

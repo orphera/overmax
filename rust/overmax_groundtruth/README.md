@@ -50,7 +50,7 @@ assert!(!is_correct(expected, Observed::Unreadable, 0.005));
 | `schema` | O | 형식 버전. 현재 `1`. 다른 값은 파싱 오류다 |
 | `sha256` | O | 이미지 파일 바이트의 SHA-256 (hex, 대소문자 무관) |
 | `file` | O | 이미지 루트 기준 상대 경로 |
-| `traps` | | 이 샘플이 해당하는 알려진 함정의 ID 목록. ID 체계는 사용하는 쪽이 정한다 (Overmax는 [교훈 문서](../../docs/guides/screen-recognition-lessons.md)의 `"A4"` 같은 ID를 쓴다) |
+| `traps` | | 이 샘플이 해당하는 알려진 함정의 ID 목록. ID 체계는 사용하는 쪽이 정한다 (Overmax는 [교훈 문서](https://github.com/orphera/overmax/blob/main/docs/guides/screen-recognition-lessons.md)의 `"A4"` 같은 ID를 쓴다) |
 | `note` | | 자유 메모 |
 
 ### 판독값 (`reading`)

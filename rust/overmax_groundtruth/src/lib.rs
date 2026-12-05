@@ -1,28 +1,4 @@
-//! 화면 판독 도구를 검증하기 위한 정답 라벨.
-//!
-//! 라벨은 JSONL 한 줄에 샘플 하나이며, 이미지는 저장소에 두지 않고 SHA-256으로 연결한다.
-//! 형식 명세는 Overmax 저장소의 `test/groundtruth/README.md`에 있다.
-//!
-//! # 핵심 규칙
-//! - 판독값([`Reading`])은 `value`/`zero`/`absent`/`illegible` 상태를 명시한다.
-//!   필드를 생략하면 "라벨 안 함"이다. "못 읽음"과 "0"을 섞지 않기 위한 형식이다.
-//! - `value`의 글자는 해석한 숫자가 아니라 화면에 보이는 그대로 적는다.
-//! - [`resolve`]는 라벨을 이미지 루트의 파일과 연결하고, 없거나 해시가 다른 샘플을 따로 센다.
-//! - [`expected_observation`] / [`is_correct`]: 판독기 출력([`Observed`])과 라벨을 비교한다.
-//!
-//! 프레임 라벨의 `scene`/`mode`/`diff`는 게임마다 다르므로 문자열 그대로 둔다.
-//! 게임별 enum으로의 변환은 호출하는 쪽에서 한다.
-//!
-//! ```
-//! use overmax_groundtruth::{parse_line, LabelKind, Reading};
-//!
-//! let label = parse_line(
-//!     r#"{"schema":1,"sha256":"ab","file":"a.png","roi":"rate","reading":{"state":"zero"}}"#,
-//! )
-//! .unwrap();
-//! let LabelKind::Roi(roi) = label.kind else { unreachable!() };
-//! assert_eq!(roi.reading, Reading::Zero);
-//! ```
+#![doc = include_str!("../README.md")]
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};

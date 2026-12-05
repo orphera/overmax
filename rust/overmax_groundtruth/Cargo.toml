@@ -7,6 +7,7 @@ repository.workspace = true
 description = "Ground-truth labels for screen-reading tools: JSONL label format linked to local images by SHA-256, with explicit read states and comparison rules"
 keywords = ["ground-truth", "ocr", "labels", "evaluation"]
 categories = ["development-tools::testing"]
+readme = "README.md"
 
 [lints]
 workspace = true

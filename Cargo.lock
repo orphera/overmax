@@ -2951,6 +2951,7 @@ dependencies = [
  "overmax-detect",
  "overmax-engine",
  "overmax-frame",
+ "overmax-groundtruth",
  "overmax-runtime",
  "overmax_cv",
  "pollster",
@@ -3054,6 +3055,15 @@ name = "overmax-frame"
 version = "0.4.3"
 dependencies = [
  "overmax_cv",
+]
+
+[[package]]
+name = "overmax-groundtruth"
+version = "0.4.3"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

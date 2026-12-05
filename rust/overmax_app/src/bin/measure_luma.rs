@@ -17,7 +17,7 @@
 //! 라벨이 `value`/`zero`인 ROI 라벨만 측정한다. `zero`는 rate ROI면 `0.00%`(5자),
 //! score ROI면 `0`(1자)로 본다.
 
-use overmax_app::groundtruth::{parse_jsonl, resolve, LabelKind, Reading};
+use overmax_groundtruth::{parse_jsonl, resolve, LabelKind, Reading};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 

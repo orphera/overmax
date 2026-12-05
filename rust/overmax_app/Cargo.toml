@@ -51,6 +51,7 @@ eframe = { version = "0.36.1", default-features = false, features = [
 ] }
 egui = "0.36.1"
 overmax-core = { path = "../overmax_core" }
+overmax-groundtruth = { path = "../overmax_groundtruth" }
 overmax-data = { path = "../overmax_data" }
 overmax-runtime = { path = "../overmax_runtime" }
 overmax_cv = { path = "../overmax_cv" }

@@ -9,11 +9,11 @@
 //! 현재는 ROI 라벨 중 rate/score 영역만 검사한다. 프레임 라벨과 그 밖의 ROI는
 //! 건너뛴 수로 보고한다. 이미지가 없거나 해시가 다른 샘플도 따로 센다.
 
-use overmax_app::groundtruth::{
-    expected_observation, is_correct, parse_jsonl, resolve, sha256_hex, LabelKind, Observed,
-};
 use overmax_detect::templates::{detect_score, read_rate, RateReading};
 use overmax_frame::ImageView;
+use overmax_groundtruth::{
+    expected_observation, is_correct, parse_jsonl, resolve, sha256_hex, LabelKind, Observed,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

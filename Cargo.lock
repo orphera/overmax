@@ -2939,7 +2939,7 @@ dependencies = [
 
 [[package]]
 name = "overmax-app"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "eframe",
  "egui",
@@ -2976,7 +2976,7 @@ dependencies = [
 
 [[package]]
 name = "overmax-capture"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "futures-util",
  "image",
@@ -2995,7 +2995,7 @@ dependencies = [
 
 [[package]]
 name = "overmax-core"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -3003,7 +3003,7 @@ dependencies = [
 
 [[package]]
 name = "overmax-data"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clap",
  "image",
@@ -3024,7 +3024,7 @@ dependencies = [
 
 [[package]]
 name = "overmax-detect"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "image",
  "overmax-core",
@@ -3034,7 +3034,7 @@ dependencies = [
 
 [[package]]
 name = "overmax-engine"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "image",
  "overmax-capture",
@@ -3051,14 +3051,14 @@ dependencies = [
 
 [[package]]
 name = "overmax-frame"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "overmax_cv",
 ]
 
 [[package]]
 name = "overmax-runtime"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "overmax-core",
  "overmax-data",
@@ -3069,7 +3069,7 @@ dependencies = [
 
 [[package]]
 name = "overmax_cv"
-version = "0.4.2"
+version = "0.4.3"
 
 [[package]]
 name = "parking"

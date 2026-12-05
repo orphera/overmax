@@ -69,3 +69,11 @@ cargo run -p overmax-app --bin verify_groundtruth -- test/groundtruth/auto_failu
 ```
 
 현재는 ROI 라벨 중 `*_rate` / `*_score` 영역만 검사한다. ROI별 정답 수와 기대 상태 → 판독 상태 혼동표를 출력하고, 이미지 없음·해시 불일치·미지원 라벨은 건너뛴 수로 보고한다.
+
+## 회색조 방식 측정
+
+```
+cargo run -p overmax-app --bin measure_luma -- test/groundtruth/auto_failures.jsonl scratch
+```
+
+판독기(템플릿·임계값 규칙)를 쓰지 않고, 회색조 변환 방식별로 전역 대비 이진화 → 열 투영 분할을 거친 글자 수가 라벨 글자 수와 맞는지 센다. 판독 정확도가 아니라 "글자가 배경에서 분리되는가"의 하한 지표다.

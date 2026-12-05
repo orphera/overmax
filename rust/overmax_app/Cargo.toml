@@ -29,6 +29,10 @@ path = "src/bin/measure_breakdown.rs"
 name = "verify_groundtruth"
 path = "src/bin/verify_groundtruth.rs"
 
+[[bin]]
+name = "measure_luma"
+path = "src/bin/measure_luma.rs"
+
 
 [dependencies]
 overmax-engine = { path = "../overmax_engine" }

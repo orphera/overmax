@@ -73,7 +73,7 @@ cargo run -p overmax-app --bin verify_groundtruth -- test/groundtruth/auto_failu
 ## 회색조 방식 측정
 
 ```
-cargo run -p overmax-app --bin measure_luma -- test/groundtruth/auto_failures.jsonl scratch
+cargo run -p overmax-groundtruth --example measure_luma -- test/groundtruth/auto_failures.jsonl scratch
 ```
 
 판독기(템플릿·임계값 규칙)를 쓰지 않고, 회색조 변환 방식별로 전역 대비 이진화 → 열 투영 분할을 거친 글자 수가 라벨 글자 수와 맞는지 센다. 판독 정확도가 아니라 "글자가 배경에서 분리되는가"의 하한 지표다.

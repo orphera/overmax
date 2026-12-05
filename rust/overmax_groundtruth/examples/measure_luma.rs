@@ -1,6 +1,6 @@
 //! 회색조 변환 방식별로 "글자가 제대로 분리되는가"를 정답 라벨에 대해 측정한다.
 //!
-//! 사용법: `measure_luma <labels.jsonl> [이미지 루트 (기본: scratch)]`
+//! 사용법: `cargo run -p overmax-groundtruth --example measure_luma -- [--csv] <labels.jsonl> [이미지 루트 (기본: scratch)]`
 //!
 //! Overmax 판독기(템플릿, 임계값 규칙)는 쓰지 않는다. 각 방식으로 회색조를 만든 뒤
 //! 같은 전역 대비 이진화와 열 투영 분할을 거쳐, 분할된 글자 수가 라벨 글자 수와

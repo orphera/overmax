@@ -30,10 +30,6 @@ name = "verify_groundtruth"
 path = "src/bin/verify_groundtruth.rs"
 
 [[bin]]
-name = "measure_luma"
-path = "src/bin/measure_luma.rs"
-
-[[bin]]
 name = "crop_rois"
 path = "src/bin/crop_rois.rs"
 

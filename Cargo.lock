@@ -3061,6 +3061,8 @@ dependencies = [
 name = "overmax-groundtruth"
 version = "0.4.3"
 dependencies = [
+ "image",
+ "overmax_cv",
  "serde",
  "serde_json",
  "sha2",

@@ -13,13 +13,13 @@ overmax_app        표현 계층 (egui View/Settings/트레이/다이얼로그) 
 overmax_runtime             overmax_engine     감지 결과 분배·V-Archive 작업·추천 계산·IPC  /  감지 워커(캡처+감지 조립)·자켓 인덱스 어댑터
    │                        │   ├── overmax_capture   캡처 엔진·창 추적·Portal
    │                        │   ├── overmax_detect    감지 파이프라인·ROI·PlayState·템플릿 (`JacketIndex` trait)
-   │                        │   └── overmax_frame     공유 프레임 타입·아틀라스 슬롯 표 (capture·detect가 함께 의존)
+   │                        │   └── overmax_frame     공유 프레임 타입·범용 아틀라스 레이아웃 (capture·detect가 함께 의존)
    │                        │
 overmax_data       저장·설정·외부 API·추천 엔진
    │
 overmax_core / overmax_cv   공통 타입 · CV 알고리즘
 
-overmax_tools      개발 도구 (DJMAX 판독기·ROI로 스크린샷 크롭, 정답 라벨 대조). 앱이 의존하지 않는 쪽 끝
+overmax_tools      개발 도구 (DJMAX 판독기·ROI로 스크린샷 크롭, 정답 라벨 대조). overmax_app은 개발용 바이너리의 `load_frame`만 여기서 가져온다
    └── overmax_groundtruth   정답 라벨 형식·로더·비교 규칙 (DJMAX 의존 없음)
 ```
 

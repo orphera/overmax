@@ -4,6 +4,9 @@ use overmax_runtime::varchive_jobs::{UploadCacheError, UploadOutcome};
 
 #[test]
 fn upload_outcome_maps_to_channel_message() {
+    // Messages are built and compared with `t!`, so another test switching
+    // the global locale mid-test would mix languages.
+    let _guard = crate::ui::i18n::LOCALE_TEST_LOCK.lock().unwrap();
     let uploaded = (95.5, false, Some(90.0), Some(false), None);
     let (status, msg, values) = upload_result_message(
         UploadOutcome::Uploaded {

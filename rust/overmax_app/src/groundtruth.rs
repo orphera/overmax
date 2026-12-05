@@ -1,0 +1,256 @@
+//! 정답 라벨(JSONL) 로더. 형식은 `test/groundtruth/README.md` 참조.
+//!
+//! 이미지는 저장소에 없으므로, 라벨의 `file`을 이미지 루트에서 찾아 SHA-256이
+//! 일치할 때만 샘플로 인정한다. 없거나 해시가 다른 샘플은 건너뛴 수로 보고한다.
+
+use overmax_core::{Difficulty, Mode, SceneType};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// 판독값. 필드 자체를 생략하면 "라벨 안 함"이고, 이 값이 있으면 상태가 명시된 것이다.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Reading {
+    /// 화면에 보이는 글자 그대로.
+    Value {
+        text: String,
+    },
+    Zero,
+    Absent,
+    Illegible,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    Own,
+    Contributed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Source {
+    pub origin: Origin,
+    pub capture: Option<String>,
+    pub hdr: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct FrameLabel {
+    pub source: Option<Source>,
+    pub scene: SceneType,
+    pub song_id: Option<i32>,
+    pub mode: Option<Mode>,
+    pub diff: Option<Difficulty>,
+    pub rate: Option<Reading>,
+    pub score: Option<Reading>,
+    pub max_combo: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct RoiLabel {
+    pub roi: String,
+    pub reading: Reading,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LabelKind {
+    Roi(RoiLabel),
+    Frame(Box<FrameLabel>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Label {
+    pub sha256: String,
+    pub file: String,
+    pub traps: Vec<String>,
+    pub note: Option<String>,
+    pub kind: LabelKind,
+}
+
+#[derive(Deserialize)]
+struct Common {
+    schema: u32,
+    sha256: String,
+    file: String,
+    #[serde(default)]
+    traps: Vec<String>,
+    note: Option<String>,
+}
+
+/// JSONL 한 줄을 파싱한다. `roi` 필드가 있으면 ROI 라벨, 없으면 프레임 라벨이다.
+pub fn parse_line(line: &str) -> Result<Label, String> {
+    let value: serde_json::Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
+    let common = Common::deserialize(&value).map_err(|e| e.to_string())?;
+    if common.schema != SCHEMA_VERSION {
+        return Err(format!("unsupported schema {}", common.schema));
+    }
+    let kind = if value.get("roi").is_some() {
+        LabelKind::Roi(RoiLabel::deserialize(&value).map_err(|e| e.to_string())?)
+    } else {
+        LabelKind::Frame(Box::new(
+            FrameLabel::deserialize(&value).map_err(|e| e.to_string())?,
+        ))
+    };
+    Ok(Label {
+        sha256: common.sha256.to_ascii_lowercase(),
+        file: common.file,
+        traps: common.traps,
+        note: common.note,
+        kind,
+    })
+}
+
+/// JSONL 전체를 파싱한다. 빈 줄은 무시하고, 오류는 줄 번호(1부터)와 함께 반환한다.
+pub fn parse_jsonl(text: &str) -> Result<Vec<Label>, String> {
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| !line.trim().is_empty())
+        .map(|(i, line)| parse_line(line).map_err(|e| format!("line {}: {}", i + 1, e)))
+        .collect()
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+pub struct Resolved {
+    pub label: Label,
+    pub path: PathBuf,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Default)]
+pub struct Resolution {
+    pub found: Vec<Resolved>,
+    pub missing: Vec<Label>,
+    pub hash_mismatch: Vec<Label>,
+}
+
+/// 라벨을 이미지 루트의 파일과 연결한다. 해시가 맞는 파일만 `found`에 들어간다.
+pub fn resolve(labels: Vec<Label>, image_root: &Path) -> Resolution {
+    let mut out = Resolution::default();
+    for label in labels {
+        let path = image_root.join(&label.file);
+        match std::fs::read(&path) {
+            Err(_) => out.missing.push(label),
+            Ok(bytes) if sha256_hex(&bytes) != label.sha256 => out.hash_mismatch.push(label),
+            Ok(bytes) => out.found.push(Resolved { label, path, bytes }),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_roi_label_with_reading_states() {
+        let label = parse_line(
+            r#"{"schema":1,"sha256":"AB","file":"a.png","roi":"freestyle_rate","reading":{"state":"value","text":"99.95%"},"traps":["A4"]}"#,
+        )
+        .unwrap();
+        assert_eq!(label.sha256, "ab");
+        assert_eq!(label.traps, vec!["A4"]);
+        assert_eq!(
+            label.kind,
+            LabelKind::Roi(RoiLabel {
+                roi: "freestyle_rate".into(),
+                reading: Reading::Value {
+                    text: "99.95%".into()
+                },
+            })
+        );
+        for (state, expected) in [
+            ("zero", Reading::Zero),
+            ("absent", Reading::Absent),
+            ("illegible", Reading::Illegible),
+        ] {
+            let line = format!(
+                r#"{{"schema":1,"sha256":"x","file":"a.png","roi":"r","reading":{{"state":"{state}"}}}}"#
+            );
+            match parse_line(&line).unwrap().kind {
+                LabelKind::Roi(roi) => assert_eq!(roi.reading, expected),
+                other => panic!("expected roi label, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn parses_frame_label_and_keeps_omitted_fields_unlabeled() {
+        let label = parse_line(
+            r#"{"schema":1,"sha256":"x","file":"f.jpg","source":{"origin":"own","capture":"gdi","hdr":false},"scene":"ResultFreestyle","mode":"6B","diff":"SC","rate":{"state":"zero"}}"#,
+        )
+        .unwrap();
+        let LabelKind::Frame(frame) = label.kind else {
+            panic!("expected frame label");
+        };
+        assert_eq!(frame.scene, SceneType::ResultFreestyle);
+        assert_eq!(frame.mode, Some(Mode::B6));
+        assert_eq!(frame.diff, Some(Difficulty::SC));
+        assert_eq!(frame.rate, Some(Reading::Zero));
+        assert_eq!(frame.song_id, None);
+        assert_eq!(frame.score, None);
+        assert_eq!(frame.max_combo, None);
+        assert_eq!(frame.source.unwrap().origin, Origin::Own);
+    }
+
+    #[test]
+    fn rejects_unknown_schema_and_reports_line_number() {
+        let text = "\n{\"schema\":1,\"sha256\":\"x\",\"file\":\"a\",\"roi\":\"r\",\"reading\":{\"state\":\"absent\"}}\n{\"schema\":2,\"sha256\":\"x\",\"file\":\"a\",\"roi\":\"r\",\"reading\":{\"state\":\"absent\"}}\n";
+        let err = parse_jsonl(text).unwrap_err();
+        assert!(err.starts_with("line 3:"), "{err}");
+        assert!(err.contains("schema 2"), "{err}");
+    }
+
+    #[test]
+    fn committed_label_sets_parse() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/groundtruth");
+        let mut sets = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "jsonl") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                parse_jsonl(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                sets += 1;
+            }
+        }
+        assert!(sets > 0, "no label sets found in {}", dir.display());
+    }
+
+    #[test]
+    fn resolve_separates_found_missing_and_mismatched() {
+        let dir = std::env::temp_dir().join(format!("overmax_gt_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ok.png"), b"ok").unwrap();
+        std::fs::write(dir.join("bad.png"), b"changed").unwrap();
+        let line = |file: &str, sha: &str| {
+            format!(
+                r#"{{"schema":1,"sha256":"{sha}","file":"{file}","roi":"r","reading":{{"state":"absent"}}}}"#
+            )
+        };
+        let ok_hash = sha256_hex(b"ok");
+        let labels = parse_jsonl(
+            &[
+                line("ok.png", &ok_hash),
+                line("bad.png", &ok_hash),
+                line("gone.png", &ok_hash),
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+
+        let r = resolve(labels, &dir);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(r.found.len(), 1);
+        assert_eq!(r.found[0].bytes, b"ok");
+        assert_eq!(r.hash_mismatch[0].file, "bad.png");
+        assert_eq!(r.missing[0].file, "gone.png");
+    }
+}

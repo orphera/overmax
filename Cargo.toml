@@ -10,6 +10,7 @@ members = [
     "rust/overmax_frame",
     "rust/overmax_groundtruth",
     "rust/overmax_runtime",
+    "rust/overmax_tools",
 ]
 resolver = "2"
 

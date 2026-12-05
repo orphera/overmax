@@ -2951,8 +2951,8 @@ dependencies = [
  "overmax-detect",
  "overmax-engine",
  "overmax-frame",
- "overmax-groundtruth",
  "overmax-runtime",
+ "overmax-tools",
  "overmax_cv",
  "pollster",
  "raw-window-handle",
@@ -3077,6 +3077,18 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "overmax-tools"
+version = "0.4.3"
+dependencies = [
+ "image",
+ "overmax-core",
+ "overmax-detect",
+ "overmax-frame",
+ "overmax-groundtruth",
+ "serde_json",
 ]
 
 [[package]]

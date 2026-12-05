@@ -3,16 +3,16 @@
 //! 사용법: `crop_rois <Freestyle|OpenMatch> <출력 폴더> <이미지 폴더 또는 파일>...`
 //!
 //! 판독기가 보는 것과 같은 영역을 얻기 위해 `verify_pipeline`과 같은 로더
-//! (`bin_utils::load_frame`, 1920x1080 정규화)와 런타임 `RoiManager`의 좌표를 쓴다.
+//! (`overmax_tools::load_frame`, 1920x1080 정규화)와 런타임 `RoiManager`의 좌표를 쓴다.
 //! 출력 이름은 `verify_groundtruth --draft`가 읽는 `<숫자>_<씬>_<roi>.png` 형식이다.
 //! 숫자는 원본 파일 이름의 숫자만 이어 붙인 것이다.
 //!
 //! 주의: 실제 캡처의 해상도 정규화(GPU bilinear)와 이 로더(Lanczos3)는 보간이 달라,
 //! 1080p가 아닌 스크린샷의 크롭은 런타임과 픽셀 단위로 같지 않다.
 
-use overmax_app::bin_utils::load_frame;
 use overmax_core::SceneType;
 use overmax_detect::RoiManager;
+use overmax_tools::load_frame;
 use std::path::{Path, PathBuf};
 
 const ROIS: [&str; 2] = ["rate", "score"];

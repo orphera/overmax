@@ -1,3 +1,7 @@
+//! Overmax 개발 도구 공용 코드 (앱 전용, 재사용 대상 아님).
+//!
+//! [`load_frame`]: 스크린샷을 판독기가 기대하는 1920x1080 BGRA 프레임으로 읽는다.
+
 use image::GenericImageView;
 use overmax_frame::CapturedFrame;
 use std::path::Path;

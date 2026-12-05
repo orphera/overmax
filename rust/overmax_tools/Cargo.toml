@@ -1,0 +1,31 @@
+[package]
+name = "overmax-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Overmax development tools: crop DJMAX ROIs from screenshots and check the readers against ground-truth labels"
+
+[lints]
+workspace = true
+
+[lib]
+name = "overmax_tools"
+path = "src/lib.rs"
+
+[[bin]]
+name = "verify_groundtruth"
+path = "src/bin/verify_groundtruth.rs"
+
+[[bin]]
+name = "crop_rois"
+path = "src/bin/crop_rois.rs"
+
+[dependencies]
+overmax-core = { path = "../overmax_core" }
+overmax-detect = { path = "../overmax_detect" }
+overmax-frame = { path = "../overmax_frame" }
+overmax-groundtruth = { path = "../overmax_groundtruth" }
+serde_json = "1"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }

@@ -61,3 +61,11 @@
 | `max_combo` | MAX COMBO 표시 여부 |
 
 `scene`을 제외한 필드는 모두 선택이다. 생략은 "라벨 안 함"이며 검증에서 제외된다.
+
+## 검증 실행
+
+```
+cargo run -p overmax-app --bin verify_groundtruth -- test/groundtruth/auto_failures.jsonl scratch
+```
+
+현재는 ROI 라벨 중 `*_rate` / `*_score` 영역만 검사한다. ROI별 정답 수와 기대 상태 → 판독 상태 혼동표를 출력하고, 이미지 없음·해시 불일치·미지원 라벨은 건너뛴 수로 보고한다.

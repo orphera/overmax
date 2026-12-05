@@ -146,9 +146,92 @@ pub fn resolve(labels: Vec<Label>, image_root: &Path) -> Resolution {
     out
 }
 
+/// 판독기 출력을 라벨과 비교하기 위한 공통 형태.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Observed {
+    Number(f64),
+    Zero,
+    /// 판독기가 값을 내지 않음. 라벨이 `absent`/`illegible`이면 이것이 정답이다.
+    Unreadable,
+}
+
+impl Observed {
+    pub fn state_name(&self) -> &'static str {
+        match self {
+            Self::Number(_) => "value",
+            Self::Zero => "zero",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+/// 라벨이 기대하는 판독기 출력. `value`의 글자는 `%`를 떼고 숫자로 해석한다.
+pub fn expected_observation(reading: &Reading) -> Result<Observed, String> {
+    match reading {
+        Reading::Value { text } => text
+            .trim()
+            .trim_end_matches('%')
+            .parse::<f64>()
+            .map(Observed::Number)
+            .map_err(|_| format!("label text {text:?} is not a number")),
+        Reading::Zero => Ok(Observed::Zero),
+        Reading::Absent | Reading::Illegible => Ok(Observed::Unreadable),
+    }
+}
+
+/// 상태가 같고, 값이면 `tolerance` 안에서 같을 때 정답이다.
+pub fn is_correct(expected: Observed, got: Observed, tolerance: f64) -> bool {
+    match (expected, got) {
+        (Observed::Number(e), Observed::Number(g)) => (e - g).abs() <= tolerance,
+        (e, g) => e == g,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expected_observation_maps_states() {
+        let value = Reading::Value {
+            text: "99.95%".into(),
+        };
+        assert_eq!(expected_observation(&value), Ok(Observed::Number(99.95)));
+        assert_eq!(expected_observation(&Reading::Zero), Ok(Observed::Zero));
+        assert_eq!(
+            expected_observation(&Reading::Absent),
+            Ok(Observed::Unreadable)
+        );
+        assert_eq!(
+            expected_observation(&Reading::Illegible),
+            Ok(Observed::Unreadable)
+        );
+        let bad = Reading::Value {
+            text: "9?.95".into(),
+        };
+        assert!(expected_observation(&bad).is_err());
+    }
+
+    #[test]
+    fn is_correct_requires_same_state_and_close_value() {
+        assert!(is_correct(
+            Observed::Number(99.95),
+            Observed::Number(99.951),
+            0.005
+        ));
+        assert!(!is_correct(
+            Observed::Number(99.95),
+            Observed::Number(99.96),
+            0.005
+        ));
+        assert!(is_correct(Observed::Zero, Observed::Zero, 0.0));
+        assert!(!is_correct(Observed::Zero, Observed::Unreadable, 0.0));
+        assert!(!is_correct(
+            Observed::Unreadable,
+            Observed::Number(0.0),
+            1.0
+        ));
+    }
 
     #[test]
     fn parses_roi_label_with_reading_states() {

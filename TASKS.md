@@ -268,3 +268,13 @@ Overmax 활성 작업 목록 및 마일스톤 로드맵입니다.
   - [x] GPU 아틀라스: 좌우 고정 탐지 슬롯 4개 + 패널 확인 슬롯 2개 추가(46→52), 캡처가 요청된 쪽의 패널 슬롯을 옮겨 복사, 확인 슬롯으로 1프레임 지연 프레임 배제
   - [x] `verify_pipeline` 샘플 50장 전체 화면·아틀라스 일치 (오른쪽 1인·2인 3장 포함)
   - [x] 실제 게임에서 오픈매치 2인·3인 결과 좌우 모두 인식 확인 (1080p)
+- [ ] **13.6 정답 라벨 기반 검증 도구** (방향: 단일 앱 확장보다 디텍션 라이브러리 형태에 집중)
+  - [x] 결정 로그에서 일반화할 수 있는 교훈 정리 ([screen-recognition-lessons.md](docs/guides/screen-recognition-lessons.md), A7·E절은 라벨 측정에서 나옴)
+  - [x] 라벨 형식(JSONL, 이미지는 SHA-256으로 연결해 저장소에 넣지 않음, `value`/`zero`/`absent`/`illegible`)과 로더 — 재사용 크레이트 `overmax-groundtruth` ([명세](rust/overmax_groundtruth/README.md))
+  - [x] 도구: `verify_groundtruth`(판독기 대조, `--draft` 초안), `crop_rois`(스크린샷 ROI 크롭) — 앱 전용 `overmax-tools` / `measure_luma`(회색조 방식별 글자 분리 측정) — `overmax-groundtruth` 예제
+  - [x] 라벨 세트: `auto_failures` 354장(현재 판독기 334장 정답, 오답 20장 모두 "읽지 못함"), 선곡 화면 스크린샷 크롭 146장 ([test/groundtruth](test/groundtruth/README.md))
+  - [ ] 밝은 일러스트가 비치는 선곡 화면 캡처를 모아 채도 회색조 선택 규칙 재측정 (오픈매치 보라색 `100.00%`/`1000000` 미인식, 교훈 A7·E1). 현재 근거는 1프레임뿐이라 판독기 변경 보류
+  - [ ] 결과 화면에서 80% 미만 rate를 범위 밖으로 버리는 동작이 의도인지 확인 (실제 플레이 기록 69.61% 등이 "읽지 못함")
+  - [ ] 점수 칸에 `0`만 표시될 때(미플레이) 점수 판독기가 6~7자리만 받아 "읽지 못함"이 되는 동작 확인
+  - [ ] `verify_groundtruth`에 프레임 라벨(씬·곡·모드·난이도) 검증 추가
+  - [ ] Overmax 밖 저장소에서 `overmax-groundtruth`를 git 의존성으로 써 보기

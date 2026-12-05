@@ -63,6 +63,8 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 - `overmax_core`: 공통 데이터 모델 및 핵심 상태 구조체 (`GameSessionState`, `PlayContext`, `SceneType`)
 - `overmax_data`: 설정 파싱, SQLite DB (`RecordDB`), V-Archive API 클라이언트, 추천 정렬 로직 및 유사도 검색 알고리즘
 - `overmax_cv`: 이미지 매칭(HOG, Perceptual Hash), 템플릿 매칭 전처리(휘도/글로벌 콘트라스트 이진화, 문자 분할) 및 문자 매칭(이진 매칭, ZNCC 소프트 매칭)
+- `overmax_groundtruth`: 판독 도구 검증용 정답 라벨 형식·로더·비교 규칙 (재사용 크레이트, DJMAX 의존 없음). 라벨은 `test/groundtruth/*.jsonl`, 이미지는 저장소에 넣지 않고 SHA-256으로 연결 (명세: `rust/overmax_groundtruth/README.md`)
+- `overmax_tools`: 앱 전용 개발 도구 (`verify_groundtruth`, `crop_rois`, 공용 `load_frame`). 앱 런타임은 이 크레이트의 로더만 개발용 바이너리에서 다시 내보낸다
 
 ## 데이터 흐름 및 스레드 구조
 
@@ -197,6 +199,7 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 
 # Future Focus
 
+0. **디텍션 라이브러리 방향 (2026-12)**: 단일 앱 기능 확장보다, 다른 사람(과 AI 도구)이 게임 화면 판독기를 만들 때 덜 헤매도록 돕는 형태를 우선한다. 코드보다 "올바른 방법을 찾는 데 드는 비용"을 줄이는 것 — 일반화된 교훈([docs/guides/screen-recognition-lessons.md](docs/guides/screen-recognition-lessons.md)), 정답 라벨 형식과 검증·측정 도구(`overmax-groundtruth`) — 에 무게를 둔다. 판독기를 바꾸기 전에는 라벨 세트 전체에서 살리는 것/깨뜨리는 것을 먼저 센다(교훈 E3).
 1. **외부 연동 및 IPC 프로토콜 고도화** — **완료 (v0.5.0)**:
    - SSE 이벤트 스트리밍(`scene_detected`/`song_detected`/`play_verified` + 접속 시 `state_snapshot`)과 JSON-RPC 2.0 메서드(`get_current_context`, `get_recommendations`, `set_overlay_visibility`, `list_methods`) 구현 완료.
    - Provider 규격(`overmax-recommend/1`)과 IPC 규격(`overmax-ipc/1`)은 역할이 다른 별개 프로토콜로 유지하되, `song_id`/`mode`/`diff` 공통 와이어 어휘와 `x/1` 버저닝 문화를 공유하도록 단일화 완료 (`RecommendEntry` serde rename + 계약 고정 테스트, 프로토콜 ID 상수화).
@@ -221,6 +224,8 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
   - SQLite RecordDB, V-Archive 증분 동기화(`since`), StartupCacheManager 비동기 기동, Provider Protocol 등
 - 🎨 **UI 컴포넌트 & 다국어 (i18n)**: [docs/decisions/ui_and_i18n.md](docs/decisions/ui_and_i18n.md)
   - 0-Cost 단일 `t!` i18n 매크로, Auto-Fit 레이아웃, 오버레이 테마/투명도, 모듈형 컴포넌트 등
+- 📦 **워크스페이스 & 크레이트 재사용**: [docs/decisions/workspace_and_reuse.md](docs/decisions/workspace_and_reuse.md)
+  - 재사용 크레이트 범위(`overmax_cv`/`overmax-frame`/`overmax-capture`/`overmax-groundtruth`), git 의존성 배포, DJMAX 전용 코드 경계
 - 🐧 **Linux 플랫폼 지원**: [docs/decisions/linux_support.md](docs/decisions/linux_support.md) ([사용자 가이드: docs/guides/linux-support.md](docs/guides/linux-support.md))
 - 🔌 **외부 연동 & IPC 서비스**: [docs/plans/2026-08-26-ipc-service-architecture.md](docs/plans/2026-08-26-ipc-service-architecture.md)
   - SSE + JSON-RPC 2.0 트랜스포트, 포트 대역 정책, 이벤트 봉투 규격, 스레드 모델 등

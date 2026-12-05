@@ -57,12 +57,17 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 
 ## Workspace Crate 구조
 
+계층·의존 규칙과 공개 API는 [docs/guides/module-contracts.md](docs/guides/module-contracts.md)가 기준이다.
+
 - `overmax_app`: 메인 GUI 애플리케이션 (`egui/winit` 기반 멀티 뷰포트 오버레이 UI, 설정/동기화/디버그 창 및 윈도우 스타일 제어, 런타임 결과의 화면 반영·다국어 문구 조립, 앱 프로세스 관리)
 - `overmax_runtime`: UI 없는 런타임 (감지 결과 분배 허브 `hub::Runtime` — 결과창 기록 스냅샷·PB 판정 → 기록 저장 → `RuntimeObserver`; IPC 서버·관찰자, 추천 계산 `derived`, V-Archive 업로드 판단·백그라운드 작업, 자동 업로드 스케줄러). egui·`overmax_engine`에 의존하지 않음 (계약: `docs/guides/module-contracts.md`)
-- `overmax_engine`: 화면 캡처 및 실시간 디텍션 핵심 엔진 (GDI/DXGI 캡처, 템플릿 매칭 디텍터, Hysteresis 버퍼, ROI 관리 및 템플릿 데이터)
+- `overmax_engine`: 감지 워커 (`detection_worker` — 캡처와 판독 파이프라인을 조립해 스레드로 실행)와 자켓 인덱스 어댑터 (`ImageIndexJacket` — `overmax_data` 이미지 인덱스를 `overmax_detect::JacketIndex`로 연결)
+- `overmax_detect`: DJMAX 화면 판독 (감지 파이프라인, 씬 판정, Hysteresis 버퍼, PlayState, ROI 표·`RoiManager`, DJMAX GPU 아틀라스 슬롯 표, 템플릿 매칭 `templates`, 텔레메트리). `overmax_data`에 의존하지 않음
+- `overmax_capture`: 게임 창 추적과 저부하 화면 캡처 (Windows: DXGI/WGC/GDI 적응형·HDR→SDR 복원 / Linux: XComposite·MIT-SHM, XDG Portal). 재사용 크레이트, DJMAX 의존 없음
+- `overmax_frame`: 캡처와 판독이 공유하는 BGRA 프레임·ROI 사각형·크롭 뷰·창 기하 타입, 범용 아틀라스 레이아웃. 재사용 크레이트, DJMAX 의존 없음
 - `overmax_core`: 공통 데이터 모델 및 핵심 상태 구조체 (`GameSessionState`, `PlayContext`, `SceneType`)
 - `overmax_data`: 설정 파싱, SQLite DB (`RecordDB`), V-Archive API 클라이언트, 추천 정렬 로직 및 유사도 검색 알고리즘
-- `overmax_cv`: 이미지 매칭(HOG, Perceptual Hash), 템플릿 매칭 전처리(휘도/글로벌 콘트라스트 이진화, 문자 분할) 및 문자 매칭(이진 매칭, ZNCC 소프트 매칭)
+- `overmax_cv`: 이미지 매칭(HOG, Perceptual Hash), 템플릿 매칭 전처리(휘도/글로벌 콘트라스트 이진화, 문자 분할) 및 문자 매칭(이진 매칭, ZNCC 소프트 매칭). 재사용 크레이트
 - `overmax_groundtruth`: 판독 도구 검증용 정답 라벨 형식·로더·비교 규칙 (재사용 크레이트, DJMAX 의존 없음). 라벨은 `test/groundtruth/*.jsonl`, 이미지는 저장소에 넣지 않고 SHA-256으로 연결 (명세: `rust/overmax_groundtruth/README.md`)
 - `overmax_tools`: 앱 전용 개발 도구 (`verify_groundtruth`, `crop_rois`, 공용 `load_frame`). 앱 런타임은 이 크레이트의 로더만 개발용 바이너리에서 다시 내보낸다
 

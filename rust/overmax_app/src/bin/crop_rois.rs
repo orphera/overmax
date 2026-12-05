@@ -55,7 +55,7 @@ fn crop_and_save(path: &Path, scene: SceneType, scene_tag: &str, out_dir: &Path)
     let Some(frame) = load_frame(path) else {
         return 0;
     };
-    let rois = RoiManager::new(frame.width as i32, frame.height as i32);
+    let rois = RoiManager::new(frame.width, frame.height);
     let mut saved = 0;
     for name in ROIS {
         let Some(view) = rois

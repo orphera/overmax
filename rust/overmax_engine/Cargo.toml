@@ -28,7 +28,3 @@ portal-capture = ["overmax-capture/portal-capture"]
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = ["Win32_System_WinRT"] }
-
-[dev-dependencies]
-overmax_cv = { path = "../overmax_cv" }
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }

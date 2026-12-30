@@ -857,8 +857,8 @@ fn test_diagnose_result_scenes() {
     ];
 
     use overmax_core::SceneType;
+    use overmax_detect::detect_freestyle_result_colorbar_match;
     use overmax_detect::RoiManager;
-    use overmax_detect::{check_open_match_badge, detect_freestyle_result_colorbar_match};
     use overmax_frame::CapturedFrame;
 
     for (label, fname) in result_files {
@@ -901,15 +901,12 @@ fn test_diagnose_result_scenes() {
         let mean = overmax_frame::region_mean_bgr(&frame, colorbar_roi);
         let is_fs_colorbar = detect_freestyle_result_colorbar_match(mean);
 
-        let open_badge = check_open_match_badge(&frame, &rois);
-
         println!("\n=== Diagnostic for {} ({}) ===", label, fname);
         println!(
             "  Colorbar mean BGR: [B={}, G={}, R={}]",
             mean.b, mean.g, mean.r
         );
         println!("  is_fs_colorbar: {}", is_fs_colorbar);
-        println!("  check_open_match_badge: {:?}", open_badge);
 
         if fname.contains("1788933902") {
             // Dreamscape deep inspection

@@ -87,22 +87,6 @@ fn test_src_rect_matches_global_roi_config() {
                 assert_eq!(slot.src_rect.y, expected.y);
                 assert_eq!(slot.src_rect.width, expected.width + 16);
                 assert_eq!(slot.src_rect.height, expected.height);
-            } else if slot.scene == SceneType::ResultOpen3 && slot.name == "player_panel" {
-                // Open3/Open2 패널 합집합 + 엣지 마진(8px) 확장 슬롯임을 검증
-                let open2 = global_config
-                    .scenes
-                    .get(&SceneType::ResultOpen2)
-                    .and_then(|c| c.rois.get("player_panel"))
-                    .expect("player_panel not found in ResultOpen2");
-                assert_eq!(slot.src_rect.x, expected.x - 8);
-                assert_eq!(slot.src_rect.y, expected.y - 8);
-                assert_eq!(
-                    slot.src_rect.x + slot.src_rect.width,
-                    open2.x + open2.width + 8
-                );
-                assert_eq!(slot.src_rect.height, expected.height + 16);
-                assert_eq!(open2.y, expected.y);
-                assert_eq!(open2.height, expected.height);
             } else {
                 assert_eq!(
                     slot.src_rect, *expected,

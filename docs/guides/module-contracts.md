@@ -53,7 +53,7 @@ overmax_tools      개발 도구 (DJMAX 판독기·ROI로 스크린샷 크롭, �
 | `overmax_detect` | `DetectionPipeline<J>`, `DetectionOutput`, `SleepHint`, `JacketMatchStatus`, `JacketIndex`, `JacketHit` | 감지 파이프라인과 자켓 인덱스 경계 (§3.3) |
 | `overmax_detect` | `RoiManager`, `GlobalRoiConfig`, `SceneRoiConfig`, `AtlasTranslator` | ROI 표와 아틀라스 좌표 해석 |
 | `overmax_detect` | `AtlasSlot`, `ATLAS_SLOTS`, `ATLAS_WIDTH`/`ATLAS_HEIGHT`/`ATLAS_SLOT_COUNT`, `atlas_layout_for_side`, `build_virtual_atlas`, `build_virtual_atlas_for_side`, `result_panel_right_dx` | DJMAX GPU 아틀라스 슬롯 표와, 캡처·가상 아틀라스에 넘길 `AtlasLayout` 생성 |
-| `overmax_detect` | `detect_static_scene`, `check_open_match_badge`, `detect_freestyle_result_colorbar_match`, `detect_button_mode`, `detect_difficulty`, `detect_max_combo`, `MIN_VALID_RATE`, `templates::*` | 단일 프레임 판독 함수 (도구·테스트용) |
+| `overmax_detect` | `detect_static_scene`, `detect_freestyle_result_colorbar_match`, `detect_button_mode`, `detect_difficulty`, `detect_max_combo`, `MIN_VALID_RATE`, `templates::*` | 단일 프레임 판독 함수 (도구·테스트용) |
 | `overmax_detect` | `RuntimeTelemetry`, `PipelineStatsCollector`, `PipelineTelemetrySnapshot`, `DetectionDeliveryTelemetry`, `TimingAggregator`, `format_duration_us`, `current_timestamp_str` | 감지·전달 텔레메트리 |
 | `overmax_capture` | `CaptureEngine`, `CaptureErrorAction`, `AdaptiveCaptureEngine`, `PreferredCaptureEngine` (Windows), `hdr_pipeline` (Windows) | 화면 캡처 엔진 |
 | `overmax_capture` | `WindowTracker`, `FocusState`, `PresentationObservation`, `SharedPresentationObservation`, `restore_foreground_by_title`, `encode_wide`·`find_hwnd_by_title` (Windows) | 게임 창 추적 |

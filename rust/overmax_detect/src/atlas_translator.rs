@@ -94,12 +94,6 @@ impl AtlasTranslator {
                 x2: 359,
                 y2: 168,
             }),
-            (SceneType::ResultOpen3, b"player_panel") => Some(RoiRect {
-                x1: 88,
-                y1: 464,
-                x2: 404,
-                y2: 504,
-            }),
             (SceneType::ResultOpen3, b"rate") => Some(RoiRect {
                 x1: 204,
                 y1: 320,
@@ -130,12 +124,6 @@ impl AtlasTranslator {
                 y1: 168,
                 x2: 362,
                 y2: 240,
-            }),
-            (SceneType::ResultOpen2, b"player_panel") => Some(RoiRect {
-                x1: 188,
-                y1: 464,
-                x2: 504,
-                y2: 504,
             }),
             (SceneType::ResultOpen2, b"rate") => Some(RoiRect {
                 x1: 191,
@@ -567,15 +555,9 @@ mod tests {
     fn test_no_translator_mapping_without_backing_slot() {
         // diff_panel은 난이도 무지 별칭이다.
         // ResultOpen3/Open2의 jacket은 3씬의 src_rect가 동일해 ResultFreestyle 슬롯을 공유한다.
-        // ResultOpen2의 player_panel은 Open3/Open2 합집합으로 확장된 ResultOpen3 슬롯을 공유한다.
         let shared: &[(SceneType, SceneType, &str)] = &[
             (SceneType::ResultOpen3, SceneType::ResultFreestyle, "jacket"),
             (SceneType::ResultOpen2, SceneType::ResultFreestyle, "jacket"),
-            (
-                SceneType::ResultOpen2,
-                SceneType::ResultOpen3,
-                "player_panel",
-            ),
         ];
         let has_slot = |scene: SceneType, name: &str| {
             ATLAS_SLOTS

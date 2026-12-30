@@ -522,9 +522,7 @@ impl<J: JacketIndex> DetectionPipeline<J> {
 }
 
 mod scene;
-pub use scene::{
-    check_open_match_badge, detect_freestyle_result_colorbar_match, detect_static_scene,
-};
+pub use scene::{detect_freestyle_result_colorbar_match, detect_static_scene};
 use scene::{parse_static_scene, FoundScene};
 
 #[cfg(test)]

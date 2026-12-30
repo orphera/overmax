@@ -1,4 +1,4 @@
-//! 씬 판별 (정적 씬 파싱, 결과·자켓 게이트, 엣지/색 검사).
+//! 화면에서 결과창과 선곡 화면을 알아본다.
 
 use super::SceneMiss;
 use crate::jacket_index::{JacketHit, JacketIndex};
@@ -8,8 +8,6 @@ use crate::templates::FREESTYLE_RESULT_MODE_COLORS;
 use overmax_core::{PanelSide, SceneType};
 use overmax_cv::Bgr;
 use overmax_frame::CapturedFrame;
-
-const STRICT_EDGE_THRESHOLD: f32 = 25.0;
 
 /// 알아본 화면과 그 화면의 곡.
 pub(super) struct FoundScene {
@@ -33,64 +31,7 @@ pub fn detect_freestyle_result_colorbar_match(mean: Bgr) -> bool {
     get_min_color_distance(mean, &FREESTYLE_RESULT_MODE_COLORS) <= 40.0f32
 }
 
-pub fn check_open_match_badge(frame: &CapturedFrame, rois: &RoiManager) -> Option<SceneType> {
-    // PlayerPanel ROI 엣지 확인
-    let edge_strength_result_open3 = rois
-        .get_roi_for_scene("player_panel", SceneType::ResultOpen3)
-        .and_then(|roi| detect_rect_edges(frame, roi));
-
-    let edge_strength_result_open2 = rois
-        .get_roi_for_scene("player_panel", SceneType::ResultOpen2)
-        .and_then(|roi| detect_rect_edges(frame, roi));
-
-    match (edge_strength_result_open2, edge_strength_result_open3) {
-        (Some(strength2), Some(strength3)) => {
-            if strength2 >= STRICT_EDGE_THRESHOLD && strength3 >= STRICT_EDGE_THRESHOLD {
-                return Some(if strength2 > strength3 {
-                    SceneType::ResultOpen2
-                } else {
-                    SceneType::ResultOpen3
-                });
-            } else if strength2 >= STRICT_EDGE_THRESHOLD {
-                return Some(SceneType::ResultOpen2);
-            } else if strength3 >= STRICT_EDGE_THRESHOLD {
-                return Some(SceneType::ResultOpen3);
-            }
-        }
-        (Some(strength2), None) => {
-            if strength2 >= STRICT_EDGE_THRESHOLD {
-                return Some(SceneType::ResultOpen2);
-            }
-        }
-        (None, Some(strength3)) => {
-            if strength3 >= STRICT_EDGE_THRESHOLD {
-                return Some(SceneType::ResultOpen3);
-            }
-        }
-        (None, None) => {}
-    }
-
-    None
-}
-
-/// 오픈매치 결과창의 인원 배치와 내 패널 쪽을 판별한다.
-///
-/// 2인 화면은 상대 패널도 같은 모양이라 테두리만으로는 내 쪽을 고를 수 없다. 내 패널 아래에만
-/// 뜨는 "DJ POWER" 라벨로 자리를 정하고, 그 자리의 패널 테두리로 한 번 더 확인한다.
-/// 아틀라스 모드의 오른쪽 패널은 테두리 슬롯이 없어 라벨 확인만으로 정한다.
-fn detect_open_match_result(
-    frame: &CapturedFrame,
-    rois: &RoiManager,
-) -> Option<(SceneType, PanelSide)> {
-    let (scene, side) = detect_own_result_panel(frame, rois)?;
-    let Some(panel_roi) = rois.get_roi_for_scene_side("player_panel", scene, side) else {
-        return Some((scene, side));
-    };
-    let edge = detect_rect_edges(frame, panel_roi)?;
-    (edge >= STRICT_EDGE_THRESHOLD).then_some((scene, side))
-}
-
-fn detect_result_scene_via_edge(
+fn detect_result_scene(
     frame: &CapturedFrame,
     rois: &RoiManager,
     matcher: &impl JacketIndex,
@@ -101,11 +42,10 @@ fn detect_result_scene_via_edge(
     let mean = overmax_frame::region_mean_bgr(frame, colorbar_roi);
 
     let is_freestyle_result = detect_freestyle_result_colorbar_match(mean);
-    let open_match_scene = detect_open_match_result(frame, rois);
     let (scene, side) = if is_freestyle_result {
         (SceneType::ResultFreestyle, PanelSide::Left)
     } else {
-        open_match_scene?
+        detect_own_result_panel(frame, rois)?
     };
 
     // 자켓까지 맞아야 결과창이다
@@ -140,7 +80,7 @@ pub(super) fn parse_static_scene(
     matcher: &impl JacketIndex,
 ) -> Result<FoundScene, SceneMiss> {
     // 1. 결과창 감지 우선
-    if let Some(found) = detect_result_scene_via_edge(frame, rois, matcher) {
+    if let Some(found) = detect_result_scene(frame, rois, matcher) {
         return Ok(found);
     }
 
@@ -167,12 +107,6 @@ pub fn detect_static_scene(
     matcher: &impl JacketIndex,
 ) -> SceneType {
     parse_static_scene(frame, rois, matcher).map_or(SceneType::Unknown, |found| found.scene)
-}
-
-fn detect_rect_edges(frame: &CapturedFrame, roi: overmax_frame::RoiRect) -> Option<f32> {
-    let margin = 8;
-    roi.with_margin(margin)
-        .and_then(frame, |ext_img| ext_img.detect_edges(margin as usize).ok())
 }
 
 fn check_category_band_solid(

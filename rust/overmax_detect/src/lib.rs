@@ -25,8 +25,8 @@ pub use atlas_layout::{
 };
 pub use atlas_translator::AtlasTranslator;
 pub use detection_pipeline::{
-    check_open_match_badge, detect_freestyle_result_colorbar_match, detect_static_scene,
-    DetectionOutput, DetectionPipeline, JacketMatchStatus, SleepHint,
+    detect_freestyle_result_colorbar_match, detect_static_scene, DetectionOutput,
+    DetectionPipeline, JacketMatchStatus, SleepHint,
 };
 pub use jacket_index::{JacketHit, JacketIndex};
 pub use play_state::{detect_button_mode, detect_difficulty, detect_max_combo, MIN_VALID_RATE};

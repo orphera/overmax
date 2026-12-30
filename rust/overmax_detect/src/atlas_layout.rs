@@ -9,7 +9,7 @@ use overmax_frame::{AtlasCopy, AtlasLayout, CapturedFrame, RawRoiRect};
 /// GPU 아틀라스 텍스처 규격 (512x512 RGBA8, 1 MB)
 pub const ATLAS_WIDTH: u32 = 512;
 pub const ATLAS_HEIGHT: u32 = 512;
-pub const ATLAS_SLOT_COUNT: usize = 52;
+pub const ATLAS_SLOT_COUNT: usize = 51;
 
 /// 정적 아틀라스 내부의 개별 ROI 슬롯 배치 정보
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +36,7 @@ pub const fn result_panel_right_dx(scene: SceneType) -> Option<i32> {
 
 impl AtlasSlot {
     /// 내 패널과 함께 움직이는 오픈매치 결과창 슬롯인지. 패널 쪽 고정 탐지 슬롯
-    /// (`dj_power_probe_*`), 상단 자켓, 2인·3인 합집합 슬롯(`player_panel`)은 제외한다.
+    /// (`dj_power_probe_*`)과 상단 자켓은 제외한다.
     pub fn follows_result_panel(&self) -> bool {
         matches!(self.scene, SceneType::ResultOpen2 | SceneType::ResultOpen3)
             && matches!(
@@ -337,24 +337,6 @@ pub const ATLAS_SLOTS: [AtlasSlot; ATLAS_SLOT_COUNT] = [
             y: 0,
             width: 60,
             height: 60,
-        },
-    },
-    // ResultOpen3(x 212..528)와 ResultOpen2(x 312..628) player_panel의 합집합에
-    // detect_rect_edges가 읽는 8px 외곽 마진을 더한 단일 슬롯. 두 씬이 이 슬롯을 공유한다.
-    AtlasSlot {
-        scene: SceneType::ResultOpen3,
-        name: "player_panel",
-        src_rect: RawRoiRect {
-            x: 204,
-            y: 822,
-            width: 432,
-            height: 56,
-        },
-        atlas_rect: RawRoiRect {
-            x: 80,
-            y: 456,
-            width: 432,
-            height: 56,
         },
     },
     AtlasSlot {

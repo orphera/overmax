@@ -192,76 +192,36 @@ impl RecordDB {
         is_max_combo: bool,
         only_if_improved: bool,
     ) -> std::result::Result<bool, String> {
-        let button_mode = button_mode.as_str();
-        let difficulty = difficulty.as_str();
-        let sid = song_id.to_string();
-        let steam_id = self.get_steam_id();
-        let is_max_combo_int = if is_max_combo { 1 } else { 0 };
-
+        // 결과창은 더 나은 값만 받고, 선곡창은 화면의 값을 그대로 받는다. 바뀌지 않으면 `updated_at`도 그대로 둔다.
+        let (set, changed) = if only_if_improved {
+            (
+                "rate = MAX(rate, excluded.rate),
+                 is_max_combo = MAX(is_max_combo, excluded.is_max_combo)",
+                "excluded.rate > rate OR excluded.is_max_combo > is_max_combo",
+            )
+        } else {
+            (
+                "rate = excluded.rate, is_max_combo = excluded.is_max_combo",
+                "ABS(excluded.rate - rate) >= 0.001 OR excluded.is_max_combo <> is_max_combo",
+            )
+        };
         self.with_conn(|conn| {
-            let mut existing_rate: Option<f64> = None;
-            let mut existing_max_combo: Option<i32> = None;
-
-            let query_res = conn.query_row(
-                "SELECT rate, is_max_combo FROM records 
-                 WHERE steam_id = ?1 AND song_id = ?2 AND button_mode = ?3 AND difficulty = ?4",
-                params![steam_id, sid, button_mode, difficulty],
-                |row| {
-                    let r: Option<f64> = row.get(0).ok();
-                    let mc: Option<i32> = row.get(1).ok();
-                    Ok((r, mc))
-                },
-            );
-
-            if let Ok((r, mc)) = query_res {
-                existing_rate = r;
-                existing_max_combo = mc;
-            }
-
-            let mut final_rate = rate;
-            let mut final_max_combo = is_max_combo_int;
-
-            if only_if_improved {
-                let should_update_rate = existing_rate.is_none_or(|ext_r| rate > ext_r);
-                let should_update_combo =
-                    existing_max_combo.is_none_or(|ext_mc| is_max_combo_int > ext_mc);
-
-                if !should_update_rate && !should_update_combo {
-                    return Ok(false);
-                }
-
-                final_rate = existing_rate.map_or(rate, |ext_r| rate.max(ext_r));
-                final_max_combo = existing_max_combo
-                    .map_or(is_max_combo_int, |ext_mc| is_max_combo_int.max(ext_mc));
-            } else {
-                // 선곡창(only_if_improved = false) 탐색 시:
-                // 기존 기록과 rate 및 is_max_combo가 완전히 동일하다면 updated_at을 오염시키지 않고 즉시 반환
-                if let (Some(ext_r), Some(ext_mc)) = (existing_rate, existing_max_combo) {
-                    if (ext_r - rate).abs() < 0.001 && ext_mc == is_max_combo_int {
-                        return Ok(false);
-                    }
-                }
-            }
-
-            conn.execute(
-                "INSERT INTO records (
-                    steam_id, song_id, button_mode, difficulty, rate, is_max_combo
-                )
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                ON CONFLICT(steam_id, song_id, button_mode, difficulty) DO UPDATE SET
-                    rate          = excluded.rate,
-                    is_max_combo  = excluded.is_max_combo,
-                    updated_at    = CAST(strftime('%s', 'now') AS INTEGER)",
-                params![
-                    steam_id,
-                    sid,
-                    button_mode,
-                    difficulty,
-                    final_rate,
-                    final_max_combo
-                ],
-            )?;
-            Ok(true)
+            let rows = conn
+                .prepare_cached(&format!(
+                    "INSERT INTO records (steam_id, song_id, button_mode, difficulty, rate, is_max_combo)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT DO UPDATE SET {set}, updated_at = CAST(strftime('%s', 'now') AS INTEGER)
+                     WHERE {changed}"
+                ))?
+                .execute(params![
+                    self.get_steam_id(),
+                    song_id.to_string(),
+                    button_mode.as_str(),
+                    difficulty.as_str(),
+                    rate,
+                    is_max_combo
+                ])?;
+            Ok(rows > 0)
         })
     }
 

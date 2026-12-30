@@ -642,6 +642,32 @@ fn test_song_select_browsing_preserves_records_updated_at() {
 }
 
 #[test]
+fn upsert_keeps_the_better_value_or_takes_the_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = RecordDB::new(dir.path().join("record.db"), None);
+    assert!(db.initialize());
+    let save = |rate, max_combo, only_if_improved| {
+        let saved = db.upsert(
+            1,
+            Mode::B4,
+            Difficulty::SC,
+            rate,
+            max_combo,
+            only_if_improved,
+        );
+        (saved, db.get(1, Mode::B4, Difficulty::SC).unwrap())
+    };
+    assert_eq!(save(98.0, false, true), (true, (98.0, false)));
+    // 결과창: 하나라도 나아지면 저장하고, 나은 쪽을 남긴다.
+    assert_eq!(save(97.0, false, true), (false, (98.0, false)));
+    assert_eq!(save(97.0, true, true), (true, (98.0, true)));
+    assert_eq!(save(99.0, false, true), (true, (99.0, true)));
+    // 선곡창: 화면의 값이 맞다. 0.001보다 작은 차이는 같은 값이다.
+    assert_eq!(save(99.0005, true, false), (false, (99.0, true)));
+    assert_eq!(save(97.0, false, false), (true, (97.0, false)));
+}
+
+#[test]
 fn a_record_better_by_one_step_needs_upload() {
     for step in 9000..10000 {
         let rate = |step: i32| step as f32 / 100.0;

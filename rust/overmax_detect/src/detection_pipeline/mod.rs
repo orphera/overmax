@@ -360,8 +360,10 @@ impl<J: JacketIndex> DetectionPipeline<J> {
                         now,
                         scene
                     );
-                    self.rois.set_scene_with_side(scene, side);
                     final_scene = self.commit_scene(scene);
+                    if final_scene == scene {
+                        self.rois.set_scene_with_side(scene, side);
+                    }
                 }
                 Err(reason) => {
                     debug_println!(
@@ -389,8 +391,11 @@ impl<J: JacketIndex> DetectionPipeline<J> {
 
     /// Results and in-game scenes share the existing two-inspection commitment.
     /// A miss breaks the streak; cached ticks never call this method.
+    ///
+    /// 잠깐 못 본 사이에 방금 있던 화면이 다시 보이면 새 화면이 아니므로 바로 이어 간다.
     fn commit_scene(&mut self, candidate: SceneType) -> SceneType {
-        if candidate.is_result() || candidate.is_ingame() {
+        let returned = self.hysteresis.is_active && candidate == self.rois.current_scene();
+        if (candidate.is_result() || candidate.is_ingame()) && !returned {
             if candidate == self.pending_scene {
                 self.scene_streak = self.scene_streak.saturating_add(1).min(2);
             } else {

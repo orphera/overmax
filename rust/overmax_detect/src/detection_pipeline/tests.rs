@@ -222,6 +222,57 @@ fn ingame_scenes_share_result_commitment_and_break_on_misses() {
     assert_eq!(pipeline.commit_scene(SceneType::Paused), SceneType::Unknown);
 }
 
+/// 어떤 그림이든 7번 곡으로 아는 인덱스.
+struct OneSongIndex;
+
+impl JacketIndex for OneSongIndex {
+    fn is_ready(&self) -> bool {
+        true
+    }
+    fn match_jacket(&self, _: &overmax_frame::ImageRegion) -> Option<JacketHit> {
+        Some(JacketHit {
+            song_id: 7,
+            similarity: 1.0,
+        })
+    }
+}
+
+/// 처음 들어간 결과창은 두 번 확인하지만, 잠깐 가려졌다 돌아온 결과창은 바로 이어 간다.
+/// 다시 확인하느라 화면을 나간 것으로 치면 같은 플레이의 완료 이벤트가 한 번 더 나간다.
+#[test]
+fn a_result_screen_hidden_for_a_moment_needs_no_second_look() {
+    use overmax_core::SceneType;
+    let hidden = blank_frame();
+    let mut result = blank_frame();
+    for y in 0..96 {
+        for x in 60..66 {
+            let i = (y * 1920 + x) * 4;
+            result.bgra[i..i + 3].copy_from_slice(&[0x76, 0xD4, 0x34]); // 4B 색 띠
+        }
+    }
+
+    // (못 본 횟수, 돌아온 첫 화면에서 바로 인정하는가)
+    for (misses, at_once) in [(1, true), (2, true), (3, false)] {
+        let mut pipeline = DetectionPipeline::with_jacket_index(OneSongIndex);
+        let mut now = 10.0;
+        let mut look = |pipeline: &mut DetectionPipeline<OneSongIndex>, frame| {
+            now += 2.1; // 가장 긴 폴링 주기(2초)보다 길어 매번 화면을 새로 본다
+            pipeline.detect(frame, now)
+        };
+        assert!(!look(&mut pipeline, &result).is_result);
+        for _ in 0..4 {
+            assert!(look(&mut pipeline, &result).is_result);
+        }
+        for i in 1..=misses {
+            let out = look(&mut pipeline, &hidden);
+            assert_eq!(out.is_song_select, i < 3, "{i} misses");
+        }
+        assert_eq!(look(&mut pipeline, &result).is_result, at_once, "{misses}");
+        assert!(look(&mut pipeline, &result).is_result);
+        assert_eq!(pipeline.rois.current_scene(), SceneType::ResultFreestyle);
+    }
+}
+
 #[test]
 fn unsupported_format_switch_invalidates_ingame_history_even_on_cached_tick() {
     use overmax_core::SceneType;

@@ -183,7 +183,7 @@ fn sync_varchive_cache_after_upload(
     Ok(top50.rank_map.get(&key).copied())
 }
 
-/// 오프라인/실패 폴백용 단일 곡 기록 페이로드.
+/// 서버에서 다시 읽지 못했을 때 대신 넣는 기록. 서버만 아는 레이팅과 시각은 적지 않는다.
 fn upload_fallback_payload(candidate: &SyncCandidate) -> serde_json::Value {
     serde_json::json!({
         "records": [
@@ -191,8 +191,7 @@ fn upload_fallback_payload(candidate: &SyncCandidate) -> serde_json::Value {
                 "title": candidate.song_id,
                 "pattern": candidate.difficulty,
                 "score": candidate.overmax_rate,
-                "maxCombo": candidate.overmax_mc,
-                "updatedAt": ""
+                "maxCombo": candidate.overmax_mc
             }
         ]
     })

@@ -195,7 +195,7 @@ impl RecordDB {
         self.rows(
             steam_id,
             "SELECT updated_at FROM varchive_records
-             WHERE steam_id = ?1 AND button_mode = ?2
+             WHERE steam_id = ?1 AND button_mode = ?2 AND updated_at > ''
              ORDER BY updated_at DESC LIMIT 1",
             &[&mode.as_str()],
             |row| col(row, 0),

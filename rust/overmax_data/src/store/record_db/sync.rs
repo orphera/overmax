@@ -28,12 +28,20 @@ impl RecordDB {
                     params![steam_id, mode.as_str()],
                 )?;
             }
+            // 새 기록에 없는 항목은 있던 값을 둔다. 업로드 직후의 기록에는 레이팅이 없다.
             let mut insert = tx.prepare_cached(
-                "INSERT OR REPLACE INTO varchive_records (steam_id, song_id, button_mode, difficulty, raw_data)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO varchive_records (steam_id, song_id, button_mode, difficulty, raw_data)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT DO UPDATE SET raw_data = json_patch(raw_data, excluded.raw_data)",
             )?;
             for (song_id, difficulty, raw_data) in records {
-                insert.execute(params![steam_id, song_id.to_string(), mode.as_str(), difficulty, raw_data])?;
+                insert.execute(params![
+                    steam_id,
+                    song_id.to_string(),
+                    mode.as_str(),
+                    difficulty,
+                    raw_data
+                ])?;
             }
             drop(insert);
             tx.commit()

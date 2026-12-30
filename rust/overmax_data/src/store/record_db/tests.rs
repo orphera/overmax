@@ -350,6 +350,38 @@ fn load_varchive_records_skips_stored_unparsable_song_id() {
     );
 }
 
+/// 업로드 뒤 서버에서 다시 읽지 못하면 레이팅과 시각이 없는 기록을 대신 넣는다.
+#[test]
+fn a_record_without_rating_keeps_the_known_rating() {
+    let steam = "76561198000000001";
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = RecordDB::new(dir.path().join("record.db"), Some(steam));
+    assert!(db.initialize());
+    let merge = |record: serde_json::Value| {
+        let data = serde_json::json!({ "records": [record] });
+        db.merge_varchive_fetched_records(steam, Mode::B4, &data, false)
+            .unwrap();
+    };
+    let latest = || db.get_latest_updated_at_from_db(steam, Mode::B4);
+    // 이전 버전은 시각을 빈 글자로 저장했다. 그것을 기준으로 증분 조회를 하면 안 된다.
+    merge(
+        serde_json::json!({"title": 2, "pattern": "SC", "score": 90.0, "maxCombo": 0, "updatedAt": ""}),
+    );
+    assert_eq!(latest(), None);
+
+    let at = "2026-08-21T00:00:00.000Z";
+    merge(
+        serde_json::json!({"title": 1, "pattern": "SC", "score": 98.0, "maxCombo": 0, "updatedAt": at, "rating": 150.0}),
+    );
+    merge(serde_json::json!({"title": 1, "pattern": "SC", "score": 99.0, "maxCombo": true}));
+
+    let key = (1, Mode::B4, Difficulty::SC);
+    assert_eq!(db.load_varchive_records(steam)[&key], (99.0, true));
+    let top = db.get_varchive_top50_summary(steam, Mode::B4);
+    assert_eq!((top.rank_map[&key], top.rating_map[&key]), (1, 150.0));
+    assert_eq!(latest().as_deref(), Some(at));
+}
+
 #[test]
 fn an_unreadable_varchive_record_is_skipped_alone() {
     let steam = "76561198000000001";

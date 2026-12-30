@@ -51,10 +51,52 @@ pub fn merge_settings_layers(
     settings_json: Value,
     settings_user_json: Value,
 ) -> Value {
-    let mut merged = object_or_empty(defaults);
-    merge_object_value(&mut merged, settings_json);
-    merge_object_value(&mut merged, settings_user_json);
-    Value::Object(merged)
+    let mut merged = Value::Object(object_or_empty(defaults));
+    for mut layer in [settings_json, settings_user_json] {
+        upgrade_accounts(&mut layer);
+        merge_layer(&mut merged, layer, "", &|settings| {
+            Settings::deserialize(settings).is_ok()
+        });
+    }
+    merged
+}
+
+/// 옛 계정 형식 `"id": "v_id"`를 지금의 객체로 바꾼다.
+fn upgrade_accounts(layer: &mut Value) {
+    let Some(Value::Object(accounts)) = layer.pointer_mut("/varchive/user_map") else {
+        return;
+    };
+    for account in accounts.values_mut().filter(|a| a.is_string()) {
+        *account = json!({"v_id": account.take(), "account_path": ""});
+    }
+}
+
+/// `layer`를 `base` 위에 얹는다. 얹었을 때 설정으로 읽히는 값만 받는다.
+fn merge_layer(base: &mut Value, layer: Value, path: &str, reads: &dyn Fn(&Value) -> bool) {
+    let Value::Object(layer) = layer else { return };
+    for (key, value) in layer {
+        let path = format!("{path}/{key}");
+        let with = |child: Value| {
+            let mut next = base.clone();
+            next[key.as_str()] = child;
+            next
+        };
+        let old = base.get(&key).filter(|old| old.is_object());
+        let mut next = with(value.clone());
+        // 객체는 기존 값과 합치거나, 통째로 안 읽힐 때 읽히는 부분만 받는다.
+        if value.is_object() && (old.is_some() || !reads(&next)) {
+            let mut child = old.cloned().unwrap_or_else(empty_object);
+            merge_layer(&mut child, value, &path, &|child| {
+                reads(&with(child.clone()))
+            });
+            next = with(child);
+        }
+        if reads(&next) {
+            *base = next;
+        } else {
+            eprintln!("[Settings] {path} has a wrong value; the default is used");
+        }
+    }
 }
 
 fn load_json_object(path: &Path) -> Value {
@@ -86,27 +128,6 @@ fn read_json_object(path: &Path) -> Result<Value, String> {
         .map_err(|e| format!("cannot read {name}: {e}"))
 }
 
-fn merge_object_value(base: &mut Map<String, Value>, override_value: Value) {
-    let Value::Object(override_map) = override_value else {
-        return;
-    };
-
-    merge_maps(base, override_map);
-}
-
-fn merge_maps(base: &mut Map<String, Value>, override_map: Map<String, Value>) {
-    for (key, value) in override_map {
-        match (base.get_mut(&key), value) {
-            (Some(Value::Object(base_child)), Value::Object(override_child)) => {
-                merge_maps(base_child, override_child);
-            }
-            (_, replacement) => {
-                base.insert(key, replacement);
-            }
-        }
-    }
-}
-
 fn object_or_empty(value: Value) -> Map<String, Value> {
     match value {
         Value::Object(map) => map,
@@ -122,6 +143,7 @@ const ALLOWED_SCALES: &[f64] = &[0.75, 1.0, 1.25, 1.5];
 pub const ALLOWED_TARGET_RATES: &[f64] = &[97.0, 99.0, 99.5, 100.0];
 pub const ALLOWED_AUTO_UPLOAD_DELAYS: &[u64] = &[0, 3];
 
+/// 형식은 맞지만 화면이 다룰 수 없는 값을 다룰 수 있는 범위로 옮긴다.
 pub fn normalize_settings(settings: &mut Value) {
     let Value::Object(map) = settings else { return };
 
@@ -143,15 +165,11 @@ pub fn normalize_settings(settings: &mut Value) {
                 }
             }
             overlay.insert("scale".to_string(), json!(closest));
-        } else if overlay.contains_key("scale") {
-            overlay.insert("scale".to_string(), json!(1.0));
         }
 
         if let Some(opacity) = overlay.get("base_opacity").and_then(|v| v.as_f64()) {
             let clamped = opacity.clamp(0.1, 1.0);
             overlay.insert("base_opacity".to_string(), json!(clamped));
-        } else if overlay.contains_key("base_opacity") {
-            overlay.insert("base_opacity".to_string(), json!(0.8));
         }
     }
 
@@ -167,40 +185,16 @@ pub fn normalize_settings(settings: &mut Value) {
         if let Some(threshold) = jacket.get("similarity_threshold").and_then(|v| v.as_f64()) {
             let clamped = threshold.clamp(0.0, 1.0);
             jacket.insert("similarity_threshold".to_string(), json!(clamped));
-        } else if jacket.contains_key("similarity_threshold") {
-            jacket.insert("similarity_threshold".to_string(), json!(0.65));
         }
 
         if let Some(margin) = jacket.get("margin_threshold").and_then(|v| v.as_f64()) {
             let clamped = margin.max(0.0);
             jacket.insert("margin_threshold".to_string(), json!(clamped));
-        } else if jacket.contains_key("margin_threshold") {
-            jacket.insert("margin_threshold".to_string(), json!(3.0));
         }
     }
 
     if let Some(Value::Object(varchive)) = map.get_mut("varchive") {
-        if let Some(Value::Object(user_map)) = varchive.get_mut("user_map") {
-            for (_, val) in user_map.iter_mut() {
-                if let Some(s) = val.as_str() {
-                    let mut new_val = Map::new();
-                    new_val.insert("v_id".to_string(), json!(s));
-                    new_val.insert("account_path".to_string(), json!(""));
-                    *val = Value::Object(new_val);
-                }
-            }
-        }
-
-        // 잘못된 값 하나가 `Settings` 역직렬화 전체를 실패시키지 않도록 허용 값으로 교정한다.
         if let Some(Value::Object(auto)) = varchive.get_mut("auto_upload") {
-            let scope_ok = matches!(
-                auto.get("scope").and_then(|v| v.as_str()),
-                Some("result_only" | "select_and_result")
-            );
-            if auto.contains_key("scope") && !scope_ok {
-                auto.insert("scope".to_string(), json!("result_only"));
-            }
-
             if let Some(delay) = auto.get("delay_sec").and_then(|v| v.as_f64()) {
                 let closest = ALLOWED_AUTO_UPLOAD_DELAYS
                     .iter()
@@ -212,12 +206,6 @@ pub fn normalize_settings(settings: &mut Value) {
                     })
                     .unwrap_or_else(default_auto_upload_delay);
                 auto.insert("delay_sec".to_string(), json!(closest));
-            } else if auto.contains_key("delay_sec") {
-                auto.insert("delay_sec".to_string(), json!(default_auto_upload_delay()));
-            }
-
-            if auto.contains_key("enabled") && !auto["enabled"].is_boolean() {
-                auto.insert("enabled".to_string(), json!(false));
             }
         }
     }
@@ -249,8 +237,6 @@ pub fn normalize_settings(settings: &mut Value) {
                 }
             }
             recommend.insert("target_rate".to_string(), json!(closest));
-        } else if recommend.contains_key("target_rate") {
-            recommend.insert("target_rate".to_string(), json!(99.0));
         }
     }
 
@@ -259,8 +245,6 @@ pub fn normalize_settings(settings: &mut Value) {
             if !(1024..=65535).contains(&port) {
                 ipc.insert("port".to_string(), json!(default_ipc_port()));
             }
-        } else if ipc.contains_key("port") {
-            ipc.insert("port".to_string(), json!(default_ipc_port()));
         }
     }
 }

@@ -20,15 +20,6 @@ impl ImageRegion {
             channels,
         )
     }
-
-    pub fn detect_edges(&self, margin: usize) -> Result<f32, overmax_cv::error::CvError> {
-        overmax_cv::detect_rect_edges(
-            &self.bgra,
-            self.width as usize,
-            self.height as usize,
-            margin,
-        )
-    }
 }
 
 /// Zero-Copy image view representing a 2D rectangular slice of an image buffer.
@@ -118,11 +109,6 @@ impl<'a> ImageView<'a> {
     ) -> Result<(u64, u64, u64), overmax_cv::error::CvError> {
         let region = self.to_image_region();
         region.compute_hashes(channels)
-    }
-
-    pub fn detect_edges(&self, margin: usize) -> Result<f32, overmax_cv::error::CvError> {
-        let region = self.to_image_region();
-        region.detect_edges(margin)
     }
 }
 

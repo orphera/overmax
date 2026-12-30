@@ -169,67 +169,6 @@ fn median_without_dc(values: &[f32]) -> f32 {
     sorted[sorted.len() / 2]
 }
 
-/// 이미지 가장자리에서 `margin`만큼 안쪽에 그린 사각형의 네 변에서 밝기 차이의 평균을 구한다.
-/// 변의 양옆 1px을 비교하므로 `margin`은 2 이상이어야 한다. 사각형이 너무 작으면 0이다.
-pub fn detect_rect_edges(
-    data: &[u8],
-    width: usize,
-    height: usize,
-    margin: usize,
-) -> Result<f32, CvError> {
-    validate_image(data, width, height, 4, "detect_rect_edges")?;
-    if margin < 2 {
-        return Err(CvError::new(
-            "detect_rect_edges needs a margin of 2 or more",
-        ));
-    }
-    if width <= margin * 2 + 4 || height <= margin * 2 + 4 {
-        return Ok(0.0);
-    }
-    let gray = to_gray(data, 4);
-
-    let mut sum_diff = 0.0;
-    let mut count = 0;
-
-    let x_left = margin;
-    let x_right = width - margin;
-    let y_top = margin;
-    let y_bottom = height - margin;
-
-    // 1. 좌측 및 우측 수직 경계선 엣지 감지
-    for y in y_top..y_bottom {
-        // 좌측 경계선
-        let idx_left = y * width + x_left;
-        let diff_left = (f32::from(gray[idx_left + 1]) - f32::from(gray[idx_left - 1])).abs();
-        sum_diff += diff_left;
-        count += 1;
-
-        // 우측 경계선
-        let idx_right = y * width + x_right;
-        let diff_right = (f32::from(gray[idx_right + 1]) - f32::from(gray[idx_right - 1])).abs();
-        sum_diff += diff_right;
-        count += 1;
-    }
-
-    // 2. 상단 및 하단 수평 경계선 엣지 감지
-    for x in x_left..x_right {
-        // 상단 경계선
-        let idx_top = y_top * width + x;
-        let diff_top = (f32::from(gray[idx_top + width]) - f32::from(gray[idx_top - width])).abs();
-        sum_diff += diff_top;
-        count += 1;
-
-        // 하단 경계선
-        let idx_bottom = y_bottom * width + x;
-        let diff_bottom =
-            (f32::from(gray[idx_bottom + width]) - f32::from(gray[idx_bottom - width])).abs();
-        sum_diff += diff_bottom;
-        count += 1;
-    }
-
-    Ok(sum_diff / count as f32)
-}
-
 /// 문자 비교에 쓰는 0/1 글꼴 템플릿. 높이는 32행이고, 가운데 24행에 숫자의 몸통이 있고
 /// 위아래 4행은 비어 있어야 한다. 높이가 다른 템플릿은 비교하지 않는다.
 #[derive(Debug, Clone, Copy)]

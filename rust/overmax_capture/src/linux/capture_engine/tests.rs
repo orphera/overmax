@@ -1,5 +1,5 @@
 use super::AdaptiveCaptureEngine;
-use super::{calculate_layout, connection_failure, pixel_format_supported, CaptureFailure};
+use super::{calculate_layout, failure, pixel_format_supported, CaptureFailure};
 use crate::capture_engine::{CaptureEngine, CaptureErrorAction};
 use crate::window_tracker::{WindowRect, WindowSnapshot};
 use overmax_frame::CapturedFrame;
@@ -46,11 +46,11 @@ fn accepts_only_native_bgra_truecolor() {
 #[test]
 fn reconnects_transport_errors_but_stops_on_capability_errors() {
     assert!(matches!(
-        connection_failure("test", ConnectionError::UnknownError),
+        failure("test", ConnectionError::UnknownError),
         CaptureFailure::Reconnect(_)
     ));
     assert!(matches!(
-        connection_failure("test", ConnectionError::UnsupportedExtension),
+        failure("test", ConnectionError::UnsupportedExtension),
         CaptureFailure::Permanent(_)
     ));
 }

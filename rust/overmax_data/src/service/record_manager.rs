@@ -85,23 +85,14 @@ impl RecordManager {
         )
     }
 
+    /// 로컬 기록만 지운다. V-Archive에도 있는 기록은 그 값이 계속 보인다.
     pub fn try_delete(
         &self,
         song_id: i32,
         button_mode: Mode,
         difficulty: Difficulty,
     ) -> Result<bool, String> {
-        if self
-            .record_db
-            .try_delete(song_id, button_mode, difficulty)?
-        {
-            let key = (song_id, button_mode, difficulty);
-            if let Ok(mut guard) = self.varchive_cache.lock() {
-                guard.remove(&key);
-            }
-            return Ok(true);
-        }
-        Ok(false)
+        self.record_db.try_delete(song_id, button_mode, difficulty)
     }
 
     /// 로컬 기록과 V-Archive 기록 가운데 더 좋은 것.
@@ -452,6 +443,35 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 지운 직후와 다시 읽은 뒤가 같아야 한다.
+    #[test]
+    fn deleting_a_local_record_keeps_the_varchive_one() {
+        let steam = "76561198000000001";
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = RecordDB::new(dir.path().join("record.db"), Some(steam));
+        assert!(db.initialize());
+        let data = serde_json::json!({
+            "records": [{"title": 1, "pattern": "SC", "score": 98.0, "maxCombo": 0}]
+        });
+        db.merge_varchive_fetched_records(steam, Mode::B4, &data, false)
+            .unwrap();
+        let records = RecordManager::new(Arc::new(db));
+        records.refresh();
+        let (mode, diff) = (Mode::B4, Difficulty::SC);
+        let shown = || records.get_rate_map(&[1]).get(&(1, mode, diff)).copied();
+
+        assert_eq!(
+            records.try_upsert(1, mode, diff, 99.0, false, false),
+            Ok(true)
+        );
+        assert_eq!(shown(), Some((99.0, false)));
+        assert_eq!(records.try_delete(1, mode, diff), Ok(true));
+        assert_eq!(shown(), Some((98.0, false)));
+        records.refresh();
+        assert_eq!(shown(), Some((98.0, false)));
+        assert_eq!(records.try_delete(1, mode, diff), Ok(false));
     }
 
     #[test]

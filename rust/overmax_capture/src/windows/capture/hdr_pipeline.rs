@@ -57,33 +57,22 @@ pub static FAST_OETF_TABLE: std::sync::LazyLock<[u8; 1025]> = std::sync::LazyLoc
     table
 });
 
-/// 2-Stage Rational Spline 역톤매핑 커브.
-///
-/// - 중간 톤(V <= v_knee): 앨범 자켓과 UI 색상을 SDR 원본과 1:1로 밝고 선명하게 복원 (scale_mid 기준 선형 복원)
-/// - 고휘도 숄더(V > v_knee): C1 연속(접합점 도함수 일치)으로 1.0(255)에 부드럽게 점근하여 고휘도 폰트 블룸 억제 및 255 클램핑 방지
-#[inline(always)]
-pub fn tone_map_2stage_rational(v: f32, scale_mid: f32, v_knee: f32) -> f32 {
-    if v <= 0.0 {
-        return 0.0;
-    }
-    let inv_scale = 1.0 / scale_mid;
-    let l_knee = (v_knee * inv_scale).clamp(0.0, 1.0);
-    if v <= v_knee {
-        (v * inv_scale).clamp(0.0, 1.0)
-    } else {
-        let delta_v = v - v_knee;
-        let m = inv_scale;
-        let rem = 1.0 - l_knee;
-        if rem <= 1e-6 {
-            1.0
-        } else {
-            let k = rem / m;
-            let shoulder = rem * (delta_v / (k + delta_v));
-            (l_knee + shoulder).clamp(0.0, 1.0)
-        }
-    }
-}
+/// 이 아래는 SDR 원본과 1:1로 되돌리고, 위는 1.0에 부드럽게 다가가게 누른다.
+const TONE_KNEE: f32 = 0.55;
 
+/// 2단 역톤매핑 곡선. `x`는 SDR 백색의 4/3배를 1.0으로 본 선형 밝기다.
+///
+/// - 중간 톤(`TONE_KNEE`까지): 앨범 자켓과 UI 색을 그대로 둔다.
+/// - 그 위: 기울기를 이어 받아 1.0에 점근한다. 밝은 글자의 번짐과 255 클램핑을 막는다.
+#[inline(always)]
+pub fn tone_map(x: f32) -> f32 {
+    if x <= TONE_KNEE {
+        return x.max(0.0);
+    }
+    const ROOM: f32 = 1.0 - TONE_KNEE;
+    let over = x - TONE_KNEE;
+    TONE_KNEE + ROOM * (over / (ROOM + over))
+}
 /// Windows DWM scRGB 모드에서의 표준 SDR 콘텐츠 백색 레벨 (1.0 = 80 nits, 3.0 = 240 nits).
 ///
 /// Windows 디스플레이 설정의 "SDR 콘텐츠 밝기" 기본 권장값(240 nits)이며,
@@ -171,7 +160,9 @@ pub fn detect_monitor_sdr_white_level(target_device_name: Option<&[u16]>) -> Opt
     None
 }
 
-/// scRGB FP16 버퍼를 DCI-P3 광색역 역변환 및 2-Stage Rational Spline 역톤매핑을 적용하여 고정밀 BGRA8로 변환합니다.
+/// scRGB FP16 버퍼를 DCI-P3 광색역 역변환 및 2단 역톤매핑([`tone_map`])을 적용하여 고정밀 BGRA8로 변환합니다.
+///
+/// `sdr_white_level`은 SDR 백색의 배율(1.0 = 80 nits)이며 0보다 커야 합니다.
 ///
 /// 게임 엔진(DJMAX RESPECT V)이 DCI-P3 (D65) 색공간에서 렌더링한 버퍼를 수학적으로 정확하게 복원하여
 /// 음수 채널 클리핑을 방지하고, 2-Stage 역톤매핑으로 중간톤 앨범 자켓 유사도(0.87+)와
@@ -188,15 +179,7 @@ pub unsafe fn convert_scrgb_fp16_to_bgra8_p3(
     sdr_white_level: f32,
 ) {
     let src = src_row as *const u16;
-    let safe_sdr = if sdr_white_level <= 0.0 {
-        DEFAULT_SDR_WHITE_LEVEL
-    } else {
-        sdr_white_level
-    };
-
-    let scale_mid = safe_sdr * (4.0 / 3.0);
-    let v_knee = safe_sdr * (2.2 / 3.0);
-
+    let scale = 1.0 / (sdr_white_level * (4.0 / 3.0));
     let oetf = &*FAST_OETF_TABLE;
 
     for x in 0..pixel_count {
@@ -213,9 +196,9 @@ pub unsafe fn convert_scrgb_fp16_to_bgra8_p3(
         let g_p3 = (0.033155 * r + 0.966935 * g).max(0.0);
         let b_p3 = (0.017052 * r + 0.072371 * g + 0.910581 * b).max(0.0);
 
-        let r_lin = tone_map_2stage_rational(r_p3, scale_mid, v_knee);
-        let g_lin = tone_map_2stage_rational(g_p3, scale_mid, v_knee);
-        let b_lin = tone_map_2stage_rational(b_p3, scale_mid, v_knee);
+        let r_lin = tone_map(r_p3 * scale);
+        let g_lin = tone_map(g_p3 * scale);
+        let b_lin = tone_map(b_p3 * scale);
 
         let r_idx = ((r_lin * 1024.0) as usize).min(1024);
         let g_idx = ((g_lin * 1024.0) as usize).min(1024);
@@ -234,42 +217,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_tone_map_2stage_rational_continuity_and_monotonicity() {
-        let scale_mid = 4.0;
-        let v_knee = 2.2;
+    fn test_tone_map_continuity_and_monotonicity() {
+        assert_eq!(tone_map(-1.0), 0.0);
+        assert_eq!(tone_map(0.0), 0.0);
+        assert_eq!(tone_map(0.3), 0.3);
 
-        // 1. Zero check
-        assert_eq!(tone_map_2stage_rational(0.0, scale_mid, v_knee), 0.0);
+        // The two parts meet at the knee with the same value and slope.
+        let eps = 1e-3;
+        let at = |x: f32| tone_map(TONE_KNEE + x);
+        assert!((at(eps) - at(0.0) - eps).abs() < 1e-5);
 
-        // 2. Knee continuity (C0)
-        let eps = 1e-4;
-        let left = tone_map_2stage_rational(v_knee - eps, scale_mid, v_knee);
-        let center = tone_map_2stage_rational(v_knee, scale_mid, v_knee);
-        let right = tone_map_2stage_rational(v_knee + eps, scale_mid, v_knee);
-        assert!((left - center).abs() < 1e-3);
-        assert!((right - center).abs() < 1e-3);
-
-        // 3. Monotonicity across dynamic range
         let mut prev = 0.0f32;
         for i in 0..1000 {
-            let v = i as f32 * 0.02; // 0.0 to 20.0
-            let curr = tone_map_2stage_rational(v, scale_mid, v_knee);
-            assert!(
-                curr >= prev,
-                "Monotonicity violated at v={}: {} < {}",
-                v,
-                curr,
-                prev
-            );
-            assert!(curr <= 1.0, "Clamping violated at v={}: {}", v, curr);
+            let curr = tone_map(i as f32 * 0.005);
+            assert!(curr >= prev && curr <= 1.0, "at step {i}: {prev} -> {curr}");
             prev = curr;
         }
-
-        // 4. Asymptotic convergence to 1.0
-        let extreme = tone_map_2stage_rational(100.0, scale_mid, v_knee);
-        assert!(extreme > 0.98 && extreme <= 1.0);
+        assert!(tone_map(25.0) > 0.98 && tone_map(1e5) <= 1.0);
     }
-
     #[test]
     fn test_fast_oetf_table_precision() {
         for i in 0..=1024 {

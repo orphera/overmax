@@ -18,11 +18,11 @@
 | §3.1 | HIGH | `hdr_replay_test` 실패 | ✅ 원인 규명, `#[ignore]` | `2ed4543` |
 | §3.2 | HIGH | DXGI 출력 교체 실패를 삼킴 | ✅ 완료 (부수 효과 주의) | `a58a502` |
 | §3.3 | HIGH | V-Archive 전체 조회 빈 응답 시 캐시 소실 | ✅ 완료 (빈 응답 시 캐시 보존 방향 유지 결정) | `ef56960`, `44f2d5f` |
-| §3.4 | HIGH | Provider가 요청 대상 호스트 결정 + 비원자 쓰기 | ⚠️ 부분 완료 ((a) 완료, (b) 되돌림·§4.3 대기) | `070cfa8`, `24c8d4a` ((b) `63ae6d4` → revert `bd421d7`) |
+| §3.4 | HIGH | Provider가 요청 대상 호스트 결정 + 비원자 쓰기 | ✅ 완료 | `070cfa8`, `24c8d4a` ((b) `63ae6d4` → revert `bd421d7` → `f5c6f23`) |
 | §3.5 | HIGH | Linux 오버레이가 IPC 표시 명령 무시 | ✅ 완료 | `9a556ca` |
 | §4.1 | — | `with_retry`가 op을 4번째 실행 | ❌ 오진 (루프 밖 코드 도달 불가, 계약 테스트 추가) | `e93176d` |
 | §4.2 | MEDIUM | `get_merged()` 매 프레임 deep clone | ⬇️ 실측 5.2µs/호출, 수정 안 함 | |
-| §4.3 | MEDIUM | `write_atomic` 비원자성 | ⛔ 수정 시도 후 되돌림, 해법 미정 | `30125d0` (문서) |
+| §4.3 | MEDIUM | `write_atomic` 비원자성 | ✅ 완료 | `30125d0` (문서), `f5c6f23` |
 | §4.4 | MEDIUM | DXGI 오류 1회에 GDI 강등 | ⬇️ 의도된 fail-safe, 발생 사례 없음, 수정 안 함 | |
 | §4.5 | MEDIUM | 아틀라스 staging 미초기화 | ⬇️ 제안 수정 불가 + 발동 조건 좁음, 수정 안 함 | |
 | §4.6 | MEDIUM | DXGI 타임아웃 동일 프레임 `Ok` 재전달 | ❌ 오진 (카운터는 시간 게이트, 제안 수정은 기능 파손) | |
@@ -172,7 +172,7 @@ fn ensure_schema(&self, conn: &mut Connection) {
 - **트레이드오프 (결정됨)**: 전체 조회에서 빈 배열은 **정상 상태일 수도 있다**(해당 버튼 모드에 기록이 없거나, V-Archive 기록을 초기화한 경우). 현재 수정은 이 경우에도 옛 캐시를 영구 보존한다. "일시 장애로 인한 빈 응답이 정상적인 빈 상태보다 훨씬 흔하고, 오래된 캐시가 남는 비용이 캐시 소실보다 작다"는 판단에 근거하며, **사용자 결정(2026-10-02)으로 이 방향을 유지한다.** V-Archive의 실제 응답 형태는 §6-19에서 계속 추적한다.
 - **주석 정정 (완료, `44f2d5f`)**: `sync.rs:27` 주석과 회귀 테스트 docstring·assert 메시지의 "증분 동기화"를 "전체 조회"로 고쳤다. 코드 동작 변경 없음.
 
-### 3.4 외부 추천 Provider가 클라이언트의 요청 대상 호스트를 결정 — ⚠️ 부분 완료: (a) 완료 (`070cfa8`, `24c8d4a`), (b) 되돌림 (`bd421d7`)
+### 3.4 외부 추천 Provider가 클라이언트의 요청 대상 호스트를 결정 — ✅ 완료: (a) `070cfa8`, `24c8d4a`, (b) 되돌렸다가(`bd421d7`) `f5c6f23`에서 해결
 
 - **파일**: `rust/overmax_data/src/gateway/recommend_provider.rs:138-176`
 - **문제**:
@@ -238,7 +238,9 @@ serde_json::from_value(val).unwrap_or_default()
   - **측정 한계**: 락 경합, 할당기 압박, 캐시 효과는 반영하지 않았다.
   - **재개 조건**: 설정 JSON이 크게 늘어나거나, 프레임 프로파일에서 이 경로가 상위로 나타나면 재개한다. 그 경우 수정 방향은 위의 캐시 필드 + 변경 시점 갱신 방식을 따른다.
 
-### 4.3 `write_atomic`이 원자적이지 않음 (remove → rename 2단계) — ⛔ 해법 미정
+### 4.3 `write_atomic`이 원자적이지 않음 (remove → rename 2단계) — ✅ 완료 (`f5c6f23`)
+
+- **해결 (2026-12-30)**: 먼저 이름을 바꾸고, 안 될 때만 지우고 다시 바꾼다(`replace_file.rs`). 읽기 전용 파일도 바뀐다. 임시 이름은 원래 이름 뒤에 `.tmp`를 붙여 겹치지 않는다. 아래는 당시의 기록이다.
 
 - **파일**: `rust/overmax_data/src/community/cache_downloader.rs:263-274`
 ```rust
@@ -709,7 +711,7 @@ for (source, destination) in generation.map.chunks_exact(generation.stride)
 
 ### 7.4 보류 (사용자 판단 필요)
 
-- §4.3 `write_atomic` 해법 (포터블 read-only 캐시 존재 가능성). 정해지면 §3.4(b) `recommend_provider` 쓰기에도 적용
+- ~~§4.3 `write_atomic` 해법, §3.4(b) `recommend_provider` 쓰기~~: `f5c6f23`에서 함께 해결
 - §4.12 잔여: 에러 메시지 URL 마스킹 여부
 - §4.20 IPC 인증/스레드 제한 (설계 의도)
 - §4.23 Linux 정규화 (측정 선행)

@@ -10,7 +10,6 @@ pub struct SceneRoiConfig {
 
 #[derive(Debug, Clone)]
 pub struct GlobalRoiConfig {
-    pub logo: RawRoiRect,
     pub rois: HashMap<String, RawRoiRect>,
     pub scenes: HashMap<SceneType, SceneRoiConfig>,
 }
@@ -31,7 +30,7 @@ macro_rules! scenes {
 
 impl Default for GlobalRoiConfig {
     fn default() -> Self {
-        let mut scenes = scenes![
+        let scenes = scenes![
             SceneType::Freestyle => {
                 "jacket" => (710, 533, 60, 60),
                 "rate" => (172, 583, 104, 22),
@@ -83,21 +82,7 @@ impl Default for GlobalRoiConfig {
             },
         ];
 
-        // Online ROI (Lobby menu, empty ROI config)
-        scenes.insert(
-            SceneType::Online,
-            SceneRoiConfig {
-                rois: HashMap::new(),
-            },
-        );
-
         Self {
-            logo: RawRoiRect {
-                x: 10,
-                y: 10,
-                width: 100,
-                height: 100,
-            },
             rois: HashMap::from([
                 (
                     "gp_center_left".to_string(),

@@ -142,7 +142,7 @@ fn test_virtual_atlas_pixel_perfect_identity() {
     assert_eq!(atlas_frame.width, ATLAS_WIDTH as i32);
     assert_eq!(atlas_frame.height, ATLAS_HEIGHT as i32);
 
-    // 3. 43개 슬롯 전수에 대해 원본 크롭 vs 아틀라스 크롭 픽셀 바이트 일치 검증
+    // 3. 슬롯 전수에 대해 원본 크롭 vs 아틀라스 크롭 픽셀 바이트 일치 검증
     for slot in &ATLAS_SLOTS {
         let orig_crop = crop_roi(&original_frame, slot.src_rect.into())
             .unwrap_or_else(|| panic!("Failed to crop original for {}", slot.name));

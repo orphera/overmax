@@ -543,14 +543,6 @@ impl TimingAggregator {
         }
     }
 
-    pub fn avg_ms(&self) -> f32 {
-        self.avg_us() as f32 / 1000.0
-    }
-
-    pub fn max_ms(&self) -> f32 {
-        self.max_us as f32 / 1000.0
-    }
-
     pub fn reset(&mut self) {
         self.total_us = 0;
         self.max_us = 0;
@@ -776,8 +768,6 @@ mod tests {
         assert_eq!(agg.total_us, 6000);
         assert_eq!(agg.max_us, 3000);
         assert_eq!(agg.avg_us(), 2000);
-        assert_eq!(agg.avg_ms(), 2.0);
-        assert_eq!(agg.max_ms(), 3.0);
 
         agg.reset();
         assert_eq!(agg.count, 0);

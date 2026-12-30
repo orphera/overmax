@@ -904,7 +904,7 @@ pub const ATLAS_SLOTS: [AtlasSlot; ATLAS_SLOT_COUNT] = [
         },
     },
 ];
-/// 1080p 프레임(`CapturedFrame`)에서 43개 ROI 슬롯을 복사하여
+/// 1080p 프레임(`CapturedFrame`)에서 ROI 슬롯을 복사하여
 /// 512x512 정적 아틀라스 프레임을 CPU 상에서 생성합니다.
 ///
 /// 이는 CPU 오프라인 검증 및 테스트 하네스를 위한 무손실 가상 아틀라스 빌더입니다.

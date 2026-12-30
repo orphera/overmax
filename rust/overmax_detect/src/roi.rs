@@ -54,10 +54,6 @@ impl RoiManager {
         self.panel_side = side;
     }
 
-    pub fn panel_side(&self) -> PanelSide {
-        self.panel_side
-    }
-
     pub fn current_scene(&self) -> SceneType {
         self.current_scene
     }
@@ -72,10 +68,6 @@ impl RoiManager {
 
     pub fn is_atlas_mode(&self) -> bool {
         self.is_atlas
-    }
-
-    pub fn set_atlas_mode(&mut self, is_atlas: bool) {
-        self.is_atlas = is_atlas;
     }
 
     pub fn update_window_size(&mut self, width: i32, height: i32) {

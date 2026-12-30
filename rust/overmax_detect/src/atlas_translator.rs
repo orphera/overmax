@@ -1,7 +1,5 @@
 use overmax_core::{Difficulty, SceneType};
-use overmax_frame::CapturedFrame;
 use overmax_frame::RoiRect;
-use overmax_frame::{crop_roi, ImageView};
 
 /// 컴파일 타임에 100% 결정되는 제로 코스트 O(1) 아틀라스 트랜슬레이터 (Zero Runtime Overhead)
 pub struct AtlasTranslator;
@@ -442,41 +440,6 @@ impl AtlasTranslator {
             }),
             _ => None,
         }
-    }
-
-    /// 아틀라스 프레임(512x512)에서 특정 씬의 ROI를 직접 크롭하여 ImageView로 반환합니다.
-    #[inline]
-    pub fn crop_roi<'a>(
-        atlas_frame: &'a CapturedFrame,
-        name: &str,
-        scene: SceneType,
-    ) -> Option<ImageView<'a>> {
-        let roi = Self::get_roi_for_scene(name, scene)?;
-        crop_roi(atlas_frame, roi)
-    }
-
-    /// 아틀라스 프레임에서 diff_panel ROI를 직접 크롭하여 ImageView로 반환합니다.
-    #[inline]
-    pub fn crop_diff_panel_roi<'a>(
-        atlas_frame: &'a CapturedFrame,
-        diff: Difficulty,
-        scene: SceneType,
-    ) -> Option<ImageView<'a>> {
-        let roi = Self::get_diff_panel_roi_for_scene(diff, scene)?;
-        crop_roi(atlas_frame, roi)
-    }
-
-    /// 기존 `RoiManager::and_then_roi`와 동일한 클로저 기반 호출 편의 인터페이스
-    #[inline]
-    pub fn and_then_roi<'a, T>(
-        atlas_frame: &'a CapturedFrame,
-        name: &str,
-        scene: SceneType,
-        f: impl FnOnce(&ImageView<'a>) -> Option<T>,
-    ) -> Option<T> {
-        Self::crop_roi(atlas_frame, name, scene)
-            .as_ref()
-            .and_then(f)
     }
 }
 

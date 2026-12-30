@@ -230,7 +230,7 @@ impl NativeApp {
                     s.debug.show_unaligned = false;
                     s.debug.debug_on_hover = false;
                 });
-                let mut local_draft = overmax_core::lock_clone_or_default(&draft);
+                let mut local_draft = overmax_core::lock_or_recover(&draft).clone();
                 egui::Panel::bottom("sett_actions")
                     .frame(
                         egui::Frame::new()
@@ -269,9 +269,9 @@ impl NativeApp {
                                     .fill(DialogTheme::PRIMARY)
                                     .corner_radius(egui::CornerRadius::same(DialogTheme::R_SM));
                                     if ui.add(save_btn).clicked() {
-                                        let base_g = overmax_core::lock_clone_or_default(&base);
+                                        let base_g = overmax_core::lock_or_recover(&base).clone();
                                         let mut merged_g =
-                                            overmax_core::lock_clone_or_default(&merged);
+                                            overmax_core::lock_or_recover(&merged).clone();
                                         let prev_v_id = varchive_v_id(
                                             &merged_g,
                                             &settings_ctx.current_steam_id,
@@ -397,10 +397,10 @@ impl NativeApp {
                     s.debug.show_unaligned = false;
                     s.debug.debug_on_hover = false;
                 });
-                let list = overmax_core::lock_clone_or_default(&sync_state.candidates);
+                let list = overmax_core::lock_or_recover(&sync_state.candidates).clone();
                 let users = overmax_core::lock_or_recover(&sync_state.steam_users);
                 let mut steam_g = overmax_core::lock_or_recover(&sync_state.steam_id);
-                let status_s = overmax_core::lock_clone_or_default(&sync_state.status);
+                let status_s = overmax_core::lock_or_recover(&sync_state.status).clone();
                 sync_ui::render_sync(
                     ui,
                     class,

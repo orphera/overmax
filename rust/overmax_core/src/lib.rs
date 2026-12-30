@@ -7,4 +7,4 @@ pub use game_state::{
     Difficulty, GameSessionState, Mode, PanelSide, PatternRecord, PlayContext, RecordKey,
     RecordValue, SceneType, VerifiedPlayEvent,
 };
-pub use sync::{lock_clone_or_default, lock_or_recover};
+pub use sync::lock_or_recover;

@@ -90,7 +90,7 @@ impl NativeApp {
 
     fn save_overlay_position(&self, x: i32, y: i32, snap: Option<&str>) {
         let max_log_lines = self.max_log_lines();
-        let base = overmax_core::lock_clone_or_default(&self.settings.base);
+        let base = overmax_core::lock_or_recover(&self.settings.base).clone();
         let Ok(mut merged) = self.settings.merged.lock() else {
             return;
         };

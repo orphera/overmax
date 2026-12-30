@@ -43,7 +43,7 @@ impl SharedUploadHistory {
     }
 
     pub fn snapshot(&self) -> Vec<UploadHistoryRecord> {
-        Vec::from(overmax_core::lock_clone_or_default(&self.entries))
+        Vec::from(overmax_core::lock_or_recover(&self.entries).clone())
     }
 }
 

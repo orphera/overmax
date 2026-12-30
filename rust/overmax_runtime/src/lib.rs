@@ -10,6 +10,6 @@ pub mod derived;
 pub mod hub;
 pub mod ipc_observer;
 pub mod ipc_server;
-pub mod transport;
+mod transport;
 pub mod upload_plan;
 pub mod varchive_jobs;

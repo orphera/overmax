@@ -450,7 +450,7 @@ impl DetectionWorker {
                 Duration::from_millis(capture_settings.background_sleep_ms)
             }
         } else {
-            Duration::from_secs_f64(idle_sleep(&self.settings))
+            Duration::from_secs_f64(capture_settings.idle_sleep_sec)
         }
     }
 
@@ -583,10 +583,6 @@ fn window_title(settings: &Settings) -> String {
 
 fn threshold(settings: &Settings) -> f32 {
     settings.jacket_matcher.similarity_threshold as f32
-}
-
-fn idle_sleep(settings: &Settings) -> f64 {
-    settings.screen_capture.idle_sleep_sec.max(0.5)
 }
 
 /// 앞의 창에서 읽던 것을 버려야 하는 이유.

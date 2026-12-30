@@ -151,6 +151,15 @@ pub fn normalize_settings(settings: &mut Value) {
     };
     let level = |v: f64| json!(v.clamp(0.0, 29.0) as u64);
     let percent = |v: f64| json!(v.clamp(0.0, 100.0));
+    adjust("/screen_capture/active_sleep_ms", &|v| {
+        json!(v.clamp(16.0, 1000.0) as u64)
+    });
+    adjust("/screen_capture/background_sleep_ms", &|v| {
+        json!(v.clamp(100.0, 5000.0) as u64)
+    });
+    adjust("/screen_capture/idle_sleep_sec", &|v| {
+        json!(v.clamp(0.5, 10.0))
+    });
     adjust("/overlay/scale", &|v| json!(closest(SCALES, v)));
     adjust("/overlay/base_opacity", &|v| json!(v.clamp(0.1, 1.0)));
     adjust("/jacket_matcher/similarity_threshold", &|v| {

@@ -50,11 +50,6 @@ pub fn upload_score_blocking(
     is_max_combo: bool,
     composer: &str,
 ) -> UploadResult {
-    let failed = |message: String| UploadResult {
-        success: false,
-        updated: false,
-        message,
-    };
     let url = BASE_URL.replace("{user_no}", &account.user_no.to_string());
     let mut body = serde_json::json!({
         "name": song_name,
@@ -67,31 +62,40 @@ pub fn upload_score_blocking(
         body["composer"] = composer.into();
     }
 
-    let resp = match post(&url, DEFAULT_TIMEOUT)
+    let sent = post(&url, DEFAULT_TIMEOUT)
         .header("Authorization", &account.token)
         .json(&body)
-        .send()
-    {
-        Ok(resp) => resp,
-        Err(e) => return failed(e.to_string()),
-    };
-    let status = resp.status();
-    let data: serde_json::Value = resp.json().unwrap_or_default();
-    if status == 200 {
-        return UploadResult {
+        .send();
+    match sent {
+        Ok(resp) => upload_result(resp.status().as_u16(), &resp.text().unwrap_or_default()),
+        // 주소에 계정 번호가 있으므로 오류 문구에서 뺀다.
+        Err(e) => upload_failed(e.without_url().to_string()),
+    }
+}
+
+/// JSON으로 읽힌 200만 성공이다.
+fn upload_result(status: u16, body: &str) -> UploadResult {
+    let data = serde_json::from_str::<serde_json::Value>(body);
+    match (status, data) {
+        (200, Ok(data)) => UploadResult {
             success: true,
             updated: data["update"].as_bool().unwrap_or(false),
             message: String::new(),
-        };
+        },
+        (_, Ok(data)) if data["message"].is_string() => {
+            upload_failed(data["message"].as_str().unwrap_or_default().to_string())
+        }
+        _ => upload_failed(format!("알 수 없는 응답 (HTTP {status})")),
     }
-    failed(
-        data["message"]
-            .as_str()
-            .unwrap_or("request failed")
-            .to_string(),
-    )
 }
 
+fn upload_failed(message: String) -> UploadResult {
+    UploadResult {
+        success: false,
+        updated: false,
+        message,
+    }
+}
 /// 버튼 하나의 기록 전체. `since`가 있으면 그 뒤에 바뀐 것만.
 pub fn fetch_records_blocking(
     v_id: &str,
@@ -128,7 +132,20 @@ fn build_records_url(v_id: &str, button: i32, since: Option<&str>) -> reqwest::U
 }
 #[cfg(test)]
 mod tests {
-    use super::build_records_url;
+    use super::{build_records_url, upload_result};
+
+    #[test]
+    fn only_a_readable_200_counts_as_uploaded() {
+        let ok = upload_result(200, r#"{"update":true}"#);
+        assert!(ok.success && ok.updated);
+        assert!(upload_result(200, "{}").success);
+        assert!(!upload_result(200, "<html>login</html>").success);
+
+        let refused = upload_result(401, r#"{"message":"Wrong authentication token"}"#);
+        assert!(!refused.success);
+        assert_eq!(refused.message, "Wrong authentication token");
+        assert!(upload_result(502, "<html>").message.contains("502"));
+    }
 
     /// `since` 값에 쿼리 구분자가 들어가도 파라미터가 복제되면 안 된다.
     /// 서버가 준 `updatedAt` 원본 문자열이 그대로 값으로 들어오기 때문이다.

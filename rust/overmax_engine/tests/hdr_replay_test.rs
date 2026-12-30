@@ -349,7 +349,7 @@ fn test_scale_sweep() {
 
         let (q_phash, q_dhash, q_ahash) =
             overmax_cv::compute_image_hashes(&fs_jacket, 64, 60, 4).unwrap();
-        let q_grid_hist = overmax_cv::compute_grid_histogram(&fs_jacket, 64, 60, 4);
+        let q_grid_hist = overmax_cv::compute_grid_histogram(&fs_jacket, 64, 60, 4).unwrap();
 
         let entry = db.entries().iter().find(|e| e.image_id == "246").unwrap();
         let p_dist = (entry.phash ^ q_phash).count_ones();
@@ -398,7 +398,7 @@ fn test_scale_sweep() {
         }
         let (q_phash, q_dhash, q_ahash) =
             overmax_cv::compute_image_hashes(&fs_jacket, 64, 60, 4).unwrap();
-        let q_grid_hist = overmax_cv::compute_grid_histogram(&fs_jacket, 64, 60, 4);
+        let q_grid_hist = overmax_cv::compute_grid_histogram(&fs_jacket, 64, 60, 4).unwrap();
 
         let entry = db.entries().iter().find(|e| e.image_id == "246").unwrap();
         let p_dist = (entry.phash ^ q_phash).count_ones();
@@ -457,7 +457,7 @@ fn test_scale_sweep() {
         }
         let (q_phash, q_dhash, q_ahash) =
             overmax_cv::compute_image_hashes(&om_jacket, 60, 60, 4).unwrap();
-        let q_grid_hist = overmax_cv::compute_grid_histogram(&om_jacket, 60, 60, 4);
+        let q_grid_hist = overmax_cv::compute_grid_histogram(&om_jacket, 60, 60, 4).unwrap();
 
         let mut all_sims = Vec::new();
         for entry in db.entries().iter() {

@@ -209,7 +209,10 @@ mod tests {
         let mut db = ImageIndexDb::new(&db_path, 0.7);
         assert_eq!(db.load().unwrap(), 0);
         assert!(!db.is_ready());
-        assert!(db.matcher().match_jacket(&[0; 64], 8, 8, 1).is_none());
+        assert!(db
+            .matcher()
+            .match_jacket(&[0; 8 * 8 * 4], 8, 8, 4)
+            .is_none());
     }
 
     #[test]
@@ -234,7 +237,8 @@ mod tests {
         db.load().unwrap();
         fs::remove_file(&db_path).unwrap();
 
-        let found = db.matcher().match_jacket(&image, 8, 8, 1).unwrap();
+        let bgra: Vec<u8> = image.iter().flat_map(|&v| [v, v, v, 255]).collect();
+        let found = db.matcher().match_jacket(&bgra, 8, 8, 4).unwrap();
         assert_eq!(found.image_id, "target");
         assert!(found.similarity >= 0.99);
     }

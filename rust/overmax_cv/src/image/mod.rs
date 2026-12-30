@@ -169,9 +169,22 @@ fn median_without_dc(values: &[f32]) -> f32 {
     sorted[sorted.len() / 2]
 }
 
-pub fn detect_rect_edges(data: &[u8], width: usize, height: usize, margin: usize) -> f32 {
+/// 이미지 가장자리에서 `margin`만큼 안쪽에 그린 사각형의 네 변에서 밝기 차이의 평균을 구한다.
+/// 변의 양옆 1px을 비교하므로 `margin`은 2 이상이어야 한다. 사각형이 너무 작으면 0이다.
+pub fn detect_rect_edges(
+    data: &[u8],
+    width: usize,
+    height: usize,
+    margin: usize,
+) -> Result<f32, CvError> {
+    validate_image(data, width, height, 4, "detect_rect_edges")?;
+    if margin < 2 {
+        return Err(CvError::new(
+            "detect_rect_edges needs a margin of 2 or more",
+        ));
+    }
     if width <= margin * 2 + 4 || height <= margin * 2 + 4 {
-        return 0.0;
+        return Ok(0.0);
     }
     let gray = to_gray(data, 4);
 
@@ -214,7 +227,7 @@ pub fn detect_rect_edges(data: &[u8], width: usize, height: usize, margin: usize
         count += 1;
     }
 
-    sum_diff / count as f32
+    Ok(sum_diff / count as f32)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -725,7 +738,8 @@ pub fn adaptive_threshold_bradley_roth(
     method: LumaMethod,
     block_size: usize,
     t: f32,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, CvError> {
+    validate_image(bgra, width, height, 4, "adaptive_threshold_bradley_roth")?;
     let total = width * height;
     let luma_vals = luma_values(bgra, method);
 
@@ -775,7 +789,7 @@ pub fn adaptive_threshold_bradley_roth(
         }
     }
 
-    binary
+    Ok(binary)
 }
 
 pub fn stretch_contrast(gray: &mut [u8]) {

@@ -359,3 +359,34 @@ fn test_match_character_soft_vertical_normalization() {
         score
     );
 }
+
+#[test]
+fn bad_input_is_an_error_not_a_panic() {
+    let image = vec![0u8; 20 * 20 * 4];
+    let short = &image[..100];
+
+    assert!(detect_rect_edges(short, 20, 20, 8).is_err());
+    assert!(detect_rect_edges(&image, 20, 20, 0).is_err());
+    assert!(detect_rect_edges(&image, 20, 20, 1).is_err());
+    assert_eq!(detect_rect_edges(&image, 20, 20, 2).ok(), Some(0.0));
+
+    assert!(binarize_by_global_contrast(short, 20, 20, LumaMethod::Average).is_err());
+    assert!(adaptive_threshold_bradley_roth(short, 20, 20, LumaMethod::Average, 8, 0.03).is_err());
+
+    assert!(crate::compute_grid_histogram(short, 20, 20, 4).is_err());
+    assert!(crate::compute_grid_histogram(&image[..400], 20, 20, 1).is_err());
+    assert!(crate::compute_grid_histogram(&image[..36], 3, 3, 4).is_err());
+    assert!(crate::compute_grid_histogram(&image, 20, 20, 4).is_ok());
+}
+
+#[test]
+fn a_binarized_image_can_be_segmented() {
+    let mut image = vec![0u8; 30 * 10 * 4];
+    for y in 0..10 {
+        for x in 10..20 {
+            image[(y * 30 + x) * 4..][..3].fill(255);
+        }
+    }
+    let bin = binarize_by_global_contrast(&image, 30, 10, LumaMethod::MaxRGB).unwrap();
+    assert_eq!(segment_characters(&bin.binary, 30, 10), vec![(10, 20)]);
+}

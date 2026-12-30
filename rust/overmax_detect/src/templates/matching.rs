@@ -164,10 +164,6 @@ pub fn detect_result_difficulty(diff_img: &ImageView) -> Option<Difficulty> {
 pub fn detect_openmatch_result_difficulty(diff_img: &ImageView) -> Option<Difficulty> {
     let w = diff_img.width;
     let h = diff_img.height;
-    if w * h == 0 {
-        return None;
-    }
-
     let region = diff_img.to_image_region();
     let binary = overmax_cv::adaptive_threshold_bradley_roth(
         &region.bgra,
@@ -176,7 +172,8 @@ pub fn detect_openmatch_result_difficulty(diff_img: &ImageView) -> Option<Diffic
         overmax_cv::LumaMethod::Average,
         80,
         0.03,
-    );
+    )
+    .ok()?;
     let (target_w, target_h) = (106usize, 18usize);
     let mut resized_binary = [0u8; 106 * 18];
     overmax_cv::resize_binary_nearest_into(&binary, w, h, &mut resized_binary, target_w, target_h);

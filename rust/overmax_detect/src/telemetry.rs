@@ -579,10 +579,8 @@ pub struct PipelineTelemetrySnapshot {
     pub scene_poll_misses: u32,
     /// 미스 시 관측된 썸네일 diff 최댓값 (게이트 임계 2.5 대조용)
     pub scene_miss_max_thumb_diff: f32,
-    /// 카테고리 띠 검사 동시 탈락 횟수
+    /// 미스 중 자켓 옆 띠부터 없던 횟수. 나머지는 띠는 있지만 자켓이 맞지 않은 것이다
     pub scene_miss_band_rejects: u32,
-    /// 유사도 미달로 탈락한 경우의 최저 top-similarity (0.0 = 해당 없음)
-    pub scene_miss_min_top_similarity: f32,
     pub match_jacket_count: u32,
 }
 
@@ -598,7 +596,6 @@ pub struct PipelineStatsCollector {
     pub scene_poll_misses: u32,
     pub scene_miss_max_thumb_diff: f32,
     pub scene_miss_band_rejects: u32,
-    pub scene_miss_min_top_similarity: f32,
     pub match_jacket_count: u32,
     pub last_snapshot_ts: Instant,
 }
@@ -622,17 +619,16 @@ impl PipelineStatsCollector {
             scene_poll_misses: 0,
             scene_miss_max_thumb_diff: 0.0,
             scene_miss_band_rejects: 0,
-            scene_miss_min_top_similarity: 0.0,
             match_jacket_count: 0,
             last_snapshot_ts: Instant::now(),
         }
     }
 
     /// 씬 폴링 미스 기록. thumb_diff는 참조 썸네일과의 평균 픽셀 차이 (없으면 None).
-    pub fn record_scene_miss(
+    pub(crate) fn record_scene_miss(
         &mut self,
         thumb_diff: Option<f32>,
-        diag: crate::detection_pipeline::SceneMissDiag,
+        reason: crate::detection_pipeline::SceneMiss,
     ) {
         self.scene_poll_misses += 1;
         if let Some(diff) = thumb_diff {
@@ -640,16 +636,8 @@ impl PipelineStatsCollector {
                 self.scene_miss_max_thumb_diff = diff;
             }
         }
-        if diag.band_rejected {
+        if reason == crate::detection_pipeline::SceneMiss::Band {
             self.scene_miss_band_rejects += 1;
-        }
-        if let Some(sim) = diag.top_similarity {
-            let min = if self.scene_miss_min_top_similarity > 0.0 {
-                self.scene_miss_min_top_similarity
-            } else {
-                f32::MAX
-            };
-            self.scene_miss_min_top_similarity = sim.min(min);
         }
     }
 
@@ -688,11 +676,6 @@ impl PipelineStatsCollector {
             scene_poll_misses: self.scene_poll_misses,
             scene_miss_max_thumb_diff: self.scene_miss_max_thumb_diff,
             scene_miss_band_rejects: self.scene_miss_band_rejects,
-            scene_miss_min_top_similarity: if self.scene_miss_min_top_similarity == f32::MAX {
-                0.0
-            } else {
-                self.scene_miss_min_top_similarity
-            },
             match_jacket_count: self.match_jacket_count,
         };
 
@@ -711,7 +694,6 @@ impl PipelineStatsCollector {
         self.scene_poll_misses = 0;
         self.scene_miss_max_thumb_diff = 0.0;
         self.scene_miss_band_rejects = 0;
-        self.scene_miss_min_top_similarity = 0.0;
         self.match_jacket_count = 0;
         self.last_snapshot_ts = Instant::now();
     }

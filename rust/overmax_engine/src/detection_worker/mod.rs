@@ -391,7 +391,7 @@ impl DetectionWorker {
     fn log_telemetry_snapshot(&self, snap: &overmax_detect::PipelineTelemetrySnapshot) {
         use overmax_detect::format_duration_us;
         let msg = format!(
-            "[Telemetry] 5s snap ({:.1}s): capture={}(max {}) detect={}(max {}) [scene={}(max {}), jacket={}(max {}), play={}(max {})] | active={} unknown={} match_hits={} miss={} maxdiff={:.1} band={} minsim={:.3}",
+            "[Telemetry] 5s snap ({:.1}s): capture={}(max {}) detect={}(max {}) [scene={}(max {}), jacket={}(max {}), play={}(max {})] | active={} unknown={} match_hits={} miss={} maxdiff={:.1} band={}",
             snap.period_sec,
             format_duration_us(snap.capture_avg_us),
             format_duration_us(snap.capture_max_us),
@@ -408,8 +408,7 @@ impl DetectionWorker {
             snap.match_jacket_count,
             snap.scene_poll_misses,
             snap.scene_miss_max_thumb_diff,
-            snap.scene_miss_band_rejects,
-            snap.scene_miss_min_top_similarity
+            snap.scene_miss_band_rejects
         );
         println!("{msg}");
         self.log(msg.clone());
@@ -522,10 +521,6 @@ fn jacket_status_label(status: &JacketMatchStatus) -> String {
         JacketMatchStatus::ThumbnailMissing => "thumbnail-missing".into(),
         JacketMatchStatus::Unchanged => "unchanged".into(),
         JacketMatchStatus::NoMatch => "no-match".into(),
-        JacketMatchStatus::InvalidId {
-            image_id,
-            similarity,
-        } => format!("invalid-id:{image_id}@{similarity:.4}"),
         JacketMatchStatus::Matched {
             song_id,
             similarity,

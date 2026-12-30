@@ -2,30 +2,14 @@ use super::{DetectionPipeline, JacketMatchStatus, SleepHint};
 use crate::jacket_index::{JacketHit, JacketIndex};
 use overmax_frame::CapturedFrame;
 
-/// 적재되지 않은 `ImageIndexDb`(엔트리 0개)와 같은 동작을 하는 테스트용 자켓 인덱스:
-/// 매칭 결과 없음, 지정한 임계값.
-struct StubJacketIndex {
-    ready: bool,
-    threshold: f32,
-}
-
-impl StubJacketIndex {
-    fn missing(threshold: f32) -> Self {
-        Self {
-            ready: false,
-            threshold,
-        }
-    }
-}
+/// 자켓이 하나도 없는 인덱스.
+struct StubJacketIndex;
 
 impl JacketIndex for StubJacketIndex {
     fn is_ready(&self) -> bool {
-        self.ready
+        false
     }
-    fn similarity_threshold(&self) -> f32 {
-        self.threshold
-    }
-    fn match_jacket(&self, _: &[u8], _: usize, _: usize, _: usize) -> Option<JacketHit> {
+    fn match_jacket(&self, _: &overmax_frame::ImageRegion) -> Option<JacketHit> {
         None
     }
 }
@@ -81,7 +65,7 @@ fn repeat_play_after_unknown_gameplay_emits_another_completion() {
     assert!(!crate::templates::gameplay_scene::supports_frame(&frame));
     for resume_before_replay in [false, true] {
         for (rate, is_max_combo) in [(99.86, true), (99.5, false)] {
-            let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+            let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
             assert_eq!(
                 replay_result_observations_with_frame(&mut pipeline, &frame, 10.0, 99.86, true)
                     .len(),
@@ -132,7 +116,7 @@ fn repeat_play_after_unknown_gameplay_emits_another_completion() {
 
 #[test]
 fn result_resume_revalidates_without_emitting_a_second_completion() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     assert_eq!(
         replay_result_observations(&mut pipeline, 10.0, 99.86, true).len(),
         1
@@ -163,7 +147,7 @@ fn result_completion_rearms_after_a_new_play_or_target_reset() {
         SceneType::Freestyle,
         SceneType::Unknown,
     ] {
-        let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+        let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
         assert_eq!(
             replay_result_observations(&mut pipeline, 10.0, 99.86, true).len(),
             1
@@ -188,7 +172,7 @@ fn result_completion_rearms_after_a_new_play_or_target_reset() {
 
 #[test]
 fn result_resume_still_emits_verified_rate_and_max_combo_improvements() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     assert_eq!(
         replay_result_observations(&mut pipeline, 10.0, 99.5, false).len(),
         1
@@ -205,11 +189,11 @@ fn result_resume_still_emits_verified_rate_and_max_combo_improvements() {
 
 #[test]
 fn replace_image_db_keeps_recognition_history() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     pipeline.current_song_id = Some(42);
     pipeline.last_scene = overmax_core::SceneType::Gameplay;
 
-    pipeline.replace_jacket_index(StubJacketIndex::missing(0.7));
+    pipeline.replace_jacket_index(StubJacketIndex);
 
     assert_eq!(pipeline.current_song_id, Some(42));
     assert_eq!(pipeline.last_scene, overmax_core::SceneType::Gameplay);
@@ -218,7 +202,7 @@ fn replace_image_db_keeps_recognition_history() {
 #[test]
 fn ingame_scenes_share_result_commitment_and_break_on_misses() {
     use overmax_core::SceneType;
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     assert_eq!(
         pipeline.commit_scene(SceneType::Gameplay),
         SceneType::Unknown
@@ -241,7 +225,7 @@ fn ingame_scenes_share_result_commitment_and_break_on_misses() {
 #[test]
 fn unsupported_format_switch_invalidates_ingame_history_even_on_cached_tick() {
     use overmax_core::SceneType;
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     pipeline.commit_scene(SceneType::Gameplay);
     pipeline.commit_scene(SceneType::Gameplay);
     pipeline.last_scene_check_ts = 10.0;
@@ -262,7 +246,7 @@ fn unsupported_format_switch_invalidates_ingame_history_even_on_cached_tick() {
 #[test]
 fn incomplete_capture_clears_scene_before_any_pixel_reader_runs() {
     use overmax_core::SceneType;
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     pipeline.commit_scene(SceneType::Gameplay);
     pipeline.commit_scene(SceneType::Gameplay);
     let frame = CapturedFrame {
@@ -279,7 +263,7 @@ fn incomplete_capture_clears_scene_before_any_pixel_reader_runs() {
 #[test]
 fn ingame_candidate_closes_record_path_before_scene_is_confirmed() {
     use overmax_core::SceneType;
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let frame = blank_frame();
     pipeline.last_scene = SceneType::ResultFreestyle;
     pipeline.rois.set_scene(SceneType::ResultFreestyle);
@@ -321,7 +305,7 @@ fn ingame_candidate_closes_record_path_before_scene_is_confirmed() {
 #[test]
 fn ingame_confirmation_uses_next_capture_then_restores_relaxed_polling() {
     use overmax_core::SceneType;
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let mut gameplay = blank_frame();
     for y in (80..=336).step_by(32) {
         for x in [705, 1214] {
@@ -369,7 +353,7 @@ fn ingame_confirmation_uses_next_capture_then_restores_relaxed_polling() {
 #[test]
 fn failed_confirmation_clears_candidate_and_result_timing_stays_unchanged() {
     use overmax_core::SceneType;
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let frame = blank_frame();
     pipeline.unknown_since = Some(0.0);
     pipeline.commit_scene(SceneType::Gameplay);
@@ -404,7 +388,7 @@ fn failed_confirmation_clears_candidate_and_result_timing_stays_unchanged() {
 
 #[test]
 fn scene_poll_miss_flips_to_unknown_and_records_diag() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let frame = blank_frame();
     use overmax_core::SceneType;
 
@@ -424,7 +408,7 @@ fn scene_poll_miss_flips_to_unknown_and_records_diag() {
 
 #[test]
 fn sleep_hint_is_active_during_unknown_warmup_and_relaxed_after() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let frame = blank_frame();
     use overmax_core::SceneType;
 
@@ -445,7 +429,7 @@ fn sleep_hint_is_active_during_unknown_warmup_and_relaxed_after() {
 
 #[test]
 fn stays_detecting_until_hysteresis_activates() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let frame = blank_frame();
     use overmax_core::SceneType;
 
@@ -460,7 +444,7 @@ fn stays_detecting_until_hysteresis_activates() {
 
 #[test]
 fn resets_state_when_song_select_is_lost() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let frame = blank_frame();
     use overmax_core::SceneType;
 
@@ -475,7 +459,7 @@ fn resets_state_when_song_select_is_lost() {
 
 #[test]
 fn cached_frames_do_not_repeat_a_scene_miss() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let frame = blank_frame();
     use overmax_core::SceneType;
 
@@ -494,7 +478,7 @@ fn cached_frames_do_not_repeat_a_scene_miss() {
 
 #[test]
 fn cached_frames_do_not_complete_scene_entry() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let frame = blank_frame();
     use overmax_core::SceneType;
 
@@ -512,7 +496,7 @@ fn cached_frames_do_not_complete_scene_entry() {
 fn reset_clears_result_cache_and_roi_scene() {
     use overmax_core::SceneType;
 
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     pipeline.rois.set_scene(SceneType::ResultFreestyle);
     pipeline.play_state.seed_detected_cache_for_test();
 
@@ -527,7 +511,7 @@ fn song_select_emits_verified_event_once_across_stable_frames() {
     use overmax_core::SceneType;
     use overmax_frame::RoiRect;
 
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let mut frame = blank_frame();
     let mut paint = |r: RoiRect, bgr: [u8; 3]| {
         for y in r.y1..r.y2 {
@@ -673,7 +657,7 @@ fn open_match_player_panel_edge_margin_is_identical_in_atlas() {
 #[test]
 fn cached_tick_with_unsupported_frame_resets_ingame_to_unknown() {
     use overmax_core::SceneType;
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     pipeline.commit_scene(SceneType::Gameplay);
     pipeline.commit_scene(SceneType::Gameplay);
     pipeline.last_scene_check_ts = 10.0;

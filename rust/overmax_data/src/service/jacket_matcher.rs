@@ -69,10 +69,6 @@ impl JacketMatcher {
         }
     }
 
-    pub fn similarity_threshold(&self) -> f32 {
-        self.config.similarity_threshold
-    }
-
     fn update_cache(&self, idx: usize) {
         if let Ok(mut guard) = self.cache.lock() {
             if let Some(pos) = guard.recent_indices.iter().position(|&x| x == idx) {

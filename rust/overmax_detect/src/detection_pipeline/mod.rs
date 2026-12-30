@@ -1,5 +1,5 @@
 use crate::hysteresis::HysteresisBuffer;
-use crate::jacket_index::JacketIndex;
+use crate::jacket_index::{JacketHit, JacketIndex};
 use crate::play_state::PlayStateDetector;
 use crate::roi::RoiManager;
 use crate::telemetry::{PipelineStatsCollector, PipelineTelemetrySnapshot};
@@ -48,13 +48,13 @@ pub struct DetectionOutput {
     pub delivery_telemetry: Option<crate::telemetry::DetectionDeliveryTelemetry>,
 }
 
-/// 씬 폴링 파싱 실패 시의 원인 진단 정보 (텔레메트리 수집용)
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SceneMissDiag {
-    /// 카테고리 띠 단색성 검사에서 탈락한 경우
-    pub band_rejected: bool,
-    /// 매칭은 했으나 유사도 임계 미달일 때의 최고 유사도
-    pub top_similarity: Option<f32>,
+/// 화면을 알아보지 못한 이유. 후보 중 더 멀리 간 쪽이 멈춘 단계다 (텔레메트리용).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SceneMiss {
+    /// 자켓 옆에 카테고리 띠가 없다
+    Band,
+    /// 띠는 있지만 닮은 자켓이 없다
+    Jacket,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -67,7 +67,6 @@ pub enum JacketMatchStatus {
     ThumbnailMissing,
     Unchanged,
     NoMatch,
-    InvalidId { image_id: String, similarity: f32 },
     Matched { song_id: i32, similarity: f32 },
 }
 
@@ -344,30 +343,36 @@ impl<J: JacketIndex> DetectionPipeline<J> {
                     self.atlas_panel_side = side;
                 }
             }
-            let (found, miss_diag) = parse_static_scene(frame, &self.rois, &self.jacket_index);
-            if let Some(FoundScene {
-                scene,
-                side,
-                song_id,
-            }) = found
-            {
-                self.current_song_id = Some(song_id);
-                self.last_jacket_match_ts = now;
-                if let Some(thumb) = self.rois.and_then_roi(frame, "jacket", make_thumbnail) {
-                    self.last_jacket_thumb = Some(thumb);
+            let found = parse_static_scene(frame, &self.rois, &self.jacket_index);
+            match found {
+                Ok(FoundScene {
+                    scene,
+                    side,
+                    song_id,
+                }) => {
+                    self.current_song_id = Some(song_id);
+                    self.last_jacket_match_ts = now;
+                    if let Some(thumb) = self.rois.and_then_roi(frame, "jacket", make_thumbnail) {
+                        self.last_jacket_thumb = Some(thumb);
+                    }
+                    debug_println!(
+                        "    [detect_scene_if_due] now={}, static_scene={:?}",
+                        now,
+                        scene
+                    );
+                    self.rois.set_scene_with_side(scene, side);
+                    final_scene = self.commit_scene(scene);
                 }
-                debug_println!(
-                    "    [detect_scene_if_due] now={}, static_scene={:?}",
-                    now,
-                    scene
-                );
-                self.rois.set_scene_with_side(scene, side);
-                final_scene = self.commit_scene(scene);
-            } else {
-                debug_println!("    [detect_scene_if_due] scene miss! now={}", now);
-                let thumb_diff = self.screen_static_thumb_diff(frame);
-                self.stats.record_scene_miss(thumb_diff, miss_diag);
-                final_scene = self.commit_scene(SceneType::Unknown);
+                Err(reason) => {
+                    debug_println!(
+                        "    [detect_scene_if_due] scene miss! now={}, {:?}",
+                        now,
+                        reason
+                    );
+                    let thumb_diff = self.screen_static_thumb_diff(frame);
+                    self.stats.record_scene_miss(thumb_diff, reason);
+                    final_scene = self.commit_scene(SceneType::Unknown);
+                }
             }
         };
         self.last_scene_check_ts = now;
@@ -442,32 +447,18 @@ impl<J: JacketIndex> DetectionPipeline<J> {
 
     fn apply_jacket_match(&mut self, jacket: &overmax_frame::ImageRegion) -> JacketMatchStatus {
         self.stats.record_match_jacket();
-        let Some(result) = self.jacket_index.match_jacket(
-            &jacket.bgra,
-            jacket.width as usize,
-            jacket.height as usize,
-            4,
-        ) else {
-            self.current_song_id = None;
-            self.last_top_jacket_similarity = None;
-            return JacketMatchStatus::NoMatch;
-        };
-        self.last_top_jacket_similarity = Some(result.similarity);
-        match result.image_id.parse::<i32>() {
-            Ok(song_id) => {
-                self.current_song_id = Some(song_id);
-                JacketMatchStatus::Matched {
-                    song_id,
-                    similarity: result.similarity,
-                }
-            }
-            Err(_) => {
-                self.current_song_id = None;
-                JacketMatchStatus::InvalidId {
-                    image_id: result.image_id,
-                    similarity: result.similarity,
-                }
-            }
+        let hit = self.jacket_index.match_jacket(jacket);
+        self.current_song_id = hit.map(|h| h.song_id);
+        self.last_top_jacket_similarity = hit.map(|h| h.similarity);
+        match hit {
+            Some(JacketHit {
+                song_id,
+                similarity,
+            }) => JacketMatchStatus::Matched {
+                song_id,
+                similarity,
+            },
+            None => JacketMatchStatus::NoMatch,
         }
     }
 

@@ -3,6 +3,15 @@
 use overmax_detect::JacketIndex;
 use std::path::{Path, PathBuf};
 
+/// 60x60 BGRA 그림으로 곡을 찾는다.
+fn match_60(index: &impl JacketIndex, bgra: &[u8]) -> Option<overmax_detect::JacketHit> {
+    index.match_jacket(&overmax_frame::ImageRegion {
+        width: 60,
+        height: 60,
+        bgra: bgra.to_vec(),
+    })
+}
+
 fn find_snapshot_dir() -> Option<PathBuf> {
     let candidates = [
         Path::new("../../scratch/hdr_snapshot"),
@@ -191,17 +200,17 @@ fn analyze_single_snapshot(
         let fs_jacket = extract_rect(&bgra_lut, 340, 94, 60, 60);
         let res_jacket = extract_rect(&bgra_lut, 75, 395, 60, 60);
 
-        let match_fs = matcher.match_jacket(&fs_jacket, 60, 60, 4);
-        let match_res = matcher.match_jacket(&res_jacket, 60, 60, 4);
+        let match_fs = match_60(matcher, &fs_jacket);
+        let match_res = match_60(matcher, &res_jacket);
 
         println!(
             "  [자켓 매칭] Freestyle(340,94)={:?} | Result(75,395)={:?}",
             match_fs
                 .as_ref()
-                .map(|m| format!("id={}, sim={:.4}", m.image_id, m.similarity)),
+                .map(|m| format!("id={}, sim={:.4}", m.song_id, m.similarity)),
             match_res
                 .as_ref()
-                .map(|m| format!("id={}, sim={:.4}", m.image_id, m.similarity)),
+                .map(|m| format!("id={}, sim={:.4}", m.song_id, m.similarity)),
         );
 
         // 4. Detection Pipeline 전체 씬 감지
@@ -260,21 +269,21 @@ fn analyze_single_snapshot(
         // 없다. 새 캡처가 생기면 이 ignore 를 해제하고 스냅샷을 교체한다.
         if file_name.contains("hdr_snapshot1") {
             assert_eq!(detected_scene, SceneType::Freestyle);
-            assert_eq!(match_fs.as_ref().map(|m| m.image_id.as_str()), Some("733"));
+            assert_eq!(match_fs.as_ref().map(|m| m.song_id), Some(733));
             assert_eq!(fs_mode, Some(Mode::B6));
             assert_eq!(fs_score, Some(982342));
             assert_eq!(fs_rate, Some(98.23));
             assert_eq!(res_diff, Some(Difficulty::SC));
         } else if file_name.contains("hdr_snapshot2") {
             assert_eq!(detected_scene, SceneType::Freestyle);
-            assert_eq!(match_fs.as_ref().map(|m| m.image_id.as_str()), Some("733"));
+            assert_eq!(match_fs.as_ref().map(|m| m.song_id), Some(733));
             assert_eq!(fs_mode, Some(Mode::B4));
             assert_eq!(fs_score, Some(989966));
             assert_eq!(fs_rate, Some(98.99));
             assert_eq!(res_diff, Some(Difficulty::SC));
         } else if file_name.contains("acidinvasion") {
             assert_eq!(detected_scene, SceneType::ResultFreestyle);
-            assert_eq!(match_res.as_ref().map(|m| m.image_id.as_str()), Some("817"));
+            assert_eq!(match_res.as_ref().map(|m| m.song_id), Some(817));
             assert_eq!(res_mode, Some(Mode::B8));
             assert_eq!(res_diff, Some(Difficulty::SC));
             assert_eq!(res_score, Some(995923));
@@ -553,15 +562,10 @@ fn test_all_captures_png() {
         if let Some(j_roi) = rois.get_roi_for_scene("jacket", overmax_core::SceneType::Freestyle) {
             if let Some(j_img) = j_roi.crop(&frame) {
                 let region = j_img.to_image_region();
-                let m = matcher.match_jacket(
-                    &region.bgra,
-                    region.width as usize,
-                    region.height as usize,
-                    4,
-                );
+                let m = matcher.match_jacket(&region);
                 print!("  [FS Jacket] ");
                 if let Some(res) = m {
-                    print!("ID={}, Sim={:.4} ", res.image_id, res.similarity);
+                    print!("ID={}, Sim={:.4} ", res.song_id, res.similarity);
                 } else {
                     print!("None ");
                 }
@@ -574,15 +578,10 @@ fn test_all_captures_png() {
         {
             if let Some(j_img) = j_roi.crop(&frame) {
                 let region = j_img.to_image_region();
-                let m = matcher.match_jacket(
-                    &region.bgra,
-                    region.width as usize,
-                    region.height as usize,
-                    4,
-                );
+                let m = matcher.match_jacket(&region);
                 print!("| [RES Jacket] ");
                 if let Some(res) = m {
-                    print!("ID={}, Sim={:.4} ", res.image_id, res.similarity);
+                    print!("ID={}, Sim={:.4} ", res.song_id, res.similarity);
                 } else {
                     print!("None ");
                 }
@@ -652,13 +651,8 @@ fn test_sdr_baseline() {
         if let Some(j_roi) = rois.get_roi_for_scene("jacket", overmax_core::SceneType::Freestyle) {
             if let Some(j_img) = j_roi.crop(&frame) {
                 let region = j_img.to_image_region();
-                if let Some(res) = matcher.match_jacket(
-                    &region.bgra,
-                    region.width as usize,
-                    region.height as usize,
-                    4,
-                ) {
-                    fs_match_str = format!("ID={}, Sim={:.4}", res.image_id, res.similarity);
+                if let Some(res) = matcher.match_jacket(&region) {
+                    fs_match_str = format!("ID={}, Sim={:.4}", res.song_id, res.similarity);
                 }
             }
         }
@@ -1108,9 +1102,9 @@ fn test_all_snapshots_summary() {
             let start = (94 + row) * WIDTH * 4 + 340 * 4;
             fs_j.extend_from_slice(&bgra[start..start + 60 * 4]);
         }
-        let fs_match = matcher.match_jacket(&fs_j, 60, 60, 4);
+        let fs_match = match_60(&matcher, &fs_j);
         let fs_str = if let Some(m) = fs_match {
-            format!("ID={}, s={:.3}", m.image_id, m.similarity)
+            format!("ID={}, s={:.3}", m.song_id, m.similarity)
         } else {
             "None".to_string()
         };
@@ -1121,9 +1115,9 @@ fn test_all_snapshots_summary() {
             let start = (395 + row) * WIDTH * 4 + 75 * 4;
             res_j.extend_from_slice(&bgra[start..start + 60 * 4]);
         }
-        let res_match = matcher.match_jacket(&res_j, 60, 60, 4);
+        let res_match = match_60(&matcher, &res_j);
         let res_str = if let Some(m) = res_match {
-            format!("ID={}, s={:.3}", m.image_id, m.similarity)
+            format!("ID={}, s={:.3}", m.song_id, m.similarity)
         } else {
             "None".to_string()
         };
@@ -1192,21 +1186,21 @@ fn test_captures_and_snapshots_play_state() {
             let start = (533 + row) * w * 4 + 710 * 4;
             j710.extend_from_slice(&raw_bytes[start..start + 60 * 4]);
         }
-        let m710 = matcher.match_jacket(&j710, 60, 60, 4);
+        let m710 = match_60(&matcher, &j710);
 
         let mut j709 = Vec::with_capacity(60 * 60 * 4);
         for row in 0..60 {
             let start = (533 + row) * w * 4 + 709 * 4;
             j709.extend_from_slice(&raw_bytes[start..start + 60 * 4]);
         }
-        let m709 = matcher.match_jacket(&j709, 60, 60, 4);
+        let m709 = match_60(&matcher, &j709);
 
         println!(
             "hd_test_{}.png | x=710: {:<20} | x=709: {:<20}",
             idx,
-            m710.map(|m| format!("ID={}, s={:.4}", m.image_id, m.similarity))
+            m710.map(|m| format!("ID={}, s={:.4}", m.song_id, m.similarity))
                 .unwrap_or("-".into()),
-            m709.map(|m| format!("ID={}, s={:.4}", m.image_id, m.similarity))
+            m709.map(|m| format!("ID={}, s={:.4}", m.song_id, m.similarity))
                 .unwrap_or("-".into()),
         );
     }
@@ -1249,7 +1243,7 @@ fn test_captures_and_snapshots_play_state() {
                 let start = (533 + row) * w * 4 + 710 * 4;
                 j_direct_710.extend_from_slice(&raw_bytes[start..start + 60 * 4]);
             }
-            let m_d710 = matcher.match_jacket(&j_direct_710, 60, 60, 4);
+            let m_d710 = match_60(&matcher, &j_direct_710);
 
             // Client area offset (x=710+1=711, y=533+31=564)
             let mut j_offset_710 = Vec::with_capacity(60 * 60 * 4);
@@ -1257,7 +1251,7 @@ fn test_captures_and_snapshots_play_state() {
                 let start = (564 + row) * w * 4 + 711 * 4;
                 j_offset_710.extend_from_slice(&raw_bytes[start..start + 60 * 4]);
             }
-            let m_o710 = matcher.match_jacket(&j_offset_710, 60, 60, 4);
+            let m_o710 = match_60(&matcher, &j_offset_710);
 
             // Client area offset with x-1 (x=709+1=710, y=533+31=564)
             let mut j_offset_709 = Vec::with_capacity(60 * 60 * 4);
@@ -1265,19 +1259,19 @@ fn test_captures_and_snapshots_play_state() {
                 let start = (564 + row) * w * 4 + 710 * 4;
                 j_offset_709.extend_from_slice(&raw_bytes[start..start + 60 * 4]);
             }
-            let m_o709 = matcher.match_jacket(&j_offset_709, 60, 60, 4);
+            let m_o709 = match_60(&matcher, &j_offset_709);
 
             println!(
                 "{:<28} | direct(710): {:<18} | offset(710): {:<18} | offset(709): {:<18}",
                 &fname[fname.len().saturating_sub(28)..],
                 m_d710
-                    .map(|m| format!("ID={}, s={:.3}", m.image_id, m.similarity))
+                    .map(|m| format!("ID={}, s={:.3}", m.song_id, m.similarity))
                     .unwrap_or("-".into()),
                 m_o710
-                    .map(|m| format!("ID={}, s={:.3}", m.image_id, m.similarity))
+                    .map(|m| format!("ID={}, s={:.3}", m.song_id, m.similarity))
                     .unwrap_or("-".into()),
                 m_o709
-                    .map(|m| format!("ID={}, s={:.3}", m.image_id, m.similarity))
+                    .map(|m| format!("ID={}, s={:.3}", m.song_id, m.similarity))
                     .unwrap_or("-".into()),
             );
         }
@@ -1352,7 +1346,7 @@ fn test_captures_and_snapshots_play_state() {
             let start = (94 + row) * WIDTH * 4 + 340 * 4;
             j340.extend_from_slice(&bgra[start..start + 60 * 4]);
         }
-        let m340 = matcher.match_jacket(&j340, 60, 60, 4);
+        let m340 = match_60(&matcher, &j340);
 
         // Crop atlas 339 (x=709)
         let mut j339 = Vec::with_capacity(60 * 60 * 4);
@@ -1360,7 +1354,7 @@ fn test_captures_and_snapshots_play_state() {
             let start = (94 + row) * WIDTH * 4 + 339 * 4;
             j339.extend_from_slice(&bgra[start..start + 60 * 4]);
         }
-        let m339 = matcher.match_jacket(&j339, 60, 60, 4);
+        let m339 = match_60(&matcher, &j339);
 
         // Crop atlas 341 (x=711)
         let mut j341 = Vec::with_capacity(60 * 60 * 4);
@@ -1368,16 +1362,16 @@ fn test_captures_and_snapshots_play_state() {
             let start = (94 + row) * WIDTH * 4 + 341 * 4;
             j341.extend_from_slice(&bgra[start..start + 60 * 4]);
         }
-        let m341 = matcher.match_jacket(&j341, 60, 60, 4);
+        let m341 = match_60(&matcher, &j341);
 
         let str340 = m340
-            .map(|m| format!("ID={}, s={:.3}", m.image_id, m.similarity))
+            .map(|m| format!("ID={}, s={:.3}", m.song_id, m.similarity))
             .unwrap_or_else(|| "-".to_string());
         let str339 = m339
-            .map(|m| format!("ID={}, s={:.3}", m.image_id, m.similarity))
+            .map(|m| format!("ID={}, s={:.3}", m.song_id, m.similarity))
             .unwrap_or_else(|| "-".to_string());
         let str341 = m341
-            .map(|m| format!("ID={}, s={:.3}", m.image_id, m.similarity))
+            .map(|m| format!("ID={}, s={:.3}", m.song_id, m.similarity))
             .unwrap_or_else(|| "-".to_string());
 
         // PlayState
@@ -1918,7 +1912,7 @@ fn test_compare_2stage_vs_linear_jackets() {
                 let start = (94 + row) * WIDTH * 4 + 340 * 4;
                 fs_jacket.extend_from_slice(&bgra[start..start + 60 * 4]);
             }
-            let m_fs = matcher.match_jacket(&fs_jacket, 60, 60, 4);
+            let m_fs = match_60(&matcher, &fs_jacket);
 
             let frame = CapturedFrame {
                 width: WIDTH as i32,

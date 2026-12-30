@@ -1,5 +1,5 @@
 use crate::hysteresis::HysteresisBuffer;
-use crate::jacket_index::JacketIndex;
+use crate::jacket_index::{JacketHit, JacketIndex};
 use crate::play_state::PlayStateDetector;
 use crate::roi::RoiManager;
 use crate::telemetry::{PipelineStatsCollector, PipelineTelemetrySnapshot};
@@ -21,15 +21,6 @@ pub enum SleepHint {
     Active,
     /// 장기 Unknown 상태: 완화된 주기로 슬립하여 불필요한 캡처 비용 절감
     Relaxed,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct SceneFrameView {
-    pub scene_detected: bool,
-    pub is_song_select: bool,
-    pub is_result: bool,
-    pub is_leaving: bool,
-    pub confidence: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -57,15 +48,13 @@ pub struct DetectionOutput {
     pub delivery_telemetry: Option<crate::telemetry::DetectionDeliveryTelemetry>,
 }
 
-/// 씬 폴링 파싱 실패 시의 원인 진단 정보 (텔레메트리 수집용)
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SceneMissDiag {
-    /// 자켓 Centroid Kernel 1차 게이트에서 거절된 경우
-    pub centroid_rejected: bool,
-    /// 카테고리 띠 단색성 검사에서 탈락한 경우
-    pub band_rejected: bool,
-    /// 매칭은 했으나 유사도 임계 미달일 때의 최고 유사도
-    pub top_similarity: Option<f32>,
+/// 화면을 알아보지 못한 이유. 후보 중 더 멀리 간 쪽이 멈춘 단계다 (텔레메트리용).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SceneMiss {
+    /// 자켓 옆에 카테고리 띠가 없다
+    Band,
+    /// 띠는 있지만 닮은 자켓이 없다
+    Jacket,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,7 +67,6 @@ pub enum JacketMatchStatus {
     ThumbnailMissing,
     Unchanged,
     NoMatch,
-    InvalidId { image_id: String, similarity: f32 },
     Matched { song_id: i32, similarity: f32 },
 }
 
@@ -144,7 +132,6 @@ impl<J: JacketIndex> DetectionPipeline<J> {
     pub fn reset(&mut self) {
         self.reset_tracking();
         self.play_state.reset();
-        self.play_state.clear_detected_cache();
     }
 
     /// Invalidate every visual observation while retaining completion deduplication
@@ -202,14 +189,12 @@ impl<J: JacketIndex> DetectionPipeline<J> {
         }
     }
 
-    pub fn process_frame_with_scene(
+    fn process_frame_with_scene(
         &mut self,
         frame: &CapturedFrame,
         scene: SceneType,
         now: f64,
     ) -> DetectionOutput {
-        self.rois.update_window_size(frame.width, frame.height);
-
         if scene != SceneType::Unknown {
             // Once a scene is reacquired, later Unknown exits delimit plays again.
             self.recovering_from_suspension = false;
@@ -224,9 +209,7 @@ impl<J: JacketIndex> DetectionPipeline<J> {
         self.process_frame_shared(frame, scene_detected, now)
     }
 
-    pub fn process_frame_cached(&mut self, frame: &CapturedFrame, now: f64) -> DetectionOutput {
-        self.rois.update_window_size(frame.width, frame.height);
-
+    fn process_frame_cached(&mut self, frame: &CapturedFrame, now: f64) -> DetectionOutput {
         let scene_detected = self.last_scene.is_record_scene();
         self.process_frame_shared(frame, scene_detected, now)
     }
@@ -250,18 +233,10 @@ impl<J: JacketIndex> DetectionPipeline<J> {
         }
         let sleep_hint = self.compute_sleep_hint(acquiring, now);
 
-        let view = SceneFrameView {
-            scene_detected: scene_detected || self.last_scene.is_ingame(),
-            is_song_select: self.hysteresis.is_active || self.last_scene.is_result(),
-            is_result: self.last_scene.is_result(),
-            is_leaving: !self.last_scene.is_result() && self.hysteresis.is_leaving,
-            confidence: self.hysteresis.confidence,
-        };
-
-        if !view.is_song_select {
+        if !self.is_song_select() {
             self.reset_on_screen_exit();
             return self.output(
-                &view,
+                scene_detected,
                 GameSessionState {
                     scene: if self.last_scene.is_ingame() {
                         self.last_scene
@@ -276,9 +251,9 @@ impl<J: JacketIndex> DetectionPipeline<J> {
             );
         }
 
-        if view.is_leaving {
+        if self.is_leaving() {
             return self.output(
-                &view,
+                scene_detected,
                 GameSessionState::detecting(),
                 JacketMatchStatus::Leaving,
                 None,
@@ -298,7 +273,16 @@ impl<J: JacketIndex> DetectionPipeline<J> {
         let play_state_elapsed = play_state_start.elapsed().as_micros() as u64;
         self.stats.play_state.update(play_state_elapsed);
 
-        self.output(&view, state, jacket_status, event, sleep_hint)
+        self.output(scene_detected, state, jacket_status, event, sleep_hint)
+    }
+
+    /// 곡과 기록을 읽을 화면(선곡 또는 결과창)인지.
+    fn is_song_select(&self) -> bool {
+        self.hysteresis.is_active || self.last_scene.is_result()
+    }
+
+    fn is_leaving(&self) -> bool {
+        self.hysteresis.is_leaving && !self.last_scene.is_result()
     }
 
     /// 슬립 스케줄링 힌트: 씬 신호가 있거나 Unknown 진입 초기에는 고속 폴링으로
@@ -354,36 +338,43 @@ impl<J: JacketIndex> DetectionPipeline<J> {
             );
             final_scene = self.commit_scene(gameplay_scene);
         } else {
-            let is_unknown = !self.last_scene.is_record_scene();
             if self.rois.is_atlas_mode() {
                 if let Some((_, side)) = probe_own_result_panel(frame, &self.rois) {
                     self.atlas_panel_side = side;
                 }
             }
-            let (static_scene, miss_diag) =
-                parse_static_scene(frame, &self.rois, &self.jacket_index, is_unknown);
-            if let Some((scene, side, matched_song_id)) = static_scene {
-                if let Some(song_id) = matched_song_id {
-                    self.current_song_id = Some(song_id);
-                    self.last_jacket_match_ts = now;
-                    if let Some(thumb) = self.rois.and_then_roi(frame, "jacket", make_thumbnail) {
-                        self.last_jacket_thumb = Some(thumb);
+            let found = parse_static_scene(frame, &self.rois, &self.jacket_index);
+            match found {
+                Ok(FoundScene {
+                    scene,
+                    side,
+                    song_id,
+                }) => {
+                    debug_println!(
+                        "    [detect_scene_if_due] now={}, static_scene={:?}",
+                        now,
+                        scene
+                    );
+                    final_scene = self.commit_scene(scene);
+                    if final_scene == scene {
+                        // 화면을 찾으며 자켓도 찾았다. 새 자리의 썸네일을 떠 두어 다시 찾지 않게 한다
+                        self.rois.set_scene_with_side(scene, side);
+                        self.current_song_id = Some(song_id);
+                        self.last_jacket_match_ts = now;
+                        self.last_jacket_thumb =
+                            self.rois.and_then_roi(frame, "jacket", make_thumbnail);
                     }
                 }
-                debug_println!(
-                    "    [detect_scene_if_due] now={}, static_scene={:?}",
-                    now,
-                    scene
-                );
-                if scene.is_record_scene() {
-                    self.rois.set_scene_with_side(scene, side);
+                Err(reason) => {
+                    debug_println!(
+                        "    [detect_scene_if_due] scene miss! now={}, {:?}",
+                        now,
+                        reason
+                    );
+                    let thumb_diff = self.screen_static_thumb_diff(frame);
+                    self.stats.record_scene_miss(thumb_diff, reason);
+                    final_scene = self.commit_scene(SceneType::Unknown);
                 }
-                final_scene = self.commit_scene(scene);
-            } else {
-                debug_println!("    [detect_scene_if_due] scene miss! now={}", now);
-                let thumb_diff = self.screen_static_thumb_diff(frame);
-                self.stats.record_scene_miss(thumb_diff, miss_diag);
-                final_scene = self.commit_scene(SceneType::Unknown);
             }
         };
         self.last_scene_check_ts = now;
@@ -400,8 +391,11 @@ impl<J: JacketIndex> DetectionPipeline<J> {
 
     /// Results and in-game scenes share the existing two-inspection commitment.
     /// A miss breaks the streak; cached ticks never call this method.
+    ///
+    /// 잠깐 못 본 사이에 방금 있던 화면이 다시 보이면 새 화면이 아니므로 바로 이어 간다.
     fn commit_scene(&mut self, candidate: SceneType) -> SceneType {
-        if candidate.is_result() || candidate.is_ingame() {
+        let returned = self.hysteresis.is_active && candidate == self.rois.current_scene();
+        if (candidate.is_result() || candidate.is_ingame()) && !returned {
             if candidate == self.pending_scene {
                 self.scene_streak = self.scene_streak.saturating_add(1).min(2);
             } else {
@@ -458,32 +452,18 @@ impl<J: JacketIndex> DetectionPipeline<J> {
 
     fn apply_jacket_match(&mut self, jacket: &overmax_frame::ImageRegion) -> JacketMatchStatus {
         self.stats.record_match_jacket();
-        let Some(result) = self.jacket_index.match_jacket(
-            &jacket.bgra,
-            jacket.width as usize,
-            jacket.height as usize,
-            4,
-        ) else {
-            self.current_song_id = None;
-            self.last_top_jacket_similarity = None;
-            return JacketMatchStatus::NoMatch;
-        };
-        self.last_top_jacket_similarity = Some(result.similarity);
-        match result.image_id.parse::<i32>() {
-            Ok(song_id) => {
-                self.current_song_id = Some(song_id);
-                JacketMatchStatus::Matched {
-                    song_id,
-                    similarity: result.similarity,
-                }
-            }
-            Err(_) => {
-                self.current_song_id = None;
-                JacketMatchStatus::InvalidId {
-                    image_id: result.image_id,
-                    similarity: result.similarity,
-                }
-            }
+        let hit = self.jacket_index.match_jacket(jacket);
+        self.current_song_id = hit.map(|h| h.song_id);
+        self.last_top_jacket_similarity = hit.map(|h| h.similarity);
+        match hit {
+            Some(JacketHit {
+                song_id,
+                similarity,
+            }) => JacketMatchStatus::Matched {
+                song_id,
+                similarity,
+            },
+            None => JacketMatchStatus::NoMatch,
         }
     }
 
@@ -514,18 +494,18 @@ impl<J: JacketIndex> DetectionPipeline<J> {
 
     fn output(
         &self,
-        view: &SceneFrameView,
+        scene_detected: bool,
         state: GameSessionState,
         jacket_status: JacketMatchStatus,
         event: Option<VerifiedPlayEvent>,
         sleep_hint: SleepHint,
     ) -> DetectionOutput {
         DetectionOutput {
-            scene_detected: view.scene_detected,
-            is_song_select: view.is_song_select,
-            is_result: view.is_result,
-            is_leaving: view.is_leaving,
-            confidence: view.confidence,
+            scene_detected: scene_detected || self.last_scene.is_ingame(),
+            is_song_select: self.is_song_select(),
+            is_result: self.last_scene.is_result(),
+            is_leaving: self.is_leaving(),
+            confidence: self.hysteresis.confidence,
             state,
             event,
             current_song_id: self.current_song_id,
@@ -547,10 +527,8 @@ impl<J: JacketIndex> DetectionPipeline<J> {
 }
 
 mod scene;
-use scene::parse_static_scene;
-pub use scene::{
-    check_open_match_badge, detect_freestyle_result_colorbar_match, detect_static_scene,
-};
+pub use scene::{detect_freestyle_result_colorbar_match, detect_static_scene};
+use scene::{parse_static_scene, FoundScene};
 
 #[cfg(test)]
 mod tests;

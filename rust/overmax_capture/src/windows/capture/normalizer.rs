@@ -34,36 +34,16 @@ pub fn calculate_uv_rect(
     desktop_height: u32,
     output_bounds: RECT,
 ) -> [f32; 4] {
-    const REF_WIDTH: f32 = 1920.0;
-    const REF_HEIGHT: f32 = 1080.0;
-    const REF_ASPECT: f32 = REF_WIDTH / REF_HEIGHT;
-    const ASPECT_EPSILON: f32 = 0.005;
-
     if desktop_width == 0 || desktop_height == 0 || !rect.is_valid() {
         return [0.0, 0.0, 1.0, 1.0];
     }
 
-    let (offset_x, offset_y, scale) = {
-        let current_aspect = rect.width as f32 / rect.height as f32;
-        if (current_aspect - REF_ASPECT).abs() < ASPECT_EPSILON {
-            (0.0, 0.0, rect.width as f32 / REF_WIDTH)
-        } else if current_aspect > REF_ASPECT {
-            // Ultrawide (e.g. 21:9): pillarboxed left and right
-            let s = rect.height as f32 / REF_HEIGHT;
-            let ox = (rect.width as f32 - REF_WIDTH * s) / 2.0;
-            (ox, 0.0, s)
-        } else {
-            // Letterboxed (e.g. 16:10): letterboxed top and bottom
-            let s = rect.width as f32 / REF_WIDTH;
-            let oy = (rect.height as f32 - REF_HEIGHT * s) / 2.0;
-            (0.0, oy, s)
-        }
-    };
-
-    let game_left = (rect.left - output_bounds.left) as f32 + offset_x;
-    let game_top = (rect.top - output_bounds.top) as f32 + offset_y;
-    let game_width = REF_WIDTH * scale;
-    let game_height = REF_HEIGHT * scale;
+    let normalized = (NORMALIZED_WIDTH as f32, NORMALIZED_HEIGHT as f32);
+    let game = overmax_frame::fit_centered(normalized, (rect.width as f32, rect.height as f32));
+    let game_left = (rect.left - output_bounds.left) as f32 + game.offset_x;
+    let game_top = (rect.top - output_bounds.top) as f32 + game.offset_y;
+    let game_width = normalized.0 * game.scale;
+    let game_height = normalized.1 * game.scale;
 
     let u_min = game_left / desktop_width as f32;
     let v_min = game_top / desktop_height as f32;

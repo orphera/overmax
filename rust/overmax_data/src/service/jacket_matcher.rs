@@ -1,13 +1,5 @@
 use crate::store::image_index::{ImageEntry, ImageMatch};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-
-macro_rules! debug_println {
-    ($($arg:tt)*) => {
-        #[cfg(debug_assertions)]
-        println!($($arg)*);
-    };
-}
 
 #[derive(Clone, Debug)]
 pub struct JacketMatcherConfig {
@@ -35,11 +27,6 @@ pub struct JacketMatcher {
     /// 만약 모든 곡에 히스토그램이 존재하는 DB라면 `Some(Vec<[u8; 384]>)`로 촘촘하게 평탄화하여
     /// 루프 내부의 Option 분기 체크(Discriminant Branching)를 100% 제거
     hist_list: Option<Vec<[u8; 384]>>,
-    /// Global Centroid Kernel (전체 자켓 DB 대표 중심점 히스토그램 및 허용 반경)
-    centroid_hist: Option<[u8; 384]>,
-    centroid_max_diff: u32,
-    total_calls: AtomicU64,
-    centroid_early_exits: AtomicU64,
 }
 
 impl JacketMatcher {
@@ -69,41 +56,6 @@ impl JacketMatcher {
             None
         };
 
-        let (centroid_hist, centroid_max_diff) = if let Some(hists) = &hist_list {
-            if !hists.is_empty() {
-                let n = hists.len() as f64;
-                let mut sum = [0.0f64; 384];
-                for h in hists {
-                    for d in 0..384 {
-                        sum[d] += h[d] as f64;
-                    }
-                }
-                let mut centroid = [0u8; 384];
-                for d in 0..384 {
-                    centroid[d] = (sum[d] / n).round() as u8;
-                }
-
-                let mut max_diff = 0u32;
-                for h in hists {
-                    let diff: u32 = h
-                        .iter()
-                        .zip(centroid.iter())
-                        .map(|(&a, &b)| a.abs_diff(b) as u32)
-                        .sum();
-                    if diff > max_diff {
-                        max_diff = diff;
-                    }
-                }
-                // 안전 마진 25% 부여 (정상 자켓의 False Negative를 100% 방지)
-                let allowed_radius = (max_diff as f32 * 1.25).round() as u32;
-                (Some(centroid), allowed_radius)
-            } else {
-                (None, u32::MAX)
-            }
-        } else {
-            (None, u32::MAX)
-        };
-
         Self {
             entries,
             config,
@@ -114,38 +66,7 @@ impl JacketMatcher {
             dhash_list,
             ahash_list,
             hist_list,
-            centroid_hist,
-            centroid_max_diff,
-            total_calls: AtomicU64::new(0),
-            centroid_early_exits: AtomicU64::new(0),
         }
-    }
-
-    pub fn similarity_threshold(&self) -> f32 {
-        self.config.similarity_threshold
-    }
-
-    /// 0.5us 초고속 사전 게이트: 자켓 ROI 4x4 히스토그램이 자켓 DB 대표 중심점 반경 내에 존재하는지 검사합니다.
-    pub fn check_centroid_kernel(
-        &self,
-        data: &[u8],
-        width: usize,
-        height: usize,
-        channels: usize,
-    ) -> bool {
-        let Some(c_hist) = &self.centroid_hist else {
-            return true;
-        };
-        let Ok(q_grid_hist) = overmax_cv::compute_grid_histogram(data, width, height, channels)
-        else {
-            return false;
-        };
-        let c_diff: u32 = q_grid_hist
-            .iter()
-            .zip(c_hist.iter())
-            .map(|(&q, &c)| q.abs_diff(c) as u32)
-            .sum();
-        c_diff <= self.centroid_max_diff
     }
 
     fn update_cache(&self, idx: usize) {
@@ -179,39 +100,6 @@ impl JacketMatcher {
 
         // 2. 4x4 분할 RGB 그리드 히스토그램 추출 (BGRA 직접 입력, grayscale 변환 불필요)
         let q_grid_hist = overmax_cv::compute_grid_histogram(data, width, height, channels).ok()?;
-
-        let total = self.total_calls.fetch_add(1, Ordering::Relaxed) + 1;
-
-        // [Global Centroid Kernel Early Exit Gate]
-        if let Some(c_hist) = &self.centroid_hist {
-            let c_diff: u32 = q_grid_hist
-                .iter()
-                .zip(c_hist.iter())
-                .map(|(&q, &c)| q.abs_diff(c) as u32)
-                .sum();
-            let is_exit = c_diff > self.centroid_max_diff;
-            if is_exit {
-                let exits = self.centroid_early_exits.fetch_add(1, Ordering::Relaxed) + 1;
-                let _exit_pct = (exits as f64 / total as f64) * 100.0;
-                debug_println!(
-                    "[telemetry_kernel] EARLY EXIT #{}/{} ({:.1}%) c_diff={} > max_diff={}",
-                    exits,
-                    total,
-                    _exit_pct,
-                    c_diff,
-                    self.centroid_max_diff
-                );
-                return None;
-            } else {
-                debug_println!(
-                    "[telemetry_kernel] PASS #{}/{} c_diff={} <= max_diff={}",
-                    self.centroid_early_exits.load(Ordering::Relaxed),
-                    total,
-                    c_diff,
-                    self.centroid_max_diff
-                );
-            }
-        }
 
         // 오염 영역 비트 마스킹 (상단 y=0, 우측 x=7, 즐겨찾기 y=1, x=0)
         let mut mask_bits: u64 = 0;
@@ -340,37 +228,5 @@ mod tests {
         let matched = matcher.match_jacket(&query_data, 8, 8, 4).unwrap();
         assert_eq!(matched.image_id, "song-a");
         assert!(matched.similarity >= 0.9);
-    }
-
-    #[test]
-    fn test_benchmark_centroid_kernel_execution_time() {
-        let entries = Arc::new(vec![
-            dummy_entry("song-a", 0x0000_0000_0000_0000),
-            dummy_entry("song-b", 0xFFFF_FFFF_FFFF_FFFF),
-        ]);
-        let config = JacketMatcherConfig {
-            similarity_threshold: 0.75,
-            margin_threshold: 3.0,
-            disable_hog: false,
-        };
-        let matcher = JacketMatcher::new(entries, config);
-
-        let query_data = vec![128u8; 128 * 128 * 4]; // 128x128 BGRA
-        let iterations = 1_000;
-
-        let start = std::time::Instant::now();
-        for _ in 0..iterations {
-            let _ = matcher.check_centroid_kernel(&query_data, 128, 128, 4);
-        }
-        let elapsed = start.elapsed();
-        let avg_nanos = elapsed.as_nanos() as f64 / iterations as f64;
-        let avg_micros = avg_nanos / 1000.0;
-
-        println!(
-            "[Centroid Kernel Benchmark] 1,000 runs total={:?}, avg_per_call={:.2}ns ({:.4}us / {:.6}ms)",
-            elapsed, avg_nanos, avg_micros, avg_micros / 1000.0
-        );
-
-        assert!(avg_micros < 50.0);
     }
 }

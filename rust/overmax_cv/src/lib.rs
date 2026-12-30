@@ -70,9 +70,9 @@ pub fn make_thumbnail_bgra_32(
 }
 
 pub use image::{
-    adaptive_threshold_bradley_roth, binarize_by_global_contrast, detect_rect_edges,
-    match_character, match_character_soft, resize_binary_nearest_into, segment_characters,
-    stretch_contrast, to_gray, Binarized, CvTemplate, LumaMethod,
+    adaptive_threshold_bradley_roth, binarize_by_global_contrast, match_character,
+    match_character_soft, resize_binary_nearest_into, segment_characters, stretch_contrast,
+    to_gray, Binarized, CvTemplate, LumaMethod,
 };
 /// 4x4 그리드 × RGB 3채널 × 8-bin 히스토그램 (총 384바이트).
 ///

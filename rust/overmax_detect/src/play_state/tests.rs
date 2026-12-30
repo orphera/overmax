@@ -1,10 +1,15 @@
 use super::{
-    detect_button_mode, paint_song_select_rate_zero, PlayStateDetector, RateInputChecksums,
+    detect_button_mode, paint_song_select_rate_zero, read_rate, PlayStateDetector,
+    RateInputChecksums,
 };
 use crate::roi::RoiManager;
-use overmax_core::{PatternRecord, SceneType};
+use crate::templates::digit::{FontTemplate, DIGIT_TEMPLATES_RATE, DIGIT_TEMPLATES_SCORE};
+use crate::templates::RateReading;
+use overmax_core::{PatternRecord, RecordKey, SceneType};
 use overmax_cv::Bgr;
 use overmax_frame::CapturedFrame;
+
+const RESULT_KEY: RecordKey = (10, super::Mode::B4, super::Difficulty::NM);
 
 #[test]
 fn detects_button_mode_from_reference_color() {
@@ -46,33 +51,6 @@ fn result_mode_diff_remains_none_without_match() {
 }
 
 #[test]
-fn mode_diff_checksum_cache_only_refreshes_on_input_change() {
-    let mut detector = PlayStateDetector::new(3);
-    let mut frame = blank_frame();
-    paint_rect(&mut frame, 80, 130, 85, 135, Bgr::from_rgb_hex(0x2D4F55)); // 4B
-    paint_rect(&mut frame, 98, 488, 208, 516, Bgr::from_rgb_hex(0xDCDCDC)); // NORMAL diff
-    let mut rois = RoiManager::new(1920, 1080);
-    rois.set_scene(SceneType::Freestyle);
-
-    let (state1, _) = detector.detect(&frame, &rois, Some(1), 1.0);
-    assert_eq!(detector.mode_diff_cache.last_detect_ts, 1.0);
-    assert!(detector.mode_diff_cache.last_checksum.is_some());
-
-    // 동일 프레임에서 시간만 지나도 체크섬이 안 바뀌면 timestamp가 1.0으로 유지됨 (재계산 스킵)
-    let (state2, _) = detector.detect(&frame, &rois, Some(1), 2.0);
-    assert_eq!(detector.mode_diff_cache.last_detect_ts, 1.0);
-    assert_eq!(
-        state1.context.as_ref().map(|c| c.mode),
-        state2.context.as_ref().map(|c| c.mode)
-    );
-
-    // 난이도 카드 하이라이트 변경 -> checksum 변경으로 3.0s 시점에 갱신됨
-    paint_rect(&mut frame, 218, 488, 328, 516, Bgr::from_rgb_hex(0xFFFFFF));
-    let (_state3, _) = detector.detect(&frame, &rois, Some(1), 3.0);
-    assert_eq!(detector.mode_diff_cache.last_detect_ts, 3.0);
-}
-
-#[test]
 fn song_select_emits_event_once_per_pattern() {
     let mut detector = PlayStateDetector::new(3);
     let mut frame = blank_frame();
@@ -96,22 +74,10 @@ fn song_select_emits_event_once_per_pattern() {
 #[test]
 fn result_exit_resets_event_latch_once() {
     let mut detector = PlayStateDetector::new(1);
-    detector.result_mode_diff.mode.update(Some(super::Mode::B4));
-    detector
-        .result_mode_diff
-        .diff
-        .update(Some(super::Difficulty::NM));
-    detector.rate_cache.set(
-        Some(PatternRecord::Played {
-            rate: 99.5,
-            is_max_combo: false,
-        }),
-        None,
-        0.0,
-    );
     let frame = blank_frame();
     let mut rois = RoiManager::new(1920, 1080);
     rois.set_scene(SceneType::ResultFreestyle);
+    detector.seed_result_observation_for_test(&frame, &rois, RESULT_KEY, 99.5, false);
     assert!(detector.detect(&frame, &rois, Some(10), 1.0).1.is_some());
     assert!(detector.last_emitted_event.is_some());
 
@@ -130,6 +96,62 @@ fn blank_frame() -> CapturedFrame {
     }
 }
 
+/// 결과창(1080p)의 ROI에 숫자 템플릿을 그린다. 이전에 그린 것은 지운다.
+fn paint_text(
+    frame: &mut CapturedFrame,
+    rois: &RoiManager,
+    roi: &str,
+    text: &str,
+    templates: &[FontTemplate],
+) {
+    let roi = rois.get_roi(roi).unwrap();
+    paint_rect(frame, roi.x1, roi.y1, roi.x2, roi.y2, Bgr::new(0, 0, 0));
+    let scale = (roi.y2 - roi.y1) / 32;
+    let mut left = roi.x1 + 4;
+    for ch in text.chars() {
+        let glyph = templates.iter().find(|t| t.char_val == ch).unwrap();
+        for (i, _) in glyph.mask.iter().enumerate().filter(|(_, &ink)| ink == 1) {
+            let (x, y) = ((i % glyph.width) as i32, (i / glyph.width) as i32);
+            let (x, y) = (left + x * scale, roi.y1 + y * scale);
+            paint_rect(frame, x, y, x + scale, y + scale, Bgr::new(255, 255, 255));
+        }
+        left += (glyph.width as i32 + 1) * scale;
+    }
+    assert!(left <= roi.x2, "{text} does not fit");
+}
+
+/// 점수가 올라가다 멈추면 화면은 더 바뀌지 않으므로 마지막 값은 한 번만 읽힌다.
+#[test]
+fn a_score_that_stops_counting_up_ends_at_its_final_value() {
+    let mut detector = PlayStateDetector::new(5);
+    detector.seed_detected_cache_for_test();
+    let mut frame = blank_frame();
+    let mut rois = RoiManager::new(1920, 1080);
+    rois.set_scene(SceneType::ResultFreestyle);
+
+    let mut events = Vec::new();
+    for tick in 0..30 {
+        let score = (900_000 + tick * 20_000).min(995_000).to_string();
+        paint_text(&mut frame, &rois, "score", &score, DIGIT_TEMPLATES_SCORE);
+        let now = 1.0 + f64::from(tick) * 0.25;
+        events.extend(detector.detect(&frame, &rois, Some(7), now).1);
+    }
+    let rates: Vec<f32> = events.iter().map(|event| event.rate).collect();
+    assert_eq!(rates, [99.5]);
+}
+
+#[test]
+fn the_rate_text_is_read_only_when_the_score_is_not() {
+    let mut frame = blank_frame();
+    let mut rois = RoiManager::new(1920, 1080);
+    rois.set_scene(SceneType::ResultFreestyle);
+    paint_text(&mut frame, &rois, "rate", "93.98%", DIGIT_TEMPLATES_RATE);
+    assert_eq!(read_rate(&frame, &rois), RateReading::Valid(93.98));
+
+    paint_text(&mut frame, &rois, "score", "989812", DIGIT_TEMPLATES_SCORE);
+    assert_eq!(read_rate(&frame, &rois), RateReading::Valid(98.98));
+}
+
 fn paint_rect(frame: &mut CapturedFrame, x1: i32, y1: i32, x2: i32, y2: i32, bgr: Bgr) {
     for y in y1..y2 {
         for x in x1..x2 {
@@ -140,55 +162,12 @@ fn paint_rect(frame: &mut CapturedFrame, x1: i32, y1: i32, x2: i32, y2: i32, bgr
 }
 
 #[test]
-fn rate_checksum_cache_only_refreshes_on_meaningful_input_change() {
-    let previous = RateInputChecksums {
-        score: 2_000,
-        badge: 500,
-    };
-
-    assert_eq!(
-        previous,
-        RateInputChecksums {
-            score: 2_049,
-            badge: 549,
-        }
-    );
-    assert_ne!(
-        previous,
-        RateInputChecksums {
-            score: 2_051,
-            badge: 500,
-        }
-    );
-    assert_ne!(
-        previous,
-        RateInputChecksums {
-            score: 2_000,
-            badge: 551,
-        }
-    );
-}
-
-#[test]
 fn test_verified_play_event_emits_once_per_result_session() {
     let mut detector = PlayStateDetector::new(3);
-    detector.result_mode_diff.mode.update(Some(super::Mode::B4));
-    detector
-        .result_mode_diff
-        .diff
-        .update(Some(super::Difficulty::NM));
-    detector.rate_cache.set(
-        Some(PatternRecord::Played {
-            rate: 99.5,
-            is_max_combo: false,
-        }),
-        None,
-        0.0,
-    );
-
     let frame = blank_frame();
     let mut rois = RoiManager::new(1920, 1080);
     rois.set_scene(SceneType::ResultFreestyle);
+    detector.seed_result_observation_for_test(&frame, &rois, RESULT_KEY, 99.5, false);
 
     // Frame 1: Detecting (History 1/3) -> Event None
     let (state1, event1) = detector.detect(&frame, &rois, Some(10), 1.0);
@@ -226,26 +205,14 @@ fn test_verified_play_event_emits_once_per_result_session() {
 
     // 선곡 화면으로 복귀 -> 래치 자동 리셋
     rois.set_scene(SceneType::Freestyle);
-    detector.clear_detected_cache();
     let (state_select, event_select) = detector.detect(&frame, &rois, Some(10), 2.0);
     assert!(event_select.is_none());
     assert!(!state_select.scene.is_result());
 
     // 다음 곡 플레이 후 새 결과창 진입
     rois.set_scene(SceneType::ResultFreestyle);
-    detector.result_mode_diff.mode.update(Some(super::Mode::B6));
-    detector
-        .result_mode_diff
-        .diff
-        .update(Some(super::Difficulty::HD));
-    detector.rate_cache.set(
-        Some(PatternRecord::Played {
-            rate: 98.0,
-            is_max_combo: false,
-        }),
-        None,
-        2.0,
-    );
+    let next = (20, super::Mode::B6, super::Difficulty::HD);
+    detector.seed_result_observation_for_test(&frame, &rois, next, 98.0, false);
 
     let _ = detector.detect(&frame, &rois, Some(20), 3.0);
     let _ = detector.detect(&frame, &rois, Some(20), 3.1);
@@ -266,25 +233,13 @@ fn test_verified_play_event_emits_once_per_result_session() {
 #[test]
 fn test_verified_play_event_re_emits_when_max_combo_or_rate_improves() {
     let mut detector = PlayStateDetector::new(1);
-    detector.result_mode_diff.mode.update(Some(super::Mode::B4));
-    detector
-        .result_mode_diff
-        .diff
-        .update(Some(super::Difficulty::NM));
 
     let frame = blank_frame();
     let mut rois = RoiManager::new(1920, 1080);
     rois.set_scene(SceneType::ResultFreestyle);
 
     // 1. 점수 롤링 중 95.0% 감지 (MC=false)
-    detector.rate_cache.set(
-        Some(PatternRecord::Played {
-            rate: 95.0,
-            is_max_combo: false,
-        }),
-        None,
-        0.0,
-    );
+    detector.seed_result_observation_for_test(&frame, &rois, RESULT_KEY, 95.0, false);
     let (state1, event1) = detector.detect(&frame, &rois, Some(10), 1.0);
     assert!(state1.is_stable);
     assert!(event1.is_some());
@@ -297,14 +252,7 @@ fn test_verified_play_event_re_emits_when_max_combo_or_rate_improves() {
     assert!(event2.is_none());
 
     // 3. 점수 연출 완료로 99.5% 도달 (rate 향상) -> 이벤트 재방출!
-    detector.rate_cache.set(
-        Some(PatternRecord::Played {
-            rate: 99.5,
-            is_max_combo: false,
-        }),
-        None,
-        0.0,
-    );
+    detector.seed_result_observation_for_test(&frame, &rois, RESULT_KEY, 99.5, false);
     let (_, event3) = detector.detect(&frame, &rois, Some(10), 1.2);
     assert!(event3.is_some());
     let e3 = event3.unwrap();
@@ -350,7 +298,7 @@ fn unplayed_song_after_recorded_song_does_not_retain_previous_rate() {
     let checksums = PlayStateDetector::rate_input_checksums(&frame, &rois);
     detector
         .rate_cache
-        .sync_key(Some((1, super::Mode::B4, super::Difficulty::NM)));
+        .sync_key((1, super::Mode::B4, super::Difficulty::NM));
     detector.rate_cache.set(
         Some(PatternRecord::Played {
             rate: 98.5,
@@ -370,7 +318,7 @@ fn unplayed_song_after_recorded_song_does_not_retain_previous_rate() {
         0.0,
         "이전 곡의 기록(98.5%)이 새 미플레이 곡(0.00%)에 잔류하면 안 됨"
     );
-    assert_eq!(detector.rate_cache.get(), Some(&PatternRecord::Unplayed));
+    assert_eq!(detector.rate_cache.record, Some(PatternRecord::Unplayed));
 }
 
 #[test]
@@ -385,7 +333,7 @@ fn rate_input_change_without_valid_score_clears_cached_rate() {
     // 임의의 이전 rate 캐시와 체크섬 설정
     detector
         .rate_cache
-        .sync_key(Some((1, super::Mode::B4, super::Difficulty::NM)));
+        .sync_key((1, super::Mode::B4, super::Difficulty::NM));
     detector.rate_cache.set(
         Some(PatternRecord::Played {
             rate: 95.0,
@@ -415,7 +363,7 @@ fn rate_input_change_without_valid_score_clears_cached_rate() {
         "유효한 점수가 없는 새로운 입력 감지 시 캐시된 점수가 0.0으로 클리어되어야 함"
     );
     // 0.00% 표시도 없으므로 미플레이로 단정하지 않고 판독 실패로 남긴다
-    assert_eq!(detector.rate_cache.get(), None);
+    assert_eq!(detector.rate_cache.record, None);
     assert!(detector.rate_unread);
 }
 
@@ -471,7 +419,7 @@ fn test_verified_play_event_emits_on_song_select_screen() {
     let checksums = PlayStateDetector::rate_input_checksums(&frame, &rois);
     detector
         .rate_cache
-        .sync_key(Some((100, super::Mode::B4, super::Difficulty::NM)));
+        .sync_key((100, super::Mode::B4, super::Difficulty::NM));
     detector.rate_cache.set(
         Some(PatternRecord::Played {
             rate: 99.63,
@@ -515,7 +463,7 @@ fn test_verified_play_event_emits_on_song_select_screen() {
     // 곡 2로 전환 및 95.0% 주입
     detector
         .rate_cache
-        .sync_key(Some((200, super::Mode::B4, super::Difficulty::NM)));
+        .sync_key((200, super::Mode::B4, super::Difficulty::NM));
     detector.rate_cache.set(
         Some(PatternRecord::Played {
             rate: 95.0,

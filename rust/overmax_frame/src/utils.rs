@@ -20,15 +20,6 @@ impl ImageRegion {
             channels,
         )
     }
-
-    pub fn detect_edges(&self, margin: usize) -> Result<f32, overmax_cv::error::CvError> {
-        overmax_cv::detect_rect_edges(
-            &self.bgra,
-            self.width as usize,
-            self.height as usize,
-            margin,
-        )
-    }
 }
 
 /// Zero-Copy image view representing a 2D rectangular slice of an image buffer.
@@ -119,11 +110,6 @@ impl<'a> ImageView<'a> {
         let region = self.to_image_region();
         region.compute_hashes(channels)
     }
-
-    pub fn detect_edges(&self, margin: usize) -> Result<f32, overmax_cv::error::CvError> {
-        let region = self.to_image_region();
-        region.detect_edges(margin)
-    }
 }
 
 pub fn crop_roi<'a>(frame: &'a CapturedFrame, roi: RoiRect) -> Option<ImageView<'a>> {
@@ -154,19 +140,20 @@ pub fn thumbnail_changed(current: &[u8], previous: Option<&[u8]>, threshold: f32
     mean_abs_diff(current, previous) >= threshold
 }
 
+/// ROI의 화소를 2픽셀 간격으로 읽은 해시(FNV-1a). 화면이 바뀌었는지 볼 때 쓴다.
 pub fn compute_pixel_checksum(frame: &CapturedFrame, roi: RoiRect) -> Option<u64> {
     const STEP: usize = 2; // 2픽셀 간격으로 샘플링
     let view = crop_roi(frame, roi)?;
-    let mut sum = 0u64;
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for y in (0..view.height).step_by(STEP) {
         for pixel in view.row(y).chunks_exact(4).step_by(STEP) {
-            sum += overmax_cv::Bgr::from_bgra_slice(pixel)
-                .to_u64()
-                .sum_channels();
+            let bgr = u32::from_le_bytes([pixel[0], pixel[1], pixel[2], 0]);
+            hash = (hash ^ u64::from(bgr)).wrapping_mul(0x0000_0100_0000_01b3);
         }
     }
-    Some(sum)
+    Some(hash)
 }
+
 pub fn mean_abs_diff(current: &[u8], previous: &[u8]) -> f32 {
     let sum = current
         .iter()
@@ -178,9 +165,33 @@ pub fn mean_abs_diff(current: &[u8], previous: &[u8]) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{crop_roi, region_mean_bgr, thumbnail_changed};
+    use super::{compute_pixel_checksum, crop_roi, region_mean_bgr, thumbnail_changed};
     use crate::CapturedFrame;
     use crate::RoiRect;
+
+    /// 99.86%와 98.96%처럼 같은 글자가 자리만 바꾸면 화소의 합은 같다.
+    #[test]
+    fn checksum_notices_pixels_that_trade_places() {
+        let checksum = |lit: usize| {
+            let mut bgra = vec![0; 8 * 4 * 4];
+            bgra[lit * 4..][..3].fill(255);
+            let frame = CapturedFrame {
+                width: 8,
+                height: 4,
+                bgra,
+            };
+            let roi = RoiRect {
+                x1: 0,
+                y1: 0,
+                x2: 8,
+                y2: 4,
+            };
+            compute_pixel_checksum(&frame, roi).unwrap()
+        };
+        assert_eq!(checksum(2), checksum(2));
+        assert_ne!(checksum(2), checksum(4));
+        assert_ne!(checksum(2), checksum(2 + 2 * 8));
+    }
 
     #[test]
     fn crops_bgra_region() {

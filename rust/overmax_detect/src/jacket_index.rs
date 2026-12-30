@@ -1,7 +1,9 @@
-/// 자켓 매칭 결과. `image_id`는 자켓 인덱스의 이미지 ID (곡 ID 문자열).
-#[derive(Clone, Debug)]
+use overmax_frame::ImageRegion;
+
+/// 자켓으로 찾은 곡.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct JacketHit {
-    pub image_id: String,
+    pub song_id: i32,
     pub similarity: f32,
 }
 
@@ -13,24 +15,6 @@ pub trait JacketIndex {
     /// 인덱스에 자켓 데이터가 적재되어 매칭이 가능한지.
     fn is_ready(&self) -> bool;
 
-    /// 매칭 성공으로 볼 최소 유사도.
-    fn similarity_threshold(&self) -> f32;
-
-    /// 자켓 ROI가 자켓 DB 대표 분포 근처인지 보는 사전 게이트.
-    fn check_centroid_kernel(
-        &self,
-        data: &[u8],
-        width: usize,
-        height: usize,
-        channels: usize,
-    ) -> bool;
-
-    /// 가장 유사한 자켓을 찾는다.
-    fn match_jacket(
-        &self,
-        data: &[u8],
-        width: usize,
-        height: usize,
-        channels: usize,
-    ) -> Option<JacketHit>;
+    /// 자켓 그림(BGRA)과 가장 닮은 곡을 찾는다. 충분히 닮은 곡이 없으면 `None`.
+    fn match_jacket(&self, jacket: &ImageRegion) -> Option<JacketHit>;
 }

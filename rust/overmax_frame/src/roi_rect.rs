@@ -39,15 +39,6 @@ impl RoiRect {
     ) -> Option<T> {
         self.crop(frame).as_ref().and_then(f)
     }
-
-    pub fn with_margin(&self, margin: i32) -> Self {
-        Self {
-            x1: self.x1 - margin,
-            y1: self.y1 - margin,
-            x2: self.x2 + margin,
-            y2: self.y2 + margin,
-        }
-    }
 }
 
 impl From<RawRoiRect> for RoiRect {

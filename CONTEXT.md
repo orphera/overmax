@@ -112,8 +112,8 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 
 ## 1. 초저지연 화면 캡처 및 아틀라스 파이프라인 (Sub-millisecond GPU ROI Atlas & Double Buffering)
 
-- **$512 \times 512$ GPU ROI Atlas**: 1080p 전체 화면(8.3MB)을 CPU RAM으로 전송하고 크롭하던 대역폭 병목을 원천 해소하기 위해, 디텍션에 필요한 52개 ROI(224,160 px)를 $512 \times 512$(1MB) 텍스처 내에 100% 무손실 1:1 패킹한 정적 슬롯 테이블(`overmax-detect`의 `atlas_layout.rs`, 캡처에는 범용 `AtlasLayout`으로 전달) 및 $O(1)$ 정적 점프 테이블 트랜슬레이터(`atlas_translator.rs`)를 도입했습니다. (초기 43개/240,098 px에서 증가. `ResultFreestyle/mode` 미사용 슬롯 제거와 3개 결과 씬의 동일 좌표 `jacket` 슬롯 통합으로 32,700px를 확보해 `gp_*` 6개와 `pause_title`을 추가함. [Decision Log](docs/decisions/detection_pipeline.md) 2026-09-27 참조. 2026-12-05에 오픈매치 결과창 DJ POWER 슬롯 6개 추가)
-- **D3D11 하드웨어 직접 복사 (Zero Draw Call)**: 1080p 16:9 환경에서는 셰이더 및 Render Target 없이, 백버퍼에서 Staging 텍스처로 `CopySubresourceRegion`을 47회 직행(< 50 µs)하여 VRAM 내부 복사 비용을 극소화했습니다.
+- **$512 \times 512$ GPU ROI Atlas**: 1080p 전체 화면(8.3MB)을 CPU RAM으로 전송하고 크롭하던 대역폭 병목을 원천 해소하기 위해, 디텍션에 필요한 50개 ROI(193,572 px)를 $512 \times 512$(1MB) 텍스처 내에 100% 무손실 1:1 패킹했습니다. 자리마다 화면 좌표와 아틀라스 좌표를 한 줄에 적은 표 하나(`overmax-detect`의 `regions.rs`)를 전체 화면 판독, 아틀라스 복사, 아틀라스 판독이 함께 쓰고, 캡처에는 범용 `AtlasLayout`으로 넘깁니다.
+- **D3D11 하드웨어 직접 복사 (Zero Draw Call)**: 1080p 16:9 환경에서는 셰이더 및 Render Target 없이, 백버퍼에서 Staging 텍스처로 `CopySubresourceRegion`을 ROI마다 한 번씩 직행(< 50 µs)하여 VRAM 내부 복사 비용을 극소화했습니다.
 - **핑퐁 더블 버퍼링 (Double-Buffered Staging Textures) & GPU 스톨 0ms 소거**: 동기식 `context.Map`에 의한 4~5ms의 GPU 파이프라인 대기 스톨을 소거하기 위해 2개의 Staging 텍스처를 교대로 운용합니다. 새 프레임 획득 시 GPU 복사 후 `context.Flush()`로 비동기 DMA 전송을 시작하고, CPU는 이전 틱에 이미 복사가 완료된 Staging 버퍼를 즉시 `Map`하여 GPU 대기 시간을 0ms로 소거했습니다.
 - **3단계 정량 기여도 완전 분리 판정 (Attribution Analysis)**:
   - **[A] main (단일 1080p, 4.50ms) ➔ [B] fullframe-db (더블 1080p, 3.17ms)**: 더블버퍼링의 순수 기여도는 **-1.33ms (34.3% 비중)** 로 GPU 동기화 대기를 소거하지만, 8.3MB 풀프레임 복사 비용으로 인해 3.17ms 잔존.
@@ -126,7 +126,7 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 
 - **Window Tracker 동적 폴링**: DJMAX Respect V 창의 위치 및 포커스를 조회하는 Win32 시스템 콜 오버헤드를 막기 위해 `WindowQueryScheduler`가 주기적으로 호출을 차단합니다. 창 드래그 중인 경우 `16ms`(60FPS), 창이 정지 상태인 경우 `300ms`, 창 미발견 시 `1000ms`로 주기를 자동 변환합니다.
 - **DXGI 재생성 쿨다운**: `AdaptiveCaptureEngine`이 DXGI 캡처에 실패하여 GDI로 폴백할 시, 매 프레임 재생성을 시도하지 않고 최소 **3초**의 쿨다운 간격을 보장하여 CPU 스팸 루프를 차단합니다. 이유가 바뀔 때마다 앱 로그에 한 줄 남깁니다. 엔진을 만든 뒤 진짜 화면을 받기 전까지는 GDI로 읽습니다(첫 DXGI 프레임은 검은 화면). HDR인지는 색 공간으로만 정하고, 복원은 실제로 받은 형식을 따릅니다.
-- **템플릿 매칭 픽셀 체크섬 조기 리턴 (Early Return)**: `PlayStateDetector`가 `rate` 영역을 인식할 때 매 프레임 `crop_roi` 및 썸네일을 힙에 생성하지 않고, 원본 버퍼 상에서 즉각 픽셀 값을 건너뛰어 합산하는 `compute_pixel_checksum`을 호출합니다. 이전 체크섬과 차이가 50 이하이면 템플릿 매칭과 이미지 크롭 호출 자체를 바이패스합니다. 실제 템플릿 매칭 분석은 값이 바뀌었을 때 최소 **200ms** 간격으로만 실행됩니다.
+- **템플릿 매칭 픽셀 체크섬 조기 리턴 (Early Return)**: `PlayStateDetector`가 `rate` 영역을 인식할 때 매 프레임 `crop_roi` 및 썸네일을 힙에 생성하지 않고, 원본 버퍼 상에서 픽셀을 건너뛰며 해시하는 `compute_pixel_checksum`을 호출합니다. 이전 체크섬과 같으면 템플릿 매칭과 이미지 크롭 호출 자체를 바이패스합니다. 실제 템플릿 매칭 분석은 값이 바뀌었을 때 최소 **200ms** 간격으로만 실행됩니다.
 - **Zero-Copy `ImageView` 기반 ROI 크롭**: 2D 이미지의 Sub-ROI를 자를 때마다 매 프레임 발생하던 불필요한 `Vec` 힙 할당(`malloc`) 및 픽셀 데이터 복사(`memcpy`) 오버헤드를 소거하기 위해 Stride 기반의 Zero-Copy `ImageView` 인터페이스를 도입했습니다. ROI 산술 연산을 $O(1)$로 처리하고, 소유권이 영속적으로 필요한 시점(썸네일/캐싱/저장)에만 명시적으로 `.to_image_region()`을 구하도록 통일하여 CPU 부하와 메모리 핑퐁을 차단했습니다.
 - **분석 루프 Sleep 제어 및 설정 연동**: `DetectionWorker` 분석 스레드는 활성 송셀렉트 시 기본 `120ms` (`active_sleep_ms`), 백그라운드 시 기본 `500ms` (`background_sleep_ms`) 동안 sleep하도록 설정에 연동되어 조율됩니다.
 - **egui 마우스 호버 렌더링 스팸 억제**: 비활성 창 상태에서 십자선 소프트웨어 커서 렌더링을 위해 마우스 호버 시 매 프레임 `request_repaint()`를 스팸하던 문제를 해결하여, 마우스 이동 또는 드래그가 감지된 경우에만 repainting하도록 억제했습니다.
@@ -135,14 +135,13 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 
 - **재킷 엣지/유사도 기반 씬 우선 판독**: 결과창(Result), 오픈매치(OpenMatch), 프리스타일(Freestyle) 씬의 경우, 재킷 영역의 엣지 강도(JACKET_EDGE_THRESHOLD = 15.0) 또는 우측의 곡 카테고리 띠(5x60) 영역의 단색 감지(check_category_band_solid)가 활성화되는 경우에 한해 재킷 이미지 매칭을 시도합니다. 이때 사용되는 재킷 매칭 임계값은 설정 파일의 `similarity_threshold` 값을 모든 씬에서 오프셋 없이 100% 동일하게 연동하여 사용합니다. 매칭에 성공하면 즉시 해당 씬과 곡 ID를 확정하여 씬 감지 반응성을 대폭 개선하고 CPU 부하를 경감합니다.
 - **100% Pure Rust CV 템플릿 매칭 (Windows OCR 완전 제거)**: Windows OCR 및 WinRT COM 의존성을 전면 삭제하고 Pure Rust Native 템플릿 매칭(`detector::templates`)으로 로고 및 씬 판별을 단일화하여 무의미한 OS 의존성과 오버헤드를 완전히 차단했습니다.
-- **동적 ROI 전환**: `RoiManager`가 감지된 씬(`SceneType`)에 따라 최적의 ROI 세트(Freestyle / Online)를 동적으로 전환.
-  - `logo` ROI는 씬과 독립적으로 상단 고정 좌표를 가지며, 씬 판별의 트리거 역할을 수행.
-- **씬 독립(Global) ROI**: 특정 씬에 속하지 않는 ROI는 `GlobalRoiConfig.rois`에 위치하며, 아틀라스 모드에서는 `SceneType::Unknown` 스코프로 조회됩니다. `RoiManager::get_global_roi()`가 이 경로를 캡슐화하여 아틀라스/전체 프레임 양쪽을 모두 처리합니다.
+- **동적 ROI 전환**: `RoiManager`가 감지된 씬(`SceneType`)에 따라 ROI 세트를 동적으로 전환.
+- **씬 독립(Global) ROI**: 특정 씬에 속하지 않는 ROI(`gp_*`, `pause_title`)는 표에서 `SceneType::Unknown`에 속하고 `RoiManager::get_global_roi()`로 읽습니다.
 - **인게임(Gameplay/Paused) 씬 판독**: 레인 스트라이프 6개(`gp_*`)와 일시정지 제목(`pause_title`) ROI를 판독하여 인게임 구간을 명시적으로 구분합니다. 정적 씬 파싱보다 먼저 수행하며, 결과/인게임 씬과 동일한 2프레임 commitment를 공유합니다. 판독기는 GPU 아틀라스 프레임(512x512) 또는 전체 프레임(1920x1080) 양쪽 입력을 지원하며, 지원하지 않는 해상도에서는 인게임 히스토리를 즉시 무효화합니다.
   - 인게임/일시정지 구간에서는 오버레이가 자동으로 숨겨지며, `always_visible` 옵션으로 예외 처리됩니다.
   - 판독은 매 프레임이 아니라 씬 폴링 주기(0.3~2.0초)에만 수행되며, 인게임 후보 확인을 위해 다음 캡처에서 1회 완화 쿨다운을 적용합니다.
-- **오픈매치 결과창 내 패널 판별 (`PanelSide`)**: 기어가 오른쪽이면 내 결과 패널이 오른쪽에 뜬다(2인 +980px, 1인·3인 이상 +1180px, 패널 안 배치는 뒤집히지 않음). 내 패널 아래에만 뜨는 "DJ POWER" 라벨을 좌우 4곳의 고정 탐지 ROI(`dj_power_probe_*`)에서 템플릿 비교(NCC ≥ 0.7, 해상도 무관)로 찾아 인원 배치와 패널 쪽을 정하고, 그 패널의 `dj_power`·`player_panel`로 재확인한다. `RoiManager`는 씬과 함께 패널 쪽을 보관하며 결과창 패널 ROI만 옮겨 읽는다(상단 자켓 제외). 플레이 중 기어 위치는 2인에서 좌우 기어가 모두 보여 근거로 쓰지 않는다.
-  - GPU 아틀라스에는 오른쪽 패널 슬롯을 둘 공간이 없어, 파이프라인이 요청한 쪽(`atlas_panel_side`)이 바뀌면 작업 루프가 그쪽 패널 슬롯(`AtlasSlot::follows_result_panel`)을 옮긴 원본 좌표 표(`AtlasSrcRects`)를 캡처에 넘긴다. 캡처는 패널 쪽을 모르고 표대로 복사만 한다. 반영이 1프레임 늦으므로 패널과 함께 움직이는 `dj_power` 슬롯에 라벨이 보일 때만 결과를 인정한다.
+- **오픈매치 결과창 내 패널 판별 (`PanelSide`)**: 기어가 오른쪽이면 내 결과 패널이 오른쪽에 뜬다(2인 +980px, 1인·3인 이상 +1180px, 패널 안 배치는 뒤집히지 않음). 내 패널 아래에만 뜨는 "DJ POWER" 라벨을 좌우 4곳의 고정 탐지 ROI(`dj_power_probe_*`)에서 템플릿 비교(NCC ≥ 0.7, 1080p 이상. 더 작은 창에서는 찾지 못한다)로 찾아 인원 배치와 패널 쪽을 정하고, 그 패널의 `dj_power`로 재확인한다. `RoiManager`는 씬과 함께 패널 쪽을 보관하며 결과창 패널 ROI만 옮겨 읽는다(상단 자켓 제외). 플레이 중 기어 위치는 2인에서 좌우 기어가 모두 보여 근거로 쓰지 않는다.
+  - GPU 아틀라스에는 오른쪽 패널 슬롯을 둘 공간이 없어, 파이프라인이 요청한 쪽(`atlas_panel_side`)이 바뀌면 작업 루프가 표에서 `.right(..)`가 붙은 자리를 옮긴 레이아웃(`atlas_layout_for_side`)을 캡처에 넘긴다. 캡처는 패널 쪽을 모르고 표대로 복사만 한다. 반영이 1프레임 늦으므로 패널과 함께 움직이는 `dj_power` 슬롯에 라벨이 보일 때만 결과를 인정한다.
 - **히스테리시스 버퍼**: `HysteresisBuffer`를 통해 선곡 화면 진입/이탈 판정 및 신뢰도(Confidence) 계산.
 
 ## 4. 곡 인식 (Song Recognition)
@@ -157,7 +156,7 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
   - **버튼 모드 (Button Mode)**: `Mode` enum (`B4`, `B5`, `B6`, `B8`) 활용. 선곡창에서는 `btn_mode` ROI의 평균 BGR 색상과 대표색의 Euclidean 거리가 60 이하인 모드를 선택하고, 결과창에서는 독립적인 모드 템플릿 매칭을 수행합니다.
   - **난이도 (Difficulty)**: `Difficulty` enum (`Normal`, `Hard`, `Maximum`, `SC`) 활용. 선곡창에서는 난이도 패널 ROI의 상대 밝기를 판정하고, 결과창에서는 독립적인 난이도 패널 템플릿 매칭을 수행합니다.
   - **Max Combo**: 결과창 및 선곡창의 `max_combo_badge` ROI 영역에 대해 사전에 수집된 대표 뱃지 이미지 템플릿과의 이미지 해시(pHash, dHash, ahash) 비교를 수행. 결과창과 선곡창 모두 가중 해밍 거리가 20.0 이하(`BADGE_MATCH_THRESHOLD`)인 경우에 한해 True로 일관되게 판정하여, 연출 그래픽 변화나 1440p 다운스케일링 픽셀 편차에 의한 오인식/누락을 완벽하게 차단 (빈 배경은 23.5 이상이므로 오탐 없음).
-  - **Score & Rate Cross-Validation, MaxRGB 이진화 & ZNCC 소프트 템플릿 매칭**: 결과창 및 선곡창에서 `score` 및 `rate` ROI 영역을 추출하여 상호 교차 검증(`(Rate - Score/10,000).abs() <= 0.02`)합니다. 불일치 시 자릿수가 적고 굵은 폰트인 직접 인식 레이트를 우선하여 얇은 스코어 1자리 오독에 의한 왜곡을 차단합니다. 1) 비MaxCombo 등 빨간색 폰트의 $(R+G+B)/3$ 1/3 감쇠를 방지하는 `MaxRGB` 이진화로 대비 220+ 확보, 2) 세그먼트 경계 오염을 방지하는 정밀 단일 세그먼트 분할, 3) 원본 휘도 보존형 ZNCC 소프트 템플릿 매칭을 결합하여 QHD(1440p) 다운스케일링 환경에서도 100만 점/100.00% 및 99.95% 등 전 구간 무결점 1-Pass 인식을 보장합니다.
+  - **Score 우선 판독, MaxRGB 이진화 & ZNCC 소프트 템플릿 매칭**: 결과창 및 선곡창에서 `score`를 읽어 정수 계산으로 rate를 구하고, 점수를 읽지 못했을 때만 `rate`를 읽습니다. "기록 없음"은 `rate`의 `0.00%`로 확인합니다. 결과창도 선곡 화면과 같이 마지막에 읽은 값을 쓰고, 읽지 못한 프레임은 안정화 이력에 넣지 않습니다. 1) 비MaxCombo 등 빨간색 폰트의 $(R+G+B)/3$ 1/3 감쇠를 방지하는 `MaxRGB` 이진화로 대비 220+ 확보, 2) 세그먼트 경계 오염을 방지하는 정밀 단일 세그먼트 분할, 3) 원본 휘도 보존형 ZNCC 소프트 템플릿 매칭을 결합하여 QHD(1440p) 다운스케일링 환경에서도 100만 점/100.00% 및 99.95% 등 전 구간 무결점 1-Pass 인식을 보장합니다.
 
 - **원자적 안정화**:
   - 곡 ID, 버튼 모드, 난이도, Rate, Max Combo 전체를 하나의 `PlayContext`로 묶어 관리.
@@ -213,7 +212,7 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 3. **기록 수집 및 V-Archive 자동 연동**:
    - 선곡창/결과창 안정 확정 기록의 V-Archive 자동 업로드 구현 완료 (TASKS 7.1). 결과창 MAX COMBO 표시 지연 대비 3초 대기 적정성 실측 남음.
 4. **감지 씬(Scene) 다양화**:
-   - FREESTYLE 및 ONLINE 대기방 외에도 래더 매칭 씬이나 결과 화면 등 감지 가능 범위를 추가 확장 (`SceneType::LadderMatch` 등).
+   - FREESTYLE 및 ONLINE 대기방 외에도 결과 화면 등 감지 가능 범위를 추가 확장. 래더매치는 하지 않는다.
 
 ---
 
@@ -222,7 +221,7 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 설계 결정의 배경(Why)과 상세 이력은 영역별 전문 문서로 분리하여 영속화하고 관리한다.
 
 - 🎯 **디텍션 & CV 파이프라인**: [docs/decisions/detection_pipeline.md](docs/decisions/detection_pipeline.md)
-  - 씬 감지, 자켓 매칭, 1-Pass Score 매칭, Centroid Kernel 게이트, 템플릿 매칭 등
+  - 씬 감지, 자켓 매칭, 1-Pass Score 매칭, 템플릿 매칭 등
 - 🖥️ **화면 캡처 & 윈도우 추적**: [docs/decisions/capture_and_window.md](docs/decisions/capture_and_window.md)
   - DXGI/GDI 적응형 캡처 백엔드, DWM Z-Order, 네이티브 드래그, 다중 모니터, 텔레메트리 피처 등
 - 💾 **데이터 저장소, 캐시 & 동기화**: [docs/decisions/data_and_sync.md](docs/decisions/data_and_sync.md)

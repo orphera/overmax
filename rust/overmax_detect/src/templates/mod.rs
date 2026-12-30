@@ -11,5 +11,15 @@ pub mod result_diff;
 #[rustfmt::skip]
 pub mod result_mode;
 
+/// 결과창의 모드·난이도 표시를 이진화한 견본.
+pub struct MaskTemplate<T: 'static> {
+    pub value: T,
+    pub width: usize,
+    pub height: usize,
+    /// 배경이 비쳐서 비교하지 않는 왼쪽 열의 수
+    pub skip_left: usize,
+    pub mask: &'static [u8],
+}
+
 pub use colors::*;
 pub use matching::*;

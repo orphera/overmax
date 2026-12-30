@@ -1,14 +1,8 @@
+use super::MaskTemplate;
 use overmax_core::Difficulty;
 
 /// 결과 화면 전용 난이도 패널 템플릿 (90x18, threshold=120)
 /// ROI: (709, 86, 90, 18)
-pub struct ResultDiffTemplate {
-    pub diff: Difficulty,
-    pub width: usize,
-    pub height: usize,
-    pub mask: &'static [u8],
-}
-
 const RESULT_DIFF_MASK_NM: [u8; 1620] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
@@ -93,11 +87,11 @@ const RESULT_DIFF_MASK_SC: [u8; 1620] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
 ];
 
-pub const RESULT_DIFF_TEMPLATES: [ResultDiffTemplate; 4] = [
-    ResultDiffTemplate { diff: Difficulty::NM, width: 90, height: 18, mask: &RESULT_DIFF_MASK_NM },
-    ResultDiffTemplate { diff: Difficulty::HD, width: 90, height: 18, mask: &RESULT_DIFF_MASK_HD },
-    ResultDiffTemplate { diff: Difficulty::MX, width: 90, height: 18, mask: &RESULT_DIFF_MASK_MX },
-    ResultDiffTemplate { diff: Difficulty::SC, width: 90, height: 18, mask: &RESULT_DIFF_MASK_SC },
+pub const RESULT_DIFF_TEMPLATES: [MaskTemplate<Difficulty>; 4] = [
+    MaskTemplate { value: Difficulty::NM, width: 90, height: 18, skip_left: 0, mask: &RESULT_DIFF_MASK_NM },
+    MaskTemplate { value: Difficulty::HD, width: 90, height: 18, skip_left: 0, mask: &RESULT_DIFF_MASK_HD },
+    MaskTemplate { value: Difficulty::MX, width: 90, height: 18, skip_left: 0, mask: &RESULT_DIFF_MASK_MX },
+    MaskTemplate { value: Difficulty::SC, width: 90, height: 18, skip_left: 0, mask: &RESULT_DIFF_MASK_SC },
 ];
 
 const RESULT_DIFF_MASK_OPEN_NM: [u8; 1908] = [
@@ -184,9 +178,9 @@ const RESULT_DIFF_MASK_OPEN_SC: [u8; 1908] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 
-pub const RESULT_DIFF_OPEN_TEMPLATES: [ResultDiffTemplate; 4] = [
-    ResultDiffTemplate { diff: Difficulty::NM, width: 106, height: 18, mask: &RESULT_DIFF_MASK_OPEN_NM },
-    ResultDiffTemplate { diff: Difficulty::HD, width: 106, height: 18, mask: &RESULT_DIFF_MASK_OPEN_HD },
-    ResultDiffTemplate { diff: Difficulty::MX, width: 106, height: 18, mask: &RESULT_DIFF_MASK_OPEN_MX },
-    ResultDiffTemplate { diff: Difficulty::SC, width: 106, height: 18, mask: &RESULT_DIFF_MASK_OPEN_SC },
+pub const RESULT_DIFF_OPEN_TEMPLATES: [MaskTemplate<Difficulty>; 4] = [
+    MaskTemplate { value: Difficulty::NM, width: 106, height: 18, skip_left: 15, mask: &RESULT_DIFF_MASK_OPEN_NM },
+    MaskTemplate { value: Difficulty::HD, width: 106, height: 18, skip_left: 35, mask: &RESULT_DIFF_MASK_OPEN_HD },
+    MaskTemplate { value: Difficulty::MX, width: 106, height: 18, skip_left: 0, mask: &RESULT_DIFF_MASK_OPEN_MX },
+    MaskTemplate { value: Difficulty::SC, width: 106, height: 18, skip_left: 55, mask: &RESULT_DIFF_MASK_OPEN_SC },
 ];

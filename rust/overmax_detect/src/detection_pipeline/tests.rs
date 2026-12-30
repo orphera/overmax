@@ -2,33 +2,14 @@ use super::{DetectionPipeline, JacketMatchStatus, SleepHint};
 use crate::jacket_index::{JacketHit, JacketIndex};
 use overmax_frame::CapturedFrame;
 
-/// 적재되지 않은 `ImageIndexDb`(엔트리 0개)와 같은 동작을 하는 테스트용 자켓 인덱스:
-/// 매칭 결과 없음, centroid 게이트 통과, 지정한 임계값.
-struct StubJacketIndex {
-    ready: bool,
-    threshold: f32,
-}
-
-impl StubJacketIndex {
-    fn missing(threshold: f32) -> Self {
-        Self {
-            ready: false,
-            threshold,
-        }
-    }
-}
+/// 자켓이 하나도 없는 인덱스.
+struct StubJacketIndex;
 
 impl JacketIndex for StubJacketIndex {
     fn is_ready(&self) -> bool {
-        self.ready
+        false
     }
-    fn similarity_threshold(&self) -> f32 {
-        self.threshold
-    }
-    fn check_centroid_kernel(&self, _: &[u8], _: usize, _: usize, _: usize) -> bool {
-        true
-    }
-    fn match_jacket(&self, _: &[u8], _: usize, _: usize, _: usize) -> Option<JacketHit> {
+    fn match_jacket(&self, _: &overmax_frame::ImageRegion) -> Option<JacketHit> {
         None
     }
 }
@@ -53,9 +34,15 @@ fn replay_result_observations_with_frame(
     for tick in 0..10 {
         let scene = pipeline.commit_scene(overmax_core::SceneType::ResultFreestyle);
         if scene.is_result() {
-            pipeline
-                .play_state
-                .seed_result_observation_for_test(rate, is_max_combo);
+            pipeline.rois.update_window_size(frame.width, frame.height);
+            pipeline.rois.set_scene(scene);
+            pipeline.play_state.seed_result_observation_for_test(
+                frame,
+                &pipeline.rois,
+                (7, overmax_core::Mode::B4, overmax_core::Difficulty::NM),
+                rate,
+                is_max_combo,
+            );
         }
         pipeline.current_song_id = Some(7);
         let out = pipeline.process_frame_with_scene(frame, scene, now + f64::from(tick));
@@ -78,7 +65,7 @@ fn repeat_play_after_unknown_gameplay_emits_another_completion() {
     assert!(!crate::templates::gameplay_scene::supports_frame(&frame));
     for resume_before_replay in [false, true] {
         for (rate, is_max_combo) in [(99.86, true), (99.5, false)] {
-            let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+            let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
             assert_eq!(
                 replay_result_observations_with_frame(&mut pipeline, &frame, 10.0, 99.86, true)
                     .len(),
@@ -129,7 +116,7 @@ fn repeat_play_after_unknown_gameplay_emits_another_completion() {
 
 #[test]
 fn result_resume_revalidates_without_emitting_a_second_completion() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     assert_eq!(
         replay_result_observations(&mut pipeline, 10.0, 99.86, true).len(),
         1
@@ -160,7 +147,7 @@ fn result_completion_rearms_after_a_new_play_or_target_reset() {
         SceneType::Freestyle,
         SceneType::Unknown,
     ] {
-        let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+        let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
         assert_eq!(
             replay_result_observations(&mut pipeline, 10.0, 99.86, true).len(),
             1
@@ -185,7 +172,7 @@ fn result_completion_rearms_after_a_new_play_or_target_reset() {
 
 #[test]
 fn result_resume_still_emits_verified_rate_and_max_combo_improvements() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     assert_eq!(
         replay_result_observations(&mut pipeline, 10.0, 99.5, false).len(),
         1
@@ -202,11 +189,11 @@ fn result_resume_still_emits_verified_rate_and_max_combo_improvements() {
 
 #[test]
 fn replace_image_db_keeps_recognition_history() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     pipeline.current_song_id = Some(42);
     pipeline.last_scene = overmax_core::SceneType::Gameplay;
 
-    pipeline.replace_jacket_index(StubJacketIndex::missing(0.7));
+    pipeline.replace_jacket_index(StubJacketIndex);
 
     assert_eq!(pipeline.current_song_id, Some(42));
     assert_eq!(pipeline.last_scene, overmax_core::SceneType::Gameplay);
@@ -215,7 +202,7 @@ fn replace_image_db_keeps_recognition_history() {
 #[test]
 fn ingame_scenes_share_result_commitment_and_break_on_misses() {
     use overmax_core::SceneType;
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     assert_eq!(
         pipeline.commit_scene(SceneType::Gameplay),
         SceneType::Unknown
@@ -235,10 +222,92 @@ fn ingame_scenes_share_result_commitment_and_break_on_misses() {
     assert_eq!(pipeline.commit_scene(SceneType::Paused), SceneType::Unknown);
 }
 
+/// 어떤 그림이든 7번 곡으로 아는 인덱스. 찾은 횟수를 센다.
+#[derive(Default)]
+struct OneSongIndex {
+    searches: std::cell::Cell<u32>,
+}
+
+impl JacketIndex for OneSongIndex {
+    fn is_ready(&self) -> bool {
+        true
+    }
+    fn match_jacket(&self, _: &overmax_frame::ImageRegion) -> Option<JacketHit> {
+        self.searches.set(self.searches.get() + 1);
+        Some(JacketHit {
+            song_id: 7,
+            similarity: 1.0,
+        })
+    }
+}
+
+/// 4B 색 띠가 있어 프리스타일 결과창으로 읽히는 화면.
+fn result_frame() -> CapturedFrame {
+    let mut frame = blank_frame();
+    for y in 0..96 {
+        for x in 60..66 {
+            let i = (y * 1920 + x) * 4;
+            frame.bgra[i..i + 3].copy_from_slice(&[0x76, 0xD4, 0x34]);
+        }
+    }
+    // 자켓 자리는 다른 화면의 자켓 자리와 달라 보여야 한다
+    for y in 14..74 {
+        for x in 705..765 {
+            frame.bgra[(y * 1920 + x) * 4 + 1] = 200;
+        }
+    }
+    frame
+}
+
+/// 화면을 찾을 때 자켓도 찾았으므로, 확정된 뒤 같은 자켓을 또 찾지 않는다.
+#[test]
+fn a_new_screen_does_not_search_its_jacket_again() {
+    let result = result_frame();
+    let mut pipeline = DetectionPipeline::with_jacket_index(OneSongIndex::default());
+    pipeline.detect(&result, 10.0);
+    pipeline.detect(&result, 11.0);
+    let searches = pipeline.jacket_index.searches.get();
+    let out = pipeline.detect(&result, 11.5);
+    assert!(out.is_result);
+    assert_eq!(out.jacket_status, JacketMatchStatus::Unchanged);
+    assert_eq!(pipeline.jacket_index.searches.get(), searches);
+    assert_eq!(searches, 2, "화면을 찾은 두 번뿐이어야 한다");
+}
+
+/// 처음 들어간 결과창은 두 번 확인하지만, 잠깐 가려졌다 돌아온 결과창은 바로 이어 간다.
+/// 다시 확인하느라 화면을 나간 것으로 치면 같은 플레이의 완료 이벤트가 한 번 더 나간다.
+#[test]
+fn a_result_screen_hidden_for_a_moment_needs_no_second_look() {
+    use overmax_core::SceneType;
+    let hidden = blank_frame();
+    let result = result_frame();
+
+    // (못 본 횟수, 돌아온 첫 화면에서 바로 인정하는가)
+    for (misses, at_once) in [(1, true), (2, true), (3, false)] {
+        let mut pipeline = DetectionPipeline::with_jacket_index(OneSongIndex::default());
+        let mut now = 10.0;
+        let mut look = |pipeline: &mut DetectionPipeline<OneSongIndex>, frame| {
+            now += 2.1; // 가장 긴 폴링 주기(2초)보다 길어 매번 화면을 새로 본다
+            pipeline.detect(frame, now)
+        };
+        assert!(!look(&mut pipeline, &result).is_result);
+        for _ in 0..4 {
+            assert!(look(&mut pipeline, &result).is_result);
+        }
+        for i in 1..=misses {
+            let out = look(&mut pipeline, &hidden);
+            assert_eq!(out.is_song_select, i < 3, "{i} misses");
+        }
+        assert_eq!(look(&mut pipeline, &result).is_result, at_once, "{misses}");
+        assert!(look(&mut pipeline, &result).is_result);
+        assert_eq!(pipeline.rois.current_scene(), SceneType::ResultFreestyle);
+    }
+}
+
 #[test]
 fn unsupported_format_switch_invalidates_ingame_history_even_on_cached_tick() {
     use overmax_core::SceneType;
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     pipeline.commit_scene(SceneType::Gameplay);
     pipeline.commit_scene(SceneType::Gameplay);
     pipeline.last_scene_check_ts = 10.0;
@@ -259,7 +328,7 @@ fn unsupported_format_switch_invalidates_ingame_history_even_on_cached_tick() {
 #[test]
 fn incomplete_capture_clears_scene_before_any_pixel_reader_runs() {
     use overmax_core::SceneType;
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     pipeline.commit_scene(SceneType::Gameplay);
     pipeline.commit_scene(SceneType::Gameplay);
     let frame = CapturedFrame {
@@ -276,7 +345,7 @@ fn incomplete_capture_clears_scene_before_any_pixel_reader_runs() {
 #[test]
 fn ingame_candidate_closes_record_path_before_scene_is_confirmed() {
     use overmax_core::SceneType;
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let frame = blank_frame();
     pipeline.last_scene = SceneType::ResultFreestyle;
     pipeline.rois.set_scene(SceneType::ResultFreestyle);
@@ -318,7 +387,7 @@ fn ingame_candidate_closes_record_path_before_scene_is_confirmed() {
 #[test]
 fn ingame_confirmation_uses_next_capture_then_restores_relaxed_polling() {
     use overmax_core::SceneType;
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let mut gameplay = blank_frame();
     for y in (80..=336).step_by(32) {
         for x in [705, 1214] {
@@ -366,7 +435,7 @@ fn ingame_confirmation_uses_next_capture_then_restores_relaxed_polling() {
 #[test]
 fn failed_confirmation_clears_candidate_and_result_timing_stays_unchanged() {
     use overmax_core::SceneType;
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let frame = blank_frame();
     pipeline.unknown_since = Some(0.0);
     pipeline.commit_scene(SceneType::Gameplay);
@@ -401,7 +470,7 @@ fn failed_confirmation_clears_candidate_and_result_timing_stays_unchanged() {
 
 #[test]
 fn scene_poll_miss_flips_to_unknown_and_records_diag() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let frame = blank_frame();
     use overmax_core::SceneType;
 
@@ -416,12 +485,12 @@ fn scene_poll_miss_flips_to_unknown_and_records_diag() {
 
     let snap = pipeline.stats.maybe_take_snapshot(0.0).unwrap();
     assert_eq!(snap.scene_poll_misses, 1);
-    assert!(snap.scene_miss_band_rejects > 0 || snap.scene_miss_centroid_rejects > 0);
+    assert_eq!(snap.scene_miss_band_rejects, 1);
 }
 
 #[test]
 fn sleep_hint_is_active_during_unknown_warmup_and_relaxed_after() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let frame = blank_frame();
     use overmax_core::SceneType;
 
@@ -442,7 +511,7 @@ fn sleep_hint_is_active_during_unknown_warmup_and_relaxed_after() {
 
 #[test]
 fn stays_detecting_until_hysteresis_activates() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let frame = blank_frame();
     use overmax_core::SceneType;
 
@@ -457,7 +526,7 @@ fn stays_detecting_until_hysteresis_activates() {
 
 #[test]
 fn resets_state_when_song_select_is_lost() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let frame = blank_frame();
     use overmax_core::SceneType;
 
@@ -472,7 +541,7 @@ fn resets_state_when_song_select_is_lost() {
 
 #[test]
 fn cached_frames_do_not_repeat_a_scene_miss() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let frame = blank_frame();
     use overmax_core::SceneType;
 
@@ -491,7 +560,7 @@ fn cached_frames_do_not_repeat_a_scene_miss() {
 
 #[test]
 fn cached_frames_do_not_complete_scene_entry() {
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let frame = blank_frame();
     use overmax_core::SceneType;
 
@@ -509,7 +578,7 @@ fn cached_frames_do_not_complete_scene_entry() {
 fn reset_clears_result_cache_and_roi_scene() {
     use overmax_core::SceneType;
 
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     pipeline.rois.set_scene(SceneType::ResultFreestyle);
     pipeline.play_state.seed_detected_cache_for_test();
 
@@ -524,7 +593,7 @@ fn song_select_emits_verified_event_once_across_stable_frames() {
     use overmax_core::SceneType;
     use overmax_frame::RoiRect;
 
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     let mut frame = blank_frame();
     let mut paint = |r: RoiRect, bgr: [u8; 3]| {
         for y in r.y1..r.y2 {
@@ -581,138 +650,6 @@ fn blank_frame() -> CapturedFrame {
 }
 
 #[test]
-#[ignore]
-fn test_scratch_images() {
-    use image::GenericImageView;
-    use overmax_core::SceneType;
-    use overmax_frame::crop_roi;
-
-    let scratch_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scratch");
-    let images = [
-        "hd_test_1.png",
-        "hd_test_2.png",
-        "hd_test_3.png",
-        "hd_test_4.png",
-        "hd_test_5.png",
-        "hd_test_2p_1.png",
-        "hd_test_2p_2.png",
-    ];
-
-    let db_path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cache/image_index.db");
-
-    let roi_dir = scratch_dir.join("roi");
-    std::fs::create_dir_all(&roi_dir).unwrap();
-
-    for img_name in &images {
-        let path = scratch_dir.join(img_name);
-        if !path.exists() {
-            println!("{}: Not found", img_name);
-            continue;
-        }
-
-        // Create a fresh pipeline for each image to isolate ROI checksum caches (mode/diff, rate)
-        // 기존 동작 유지: 매처는 적재 전 DB로 만들어져 비어 있고, 적재 성공 시 is_ready만 참이 된다.
-        let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex {
-            ready: db_path.exists(),
-            threshold: 0.6,
-        });
-
-        let img = image::ImageReader::open(&path)
-            .expect("Failed to open file")
-            .with_guessed_format()
-            .expect("Failed to guess format")
-            .decode()
-            .expect("Failed to decode image");
-        let (w, h) = img.dimensions();
-        let mut bgra = vec![0u8; (w * h * 4) as usize];
-
-        for (x, y, pixel) in img.pixels() {
-            let idx = ((y * w + x) * 4) as usize;
-            overmax_cv::Bgr::new(pixel[2], pixel[1], pixel[0])
-                .write_to_bgra(&mut bgra[idx..idx + 4], pixel[3]);
-        }
-
-        let frame = CapturedFrame {
-            width: w as i32,
-            height: h as i32,
-            bgra,
-        };
-
-        pipeline.rois.update_window_size(w as i32, h as i32);
-        pipeline.reset_on_screen_exit();
-
-        // 1. Detect final stable scene
-        let mut final_scene = SceneType::Unknown;
-        for step in 0..10 {
-            let t = step as f64 * 0.4;
-            let _ = pipeline.detect(&frame, t);
-            final_scene = pipeline.last_scene;
-        }
-        println!("IMAGE: {} -> Detected Scene: {:?}", img_name, final_scene);
-
-        // 2. Build ROI name list for current scene
-        let mut roi_names = Vec::new();
-        if let Some(cfg) = pipeline.rois.config.scenes.get(&final_scene) {
-            for name in cfg.rois.keys() {
-                roi_names.push(name.clone());
-            }
-        }
-        if final_scene == SceneType::Freestyle
-            || final_scene == SceneType::OpenMatch
-            || final_scene == SceneType::LadderMatch
-        {
-            for diff in overmax_core::Difficulty::ALL {
-                roi_names.push(format!("diff_panel_{}", diff.as_str()));
-            }
-        }
-
-        // 3. Crop and save each ROI
-        for roi_name in roi_names {
-            let roi_rect = if roi_name.starts_with("diff_panel_") {
-                let diff_name = roi_name.strip_prefix("diff_panel_").unwrap();
-                overmax_core::Difficulty::from_str(diff_name).and_then(|diff| {
-                    pipeline
-                        .rois
-                        .get_diff_panel_roi_for_scene(diff, final_scene)
-                })
-            } else {
-                pipeline.rois.get_roi_for_scene(&roi_name, final_scene)
-            };
-
-            let Some(roi) = roi_rect else {
-                continue;
-            };
-
-            let Some(cropped) = crop_roi(&frame, roi) else {
-                continue;
-            };
-
-            let mut rgba = cropped.to_image_region().bgra;
-            for chunk in rgba.chunks_exact_mut(4) {
-                chunk.swap(0, 2); // BGR -> RGB
-            }
-
-            let out_filename = format!(
-                "{}_{}.png",
-                img_name.strip_suffix(".png").unwrap_or(img_name),
-                roi_name
-            );
-            let out_path = roi_dir.join(out_filename);
-            image::save_buffer(
-                &out_path,
-                &rgba,
-                cropped.width as u32,
-                cropped.height as u32,
-                image::ColorType::Rgba8,
-            )
-            .expect("Failed to save cropped image");
-            println!("    Saved ROI '{}' to {:?}", roi_name, out_path);
-        }
-    }
-}
-
-#[test]
 fn gameplay_atlas_and_full_frame_return_same_candidate_for_equivalent_evidence() {
     use overmax_core::SceneType;
     let mut rois = crate::roi::RoiManager::new(1920, 1080);
@@ -743,66 +680,10 @@ fn gameplay_atlas_and_full_frame_return_same_candidate_for_equivalent_evidence()
     );
 }
 
-/// 오픈매치 결과창 2인/3인 판별(`check_open_match_badge`)은 player_panel 바깥 8px 마진의
-/// 엣지를 읽는다. 아틀라스 모드에서도 그 마진은 이웃 슬롯이 아닌 실제 화면 픽셀이어야 한다.
-#[test]
-fn open_match_player_panel_edge_margin_is_identical_in_atlas() {
-    use crate::atlas_layout::build_virtual_atlas;
-    use crate::roi::RoiManager;
-    use overmax_core::SceneType;
-    use overmax_frame::crop_roi;
-
-    let (w, h) = (1920usize, 1080usize);
-    let mut bgra = Vec::with_capacity(w * h * 4);
-    for y in 0..h {
-        for x in 0..w {
-            bgra.extend_from_slice(&[
-                (x & 0xFF) as u8,
-                (y & 0xFF) as u8,
-                ((x ^ y) & 0xFF) as u8,
-                255,
-            ]);
-        }
-    }
-    let full = CapturedFrame {
-        width: w as i32,
-        height: h as i32,
-        bgra,
-    };
-    let atlas = build_virtual_atlas(&full);
-    let full_rois = RoiManager::new(full.width, full.height);
-    let atlas_rois = RoiManager::new(atlas.width, atlas.height);
-
-    for scene in [SceneType::ResultOpen3, SceneType::ResultOpen2] {
-        let full_roi = full_rois
-            .get_roi_for_scene("player_panel", scene)
-            .unwrap()
-            .with_margin(8);
-        let atlas_roi = atlas_rois
-            .get_roi_for_scene("player_panel", scene)
-            .unwrap()
-            .with_margin(8);
-        let full_crop = crop_roi(&full, full_roi).unwrap();
-        let atlas_crop = crop_roi(&atlas, atlas_roi).unwrap();
-        assert_eq!(
-            (full_crop.width, full_crop.height),
-            (atlas_crop.width, atlas_crop.height),
-            "{scene:?} player_panel margin crop size mismatch"
-        );
-        for y in 0..full_crop.height {
-            assert_eq!(
-                full_crop.row(y),
-                atlas_crop.row(y),
-                "{scene:?} player_panel margin pixel mismatch at row {y}"
-            );
-        }
-    }
-}
-
 #[test]
 fn cached_tick_with_unsupported_frame_resets_ingame_to_unknown() {
     use overmax_core::SceneType;
-    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex::missing(0.6));
+    let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
     pipeline.commit_scene(SceneType::Gameplay);
     pipeline.commit_scene(SceneType::Gameplay);
     pipeline.last_scene_check_ts = 10.0;

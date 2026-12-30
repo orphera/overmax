@@ -3,6 +3,7 @@
 
 use overmax_data::{ImageIndexDb, JacketMatcher};
 use overmax_detect::{JacketHit, JacketIndex};
+use overmax_frame::ImageRegion;
 
 pub struct ImageIndexJacket {
     db: ImageIndexDb,
@@ -27,36 +28,14 @@ impl JacketIndex for ImageIndexJacket {
     }
 
     #[inline]
-    fn similarity_threshold(&self) -> f32 {
-        self.matcher.similarity_threshold()
-    }
-
-    #[inline]
-    fn check_centroid_kernel(
-        &self,
-        data: &[u8],
-        width: usize,
-        height: usize,
-        channels: usize,
-    ) -> bool {
-        self.matcher
-            .check_centroid_kernel(data, width, height, channels)
-    }
-
-    #[inline]
-    fn match_jacket(
-        &self,
-        data: &[u8],
-        width: usize,
-        height: usize,
-        channels: usize,
-    ) -> Option<JacketHit> {
-        self.matcher
-            .match_jacket(data, width, height, channels)
-            .map(|m| JacketHit {
-                image_id: m.image_id,
-                similarity: m.similarity,
-            })
+    fn match_jacket(&self, jacket: &ImageRegion) -> Option<JacketHit> {
+        let (width, height) = (jacket.width as usize, jacket.height as usize);
+        let found = self.matcher.match_jacket(&jacket.bgra, width, height, 4)?;
+        // 인덱스의 이미지 ID는 곡 ID를 글자로 적은 것이다
+        Some(JacketHit {
+            song_id: found.image_id.parse().ok()?,
+            similarity: found.similarity,
+        })
     }
 }
 

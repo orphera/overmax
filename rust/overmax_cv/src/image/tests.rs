@@ -365,11 +365,6 @@ fn bad_input_is_an_error_not_a_panic() {
     let image = vec![0u8; 20 * 20 * 4];
     let short = &image[..100];
 
-    assert!(detect_rect_edges(short, 20, 20, 8).is_err());
-    assert!(detect_rect_edges(&image, 20, 20, 0).is_err());
-    assert!(detect_rect_edges(&image, 20, 20, 1).is_err());
-    assert_eq!(detect_rect_edges(&image, 20, 20, 2).ok(), Some(0.0));
-
     assert!(binarize_by_global_contrast(short, 20, 20, LumaMethod::Average).is_err());
     assert!(adaptive_threshold_bradley_roth(short, 20, 20, LumaMethod::Average, 8, 0.03).is_err());
 

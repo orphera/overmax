@@ -117,13 +117,15 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
 
-        // Wait for debounce timeout to flush
-        thread::sleep(Duration::from_millis(200));
-
+        // 바쁜 PC에서는 저장이 늦으므로, 시간을 정해 두지 않고 마지막 값이 저장될 때까지 기다린다
         let user_path = root.join("settings.user.json");
-        assert!(user_path.exists());
-        let text = fs::read_to_string(user_path).unwrap();
-        let val: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(val["slider"], 9);
+        let saved = || -> Option<serde_json::Value> {
+            serde_json::from_str(&fs::read_to_string(&user_path).ok()?).ok()
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while saved() != Some(json!({ "slider": 9 })) {
+            assert!(Instant::now() < deadline, "last saved: {:?}", saved());
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 }

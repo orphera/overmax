@@ -47,13 +47,13 @@ overmax_tools      개발 도구 (DJMAX 판독기·ROI로 스크린샷 크롭, �
 | `overmax_runtime::auto_upload` | `AutoUploadScheduler` | 자동 업로드 대기·발사 판단 (시간은 호출자가 주입) |
 | `overmax_data::config` | `varchive_account`, `steam_session`, `settings_writer` | 계정 설정 조회, Steam 로그인 사용자, 설정 디바운스 저장 |
 | `overmax_data::RecordManager` | `try_handle_verified_play`, `try_upsert`, `try_delete` | 저장 실패(`Err`)와 변경 없음(`Ok(false)`)을 구분하는 기록 API |
-| `overmax_frame` | `CapturedFrame`, `ImageView`, `ImageRegion`, `RoiRect`, `RawRoiRect`, `WindowRect`, `WindowSnapshot`, `crop_roi`, `region_mean_bgr`, `compute_pixel_checksum`, `make_thumbnail`, `thumbnail_changed`, `mean_abs_diff`, `AtlasLayout`, `AtlasCopy`, `build_atlas` | 캡처와 감지가 공유하는 프레임·사각형·창 기하 타입, 범용 아틀라스 레이아웃 |
+| `overmax_frame` | `CapturedFrame`, `ImageView`, `ImageRegion`, `RoiRect`, `RawRoiRect`, `WindowRect`, `WindowSnapshot`, `crop_roi`, `region_mean_bgr`, `compute_pixel_checksum`, `make_thumbnail`, `thumbnail_changed`, `mean_abs_diff`, `AtlasLayout`, `AtlasCopy`, `build_atlas`, `fit_centered`, `Fit` | 캡처와 감지가 공유하는 프레임·사각형·창 기하 타입, 범용 아틀라스 레이아웃 |
 | `overmax_groundtruth` | `parse_line`, `parse_jsonl`, `resolve`, `Label`, `LabelKind`, `RoiLabel`, `FrameLabel`, `Reading`, `Observed`, `expected_observation`, `is_correct`, `sha256_hex` | 정답 라벨(JSONL) 파싱, SHA-256으로 로컬 이미지 연결, 판독 결과 비교 |
 | `overmax_tools` | `load_frame` | 스크린샷을 1920x1080 BGRA 프레임으로 읽는 개발 도구용 로더 (`overmax_app::bin_utils`가 다시 내보냄) |
 | `overmax_detect` | `DetectionPipeline<J>`, `DetectionOutput`, `SleepHint`, `JacketMatchStatus`, `JacketIndex`, `JacketHit` | 감지 파이프라인과 자켓 인덱스 경계 (§3.3) |
-| `overmax_detect` | `RoiManager`, `GlobalRoiConfig`, `SceneRoiConfig`, `AtlasTranslator` | ROI 표와 아틀라스 좌표 해석 |
-| `overmax_detect` | `AtlasSlot`, `ATLAS_SLOTS`, `ATLAS_WIDTH`/`ATLAS_HEIGHT`/`ATLAS_SLOT_COUNT`, `atlas_layout_for_side`, `build_virtual_atlas`, `build_virtual_atlas_for_side`, `result_panel_right_dx` | DJMAX GPU 아틀라스 슬롯 표와, 캡처·가상 아틀라스에 넘길 `AtlasLayout` 생성 |
-| `overmax_detect` | `detect_static_scene`, `check_open_match_badge`, `detect_freestyle_result_colorbar_match`, `detect_button_mode`, `detect_difficulty`, `detect_max_combo`, `MIN_VALID_RATE`, `templates::*` | 단일 프레임 판독 함수 (도구·테스트용) |
+| `overmax_detect` | `RoiManager` | 씬과 이름으로 읽을 자리(ROI)를 찾는다. 전체 화면과 아틀라스를 크기로 구별한다 |
+| `overmax_detect` | `ATLAS_WIDTH`/`ATLAS_HEIGHT`, `atlas_layout_for_side`, `build_virtual_atlas`, `build_virtual_atlas_for_side` | 같은 표에서 캡처·가상 아틀라스에 넘길 `AtlasLayout`을 만든다 |
+| `overmax_detect` | `detect_static_scene`, `detect_freestyle_result_colorbar_match`, `detect_button_mode`, `detect_difficulty`, `detect_max_combo`, `MIN_VALID_RATE`, `templates::*` | 단일 프레임 판독 함수 (도구·테스트용) |
 | `overmax_detect` | `RuntimeTelemetry`, `PipelineStatsCollector`, `PipelineTelemetrySnapshot`, `DetectionDeliveryTelemetry`, `TimingAggregator`, `format_duration_us`, `current_timestamp_str` | 감지·전달 텔레메트리 |
 | `overmax_capture` | `CaptureEngine`, `CaptureErrorAction`, `AdaptiveCaptureEngine`, `PreferredCaptureEngine` (Windows), `hdr_pipeline` (Windows) | 화면 캡처 엔진 |
 | `overmax_capture` | `WindowTracker`, `FocusState`, `PresentationObservation`, `SharedPresentationObservation`, `restore_foreground_by_title`, `encode_wide`·`find_hwnd_by_title` (Windows) | 게임 창 추적 |
@@ -102,16 +102,13 @@ trait GameGeometrySource {
 ```rust
 pub trait JacketIndex {
     fn is_ready(&self) -> bool;
-    fn similarity_threshold(&self) -> f32;
-    fn check_centroid_kernel(&self, data: &[u8], width: usize, height: usize, channels: usize) -> bool;
-    fn match_jacket(&self, data: &[u8], width: usize, height: usize, channels: usize) -> Option<JacketHit>;
+    fn match_jacket(&self, jacket: &ImageRegion) -> Option<JacketHit>; // song_id, similarity
 }
 ```
 
-- `DetectionPipeline<J: JacketIndex>`가 자켓 ROI(BGRA, `channels` = 4)로 호출한다. 정적 디스패치이며 매 프레임 경로에 있으므로 구현은 할당을 최소화한다.
-- `is_ready`가 거짓이면 선곡 화면의 주기적 자켓 매칭(곡 갱신)을 건너뛰고 `DetectionOutput::image_db_ready`로 알린다. 장면 판정 경로는 `is_ready`와 무관하게 `check_centroid_kernel` → `match_jacket`을 호출하므로, 비어 있는 인덱스는 `match_jacket`에서 `None`을 돌려줘야 한다.
-- `check_centroid_kernel`은 결과·선곡 화면 판정 전의 사전 게이트다. 판단할 근거(대표 분포)가 없으면 `true`를 돌려준다.
-- `match_jacket`은 가장 유사한 후보 하나를 돌려준다. `image_id`는 곡 ID 문자열이며, 파이프라인은 `similarity >= similarity_threshold()`일 때만 장면 판정에 쓴다.
+- `DetectionPipeline<J: JacketIndex>`가 자켓 ROI(BGRA)로 호출한다. 정적 디스패치이며 매 프레임 경로에 있으므로 구현은 할당을 최소화한다.
+- `is_ready`가 거짓이면 선곡 화면의 주기적 자켓 매칭(곡 갱신)을 건너뛰고 `DetectionOutput::image_db_ready`로 알린다. 장면 판정 경로는 `is_ready`와 무관하게 `match_jacket`을 호출하므로, 비어 있는 인덱스는 `match_jacket`에서 `None`을 돌려줘야 한다.
+- `match_jacket`은 가장 닮은 곡 하나를 돌려준다. 충분히 닮았는지는 구현이 판단하고, 아니면 `None`을 돌려준다. 파이프라인은 유사도를 두 선곡 화면 중 하나를 고를 때만 쓴다.
 - 기본 구현은 `overmax_engine::ImageIndexJacket` (`overmax_data`의 `ImageIndexDb` + `JacketMatcher`, DB 형식 불변).
 
 ---

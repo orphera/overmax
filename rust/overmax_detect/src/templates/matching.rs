@@ -96,103 +96,43 @@ pub fn detect_score(score: &ImageView) -> Option<u32> {
 
 /// Freestyle 결과창 모드 영역을 템플릿 매칭으로 판독합니다.
 pub fn detect_freestyle_mode(mode_img: &ImageView) -> Option<Mode> {
-    let w = mode_img.width;
-    let h = mode_img.height;
-    let region = mode_img.to_image_region();
-    let binary = overmax_cv::binarize_by_global_contrast(
-        &region.bgra,
-        w,
-        h,
-        overmax_cv::LumaMethod::Average,
-    )
-    .ok()?
-    .binary;
-    let fg_count = binary.iter().filter(|&&x| x == 1).count();
-    if fg_count < 20 {
-        return None;
-    }
-    let (target_w, target_h) = (50usize, 68usize);
-    let mut resized_binary = [0u8; 50 * 68];
-    overmax_cv::resize_binary_nearest_into(&binary, w, h, &mut resized_binary, target_w, target_h);
-
-    match_best_template(
-        &resized_binary,
-        target_w,
-        target_h,
-        super::result_mode::RESULT_MODE_TEMPLATES
-            .iter()
-            .map(|t| (t.width, t.height, t.mask, t.mode)),
-        0.75,
-        |_| 0,
-    )
+    let binary = binarize_by_contrast(mode_img)?;
+    let size = (mode_img.width, mode_img.height);
+    match_mask(&binary, size, &super::result_mode::RESULT_MODE_TEMPLATES, 0.75)
 }
 
 /// 결과 화면 전용 난이도 패널 영역을 템플릿 매칭으로 감지합니다.
 pub fn detect_result_difficulty(diff_img: &ImageView) -> Option<Difficulty> {
-    let w = diff_img.width;
-    let h = diff_img.height;
-    let region = diff_img.to_image_region();
-    let binary = overmax_cv::binarize_by_global_contrast(
-        &region.bgra,
-        w,
-        h,
-        overmax_cv::LumaMethod::Average,
-    )
-    .ok()?
-    .binary;
-    let fg_count = binary.iter().filter(|&&x| x == 1).count();
-    if fg_count < 10 {
-        return None;
-    }
-    let (target_w, target_h) = (90usize, 18usize);
-    let mut resized_binary = [0u8; 90 * 18];
-    overmax_cv::resize_binary_nearest_into(&binary, w, h, &mut resized_binary, target_w, target_h);
-
-    match_best_template(
-        &resized_binary,
-        target_w,
-        target_h,
-        super::result_diff::RESULT_DIFF_TEMPLATES
-            .iter()
-            .map(|t| (t.width, t.height, t.mask, t.diff)),
-        0.80,
-        |_| 0,
-    )
+    let binary = binarize_by_contrast(diff_img)?;
+    let size = (diff_img.width, diff_img.height);
+    match_mask(&binary, size, &super::result_diff::RESULT_DIFF_TEMPLATES, 0.80)
 }
 
-/// 오픈매치 결과 화면 전용 난이도 영역을 템플릿 매칭으로 감지합니다. (106x18 해상도 적용)
+/// 스크린샷 33장을 720p~4K로 읽으면 언제나 맞는 난이도가 가장 높고, 다른 난이도는 0.67 이하다
+const OPEN_DIFF_MIN: f32 = 0.70;
+
+/// 오픈매치 결과 화면 전용 난이도 영역을 템플릿 매칭으로 감지합니다.
+/// 배경이 비치는 자리라 주변 밝기를 기준으로 이진화한다.
 pub fn detect_openmatch_result_difficulty(diff_img: &ImageView) -> Option<Difficulty> {
-    let w = diff_img.width;
-    let h = diff_img.height;
-    let region = diff_img.to_image_region();
     let binary = overmax_cv::adaptive_threshold_bradley_roth(
-        &region.bgra,
-        w,
-        h,
+        &diff_img.to_image_region().bgra,
+        diff_img.width,
+        diff_img.height,
         overmax_cv::LumaMethod::Average,
         80,
         0.03,
     )
     .ok()?;
-    let (target_w, target_h) = (106usize, 18usize);
-    let mut resized_binary = [0u8; 106 * 18];
-    overmax_cv::resize_binary_nearest_into(&binary, w, h, &mut resized_binary, target_w, target_h);
+    let size = (diff_img.width, diff_img.height);
+    match_mask(&binary, size, &super::result_diff::RESULT_DIFF_OPEN_TEMPLATES, OPEN_DIFF_MIN)
+}
 
-    match_best_template(
-        &resized_binary,
-        target_w,
-        target_h,
-        super::result_diff::RESULT_DIFF_OPEN_TEMPLATES
-            .iter()
-            .map(|t| (t.width, t.height, t.mask, t.diff)),
-        0.80,
-        |val| match val {
-            Difficulty::NM => 15,
-            Difficulty::HD => 35,
-            Difficulty::MX => 0,
-            Difficulty::SC => 55,
-        },
-    )
+fn binarize_by_contrast(img: &ImageView) -> Option<Vec<u8>> {
+    let region = img.to_image_region();
+    let method = overmax_cv::LumaMethod::Average;
+    overmax_cv::binarize_by_global_contrast(&region.bgra, img.width, img.height, method)
+        .ok()
+        .map(|image| image.binary)
 }
 
 pub fn match_digits_template(
@@ -240,63 +180,49 @@ pub fn match_digits_template(
     Some(matched_str)
 }
 
-fn match_best_template<T: Copy + std::fmt::Display>(
-    resized_binary: &[u8],
-    target_w: usize,
-    target_h: usize,
-    templates: impl IntoIterator<Item = (usize, usize, &'static [u8], T)>,
+/// 이진화한 이미지를 템플릿 크기로 맞춰 가장 비슷한 것을 고른다. 점수는 같은 픽셀의 비율이다.
+fn match_mask<T: Copy + std::fmt::Display>(
+    binary: &[u8],
+    (width, height): (usize, usize),
+    templates: &[super::MaskTemplate<T>],
     min_score: f32,
-    safe_x_calc: impl Fn(T) -> usize,
 ) -> Option<T> {
-    let mut best_score = 0.0f32;
-    let mut best_val: Option<T> = None;
-    let mut max_candidate_score = 0.0f32;
-    let mut max_candidate_val: Option<T> = None;
-    let compare_total = target_w * target_h;
-    if compare_total == 0 {
+    // 글자가 없는 화면은 글자가 가는 템플릿(SC)과 90% 넘게 같다
+    if binary.iter().filter(|&&pixel| pixel == 1).count() < 20 {
         return None;
     }
-
-    for (w, h, mask, val) in templates {
-        if w != target_w || h != target_h || mask.len() < compare_total {
-            continue;
-        }
-        let safe_x = safe_x_calc(val);
-        let mut matches = 0usize;
-        for dy in 0..target_h {
-            let row_offset = dy * target_w;
-            for dx in 0..target_w {
-                let i = row_offset + dx;
-                if dx < safe_x || resized_binary[i] == mask[i] {
-                    matches += 1;
-                }
-            }
-        }
-        let score = matches as f32 / compare_total as f32;
-        if score > max_candidate_score {
-            max_candidate_score = score;
-            max_candidate_val = Some(val);
-        }
-        if score > min_score && score > best_score {
-            best_score = score;
-            best_val = Some(val);
-        }
+    let score = |t: &super::MaskTemplate<T>| {
+        let mut resized = vec![0u8; t.width * t.height];
+        overmax_cv::resize_binary_nearest_into(
+            binary, width, height, &mut resized, t.width, t.height,
+        );
+        let rows = resized.chunks_exact(t.width).zip(t.mask.chunks_exact(t.width));
+        let pixels = rows.flat_map(|(a, b)| a.iter().zip(b).skip(t.skip_left));
+        let same = pixels.filter(|(a, b)| a == b).count();
+        same as f32 / ((t.width - t.skip_left) * t.height) as f32
+    };
+    let (value, score) = templates
+        .iter()
+        .map(|t| (t.value, score(t)))
+        .reduce(|best, next| if next.1 > best.1 { next } else { best })?;
+    if score <= min_score {
+        debug_println!(
+            "      [detect] no result mode/diff: best \"{}\" {:.3} (needs {})",
+            value, score, min_score
+        );
+        return None;
     }
+    Some(value)
+}
 
-    if best_val.is_none() {
-        if let Some(cand) = max_candidate_val {
-            debug_println!(
-                "      [Debug Result Mode/Diff] Match failed (min_score: {}). Best candidate was '{}' with score {:.3}",
-                min_score, cand, max_candidate_score
-            );
-        } else {
-            debug_println!(
-                "      [Debug Result Mode/Diff] Match failed (min_score: {}). No candidates matched size",
-                min_score
-            );
-        }
-    }
-    best_val
+/// 점수에서 구한 rate (소수 둘째 자리 아래는 버린다). 유효 범위 밖이면 `None`.
+pub(crate) fn rate_from_score(score: u32) -> Option<f32> {
+    rate_from_hundredths(score / 100)
+}
+
+fn rate_from_hundredths(hundredths: u32) -> Option<f32> {
+    let rate = hundredths as f32 / 100.0;
+    (crate::play_state::MIN_VALID_RATE..=100.0).contains(&rate).then_some(rate)
 }
 
 fn parse_rate_text(text: &str) -> Option<f32> {
@@ -310,22 +236,26 @@ fn parse_rate_text(text: &str) -> Option<f32> {
             dot_seen = true;
         }
     }
-    let mut value = cleaned.parse::<f32>().ok()?;
-
-    if !dot_seen && value >= (crate::play_state::MIN_VALID_RATE * 100.0) {
-        value /= 100.0;
-    }
-
-    value = (value * 100.0).floor() / 100.0;
-
-    (crate::play_state::MIN_VALID_RATE..=100.0)
-        .contains(&value)
-        .then_some(value)
+    // 소수 둘째 자리까지를 정수로 읽는다. 소수점을 놓친 "9943"은 99.43이다.
+    let hundredths = match cleaned.split_once('.') {
+        Some((whole, fraction)) => {
+            let digits = fraction.chars().chain("00".chars()).take(2);
+            format!("{whole}{}", digits.collect::<String>()).parse().ok()?
+        }
+        None => match cleaned.parse().ok()? {
+            whole if whole <= 100 => whole * 100,
+            hundredths => hundredths,
+        },
+    };
+    rate_from_hundredths(hundredths)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{classify_rate_text, parse_rate_text, RateReading};
+    use super::{
+        classify_rate_text, match_mask, parse_rate_text, rate_from_hundredths, rate_from_score,
+        RateReading, OPEN_DIFF_MIN,
+    };
 
     #[test]
     fn classifies_zero_rate_separately_from_unreadable() {
@@ -345,9 +275,51 @@ mod tests {
         assert_eq!(parse_rate_text("101.0"), None);
         assert_eq!(parse_rate_text("9412%"), Some(94.12));
         assert_eq!(parse_rate_text("10000"), Some(100.0));
+        assert_eq!(parse_rate_text("100"), Some(100.0));
+        assert_eq!(parse_rate_text("99.4"), Some(99.4));
         assert_eq!(parse_rate_text("99.289%"), Some(99.28));
         assert_eq!(parse_rate_text("99.281"), Some(99.28));
         assert_eq!(parse_rate_text("99.280"), Some(99.28));
+    }
+
+    /// 글자가 흐려도 배경 열을 많이 빼는 난이도(SC)로 기울면 안 된다.
+    #[test]
+    fn a_worn_difficulty_is_still_itself() {
+        for t in &crate::templates::result_diff::RESULT_DIFF_OPEN_TEMPLATES {
+            // 다섯 줄마다 한 줄이 지워진 글자: 같은 픽셀이 80% 안팎
+            let mut worn = t.mask.to_vec();
+            for row in worn.chunks_exact_mut(t.width).skip(2).step_by(5) {
+                row.iter_mut().for_each(|pixel| *pixel ^= 1);
+            }
+            let templates = &crate::templates::result_diff::RESULT_DIFF_OPEN_TEMPLATES;
+            let size = (t.width, t.height);
+            assert_eq!(match_mask(&worn, size, templates, OPEN_DIFF_MIN), Some(t.value));
+        }
+    }
+
+    /// f32로 나누고 버리면 80.02가 80.01이 되는 값이 있다.
+    #[test]
+    fn every_rate_text_keeps_its_last_digit() {
+        for hundredths in 8000..=10000u32 {
+            let text = format!("{}.{:02}%", hundredths / 100, hundredths % 100);
+            let rate = parse_rate_text(&text).unwrap();
+            assert_eq!(format!("{rate:.2}%"), text);
+            assert_eq!(rate_from_score(hundredths * 100), Some(rate));
+            assert_eq!(rate_from_score(hundredths * 100 + 99), rate_from_hundredths(hundredths));
+        }
+        assert_eq!(rate_from_score(799_999), None);
+    }
+
+    #[test]
+    fn masks_match_their_declared_size() {
+        fn check<T>(templates: &[crate::templates::MaskTemplate<T>]) {
+            for t in templates {
+                assert_eq!(t.mask.len(), t.width * t.height);
+            }
+        }
+        check(&crate::templates::result_mode::RESULT_MODE_TEMPLATES);
+        check(&crate::templates::result_diff::RESULT_DIFF_TEMPLATES);
+        check(&crate::templates::result_diff::RESULT_DIFF_OPEN_TEMPLATES);
     }
 
     #[test]

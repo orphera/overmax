@@ -14,99 +14,56 @@ const BTN_MODE_MAX_DIST: f32 = 60.0;
 const DIFF_MIN_BRIGHTNESS: f32 = 45.0;
 const DIFF_CONFIDENT_MARGIN: f32 = 15.0;
 const RATE_DETECTION_INTERVAL_SEC: f64 = 0.20;
-const RATE_CHECKSUM_CHANGE_THRESHOLD: u64 = 50;
 
-#[derive(Clone, Copy, Debug, Eq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct RateInputChecksums {
     score: u64,
     badge: u64,
 }
 
-impl PartialEq for RateInputChecksums {
-    fn eq(&self, other: &Self) -> bool {
-        self.score.abs_diff(other.score) <= RATE_CHECKSUM_CHANGE_THRESHOLD
-            && self.badge.abs_diff(other.badge) <= RATE_CHECKSUM_CHANGE_THRESHOLD
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ModeDiffChecksums {
-    mode: u64,
-    diff: u64,
-}
-
-/// 화면 ROI 단위의 관측값과 체크섬을 묶어 관리하는 단일 캐시 단위
-#[derive(Clone, Debug, PartialEq)]
-pub struct RoiCache<Key, Checksum, Value> {
-    current_key: Option<Key>,
-    last_checksum: Option<Checksum>,
-    last_value: Option<Value>,
+/// rate 칸의 입력이 바뀌었을 때만 다시 읽기 위한 캐시
+#[derive(Default)]
+struct RateCache {
+    key: Option<RecordKey>,
+    checksums: Option<RateInputChecksums>,
+    record: Option<PatternRecord>,
     last_detect_ts: f64,
-    interval_sec: f64,
 }
 
-impl<Key: PartialEq + Clone, Checksum: PartialEq + Copy, Value: Clone>
-    RoiCache<Key, Checksum, Value>
-{
-    pub fn new(interval_sec: f64) -> Self {
-        Self {
-            current_key: None,
-            last_checksum: None,
-            last_value: None,
-            last_detect_ts: 0.0,
-            interval_sec,
+impl RateCache {
+    /// 패턴이 바뀌면 앞 패턴의 기록을 버린다 (잔류 원천 차단)
+    fn sync_key(&mut self, key: RecordKey) {
+        if self.key != Some(key) {
+            self.key = Some(key);
+            self.record = None;
+            self.checksums = None;
         }
     }
 
-    /// 현재 키(RecordKey 등)가 이전과 다르면 캐시를 즉시 비움 (잔류 원천 차단)
-    pub fn sync_key(&mut self, key: Option<Key>) {
-        if self.current_key != key {
-            self.current_key = key;
-            self.last_value = None;
-            self.last_checksum = None;
-        }
-    }
-
-    /// 체크섬이 변경되었거나 시간 쿨다운이 되었을 때만 계산 수행
-    pub fn get_or_detect<F>(
+    /// 입력이 바뀌었거나 아직 읽지 못했으면, 최소 간격을 두고 다시 읽는다.
+    fn get_or_detect(
         &mut self,
-        checksum: Option<Checksum>,
+        checksums: Option<RateInputChecksums>,
         now: f64,
-        detect_fn: F,
-    ) -> Option<Value>
-    where
-        F: FnOnce() -> Option<Value>,
-    {
-        let checksum_changed = checksum.is_none() || checksum != self.last_checksum;
-        let time_due = now - self.last_detect_ts >= self.interval_sec;
-
-        if (checksum_changed || self.last_value.is_none()) && time_due {
-            self.last_value = detect_fn();
-            self.last_checksum = checksum;
-            self.last_detect_ts = now;
+        detect: impl FnOnce() -> Option<PatternRecord>,
+    ) -> Option<PatternRecord> {
+        let changed = checksums.is_none() || checksums != self.checksums;
+        let due = now - self.last_detect_ts >= RATE_DETECTION_INTERVAL_SEC;
+        if (changed || self.record.is_none()) && due {
+            self.set(detect(), checksums, now);
         }
-
-        self.last_value.clone()
+        self.record
     }
 
-    /// 현재 캐시된 값 조회
-    pub fn get(&self) -> Option<&Value> {
-        self.last_value.as_ref()
-    }
-
-    /// 캐시 수동 설정
-    pub fn set(&mut self, value: Option<Value>, checksum: Option<Checksum>, now: f64) {
-        self.last_value = value;
-        self.last_checksum = checksum;
+    fn set(
+        &mut self,
+        record: Option<PatternRecord>,
+        checksums: Option<RateInputChecksums>,
+        now: f64,
+    ) {
+        self.record = record;
+        self.checksums = checksums;
         self.last_detect_ts = now;
-    }
-
-    /// 캐시 완전 초기화
-    pub fn clear(&mut self) {
-        self.current_key = None;
-        self.last_checksum = None;
-        self.last_value = None;
-        self.last_detect_ts = 0.0;
     }
 }
 
@@ -152,14 +109,12 @@ impl ResultModeDiffLatch {
 pub struct PlayStateDetector {
     history_size: usize,
     history: VecDeque<Option<RawPlayState>>,
-    mode_diff_cache: RoiCache<(), ModeDiffChecksums, (Option<Mode>, Option<Difficulty>, bool)>,
-    rate_cache: RoiCache<RecordKey, RateInputChecksums, PatternRecord>,
+    rate_cache: RateCache,
     result_mode_diff: ResultModeDiffLatch,
-    result_rate_window: VecDeque<f32>,
     last_emitted_event: Option<VerifiedPlayEvent>,
     /// 직전 프레임이 결과창이었는지 (결과창 → 선곡 복귀 시점 1회 감지용)
     was_result: bool,
-    /// 이번 프레임의 선곡 화면 rate 판독 실패 여부 (안정화 이력 제외용)
+    /// 이번 프레임의 rate 판독 실패 여부 (안정화 이력 제외용)
     rate_unread: bool,
 }
 
@@ -186,182 +141,34 @@ impl PlayStateDetector {
         Some(RateInputChecksums { score, badge })
     }
 
+    /// `None`은 읽기 실패다. 캐시에 남지 않아 다음 주기에 다시 판독하며,
+    /// 호출부는 이 프레임을 안정화 이력에서 제외한다 (기록 삭제 이벤트 방지).
     fn process_rate_detection(
         &mut self,
         frame: &CapturedFrame,
         rois: &RoiManager,
-        scene: overmax_core::SceneType,
-        is_result: bool,
         now: f64,
     ) -> Option<PatternRecord> {
         let checksums = Self::rate_input_checksums(frame, rois);
-        let is_song_select = matches!(
-            scene,
-            overmax_core::SceneType::Freestyle | overmax_core::SceneType::OpenMatch
-        );
-
-        if is_result {
-            if now - self.rate_cache.last_detect_ts >= RATE_DETECTION_INTERVAL_SEC {
-                let inputs_changed =
-                    checksums.is_none() || checksums != self.rate_cache.last_checksum;
-
-                if inputs_changed {
-                    let detected_score = rois.and_then_roi(frame, "score", templates::detect_score);
-                    let direct_rate =
-                        rois.and_then_roi(frame, "rate", |img| templates::detect_rate(img));
-
-                    let detected_rate = match (detected_score, direct_rate) {
-                        (Some(score_val), Some(rate_val)) => {
-                            let calc_rate = (score_val as f32 / 10000.0 * 100.0).floor() / 100.0;
-                            if (calc_rate - rate_val).abs() <= 0.02 {
-                                Some(calc_rate)
-                            } else {
-                                debug_println!(
-                                    "    [detect result] score/rate conflict: score_val={} (calc={:.2}%) vs rate={:.2}%. Prioritizing direct rate.",
-                                    score_val, calc_rate, rate_val
-                                );
-                                Some(rate_val)
-                            }
-                        }
-                        (Some(score_val), None) => {
-                            let calc_rate = (score_val as f32 / 10000.0 * 100.0).floor() / 100.0;
-                            (0.0..=100.0).contains(&calc_rate).then_some(calc_rate)
-                        }
-                        (None, Some(rate_val)) => Some(rate_val),
-                        (None, None) => None,
-                    };
-
-                    if let Some(r) = detected_rate {
-                        self.push_result_rate_sample(r);
-                        if let Some(median_r) = self.median_result_rate() {
-                            let is_max_combo = detect_max_combo_result(frame, rois);
-                            let record = PatternRecord::Played {
-                                rate: median_r,
-                                is_max_combo,
-                            };
-                            self.rate_cache.set(Some(record), checksums, now);
-                        }
-                    }
-                }
-            }
-            Some(
-                self.rate_cache
-                    .get()
-                    .copied()
-                    .unwrap_or(PatternRecord::Unplayed),
-            )
-        } else {
-            self.result_rate_window.clear();
-            // 반환 None = 읽기 실패. 캐시에 남지 않아 다음 주기에 다시 판독하며,
-            // 호출부는 이 프레임을 안정화 이력에서 제외한다 (기록 삭제 이벤트 방지).
-            self.rate_cache.get_or_detect(checksums, now, || {
-                let detected_score = rois.and_then_roi(frame, "score", templates::detect_score);
-                let rate_reading = rois
-                    .get_roi("rate")
-                    .and_then(|roi| roi.and_then(frame, |img| Some(templates::read_rate(img))))
-                    .unwrap_or(templates::RateReading::Unreadable);
-                let direct_rate = match rate_reading {
-                    templates::RateReading::Valid(value) => Some(value),
-                    _ => None,
-                };
-
-                let final_rate = match (detected_score, direct_rate) {
-                    (Some(score_val), Some(rate_val)) => {
-                        let calc_rate = (score_val as f32 / 10000.0 * 100.0).floor() / 100.0;
-                        if (calc_rate - rate_val).abs() <= 0.02 {
-                            Some(calc_rate)
-                        } else {
-                            debug_println!(
-                                "    [detect] score/rate conflict: score_val={} (calc={:.2}%) vs rate={:.2}%. Prioritizing direct rate.",
-                                score_val, calc_rate, rate_val
-                            );
-                            Some(rate_val)
-                        }
-                    }
-                    (Some(score_val), None) => {
-                        let calc_rate = (score_val as f32 / 10000.0 * 100.0).floor() / 100.0;
-                        (MIN_VALID_RATE..=100.0).contains(&calc_rate).then_some(calc_rate)
-                    }
-                    (None, Some(rate_val)) => Some(rate_val),
-                    (None, None) => None,
-                };
-
-                if let Some(rate) = final_rate {
-                    if is_song_select && (MIN_VALID_RATE..=100.0).contains(&rate) {
-                        debug_println!(
-                            "    [detect] rate detected. rate={:.2}%",
-                            rate
-                        );
-                        let is_max_combo = detect_max_combo(frame, rois);
-                        return Some(PatternRecord::Played {
-                            rate,
-                            is_max_combo,
-                        });
-                    }
-                }
+        self.rate_cache
+            .get_or_detect(checksums, now, || match read_rate(frame, rois) {
+                templates::RateReading::Valid(rate) => Some(PatternRecord::Played {
+                    rate,
+                    is_max_combo: detect_max_combo(frame, rois),
+                }),
                 // 선곡 화면은 기록 없는 패턴을 0.00%로 표시한다. 그 표시를 직접 읽었을 때만
                 // 미플레이로 확정하고, 그 외(읽기 실패·80% 미만 등)는 판단을 보류한다.
-                if !is_song_select || rate_reading == templates::RateReading::Zero {
-                    Some(PatternRecord::Unplayed)
-                } else {
-                    None
-                }
+                templates::RateReading::Zero => Some(PatternRecord::Unplayed),
+                templates::RateReading::Unreadable => None,
             })
-        }
-    }
-
-    fn push_result_rate_sample(&mut self, r: f32) {
-        self.result_rate_window.push_back(r);
-        if self.result_rate_window.len() > 7 {
-            self.result_rate_window.pop_front();
-        }
-    }
-
-    fn median_result_rate(&self) -> Option<f32> {
-        let mut sorted: Vec<f32> = self.result_rate_window.iter().cloned().collect();
-        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        sorted.get(sorted.len() / 2).copied()
-    }
-
-    fn mode_diff_checksums(frame: &CapturedFrame, rois: &RoiManager) -> Option<ModeDiffChecksums> {
-        let mode = rois
-            .get_roi("btn_mode")
-            .and_then(|roi| compute_pixel_checksum(frame, roi))?;
-
-        let mut diff: u64 = 0;
-        for d in Difficulty::ALL {
-            if let Some(roi) = rois.get_diff_panel_roi(d) {
-                if let Some(cs) = compute_pixel_checksum(frame, roi) {
-                    diff = diff.wrapping_add(cs);
-                }
-            }
-        }
-        Some(ModeDiffChecksums { mode, diff })
-    }
-
-    fn process_mode_diff_detection(
-        &mut self,
-        frame: &CapturedFrame,
-        rois: &RoiManager,
-        now: f64,
-    ) -> (Option<Mode>, Option<Difficulty>, bool) {
-        let checksums = Self::mode_diff_checksums(frame, rois);
-        let result = self.mode_diff_cache.get_or_detect(checksums, now, || {
-            let m = detect_button_mode(frame, rois);
-            let (d, conf) = detect_difficulty(frame, rois);
-            Some((m, d, conf))
-        });
-        result.unwrap_or((None, None, false))
     }
 
     pub fn new(history_size: usize) -> Self {
         Self {
             history_size: history_size.max(1),
             history: VecDeque::new(),
-            mode_diff_cache: RoiCache::new(0.0),
-            rate_cache: RoiCache::new(RATE_DETECTION_INTERVAL_SEC),
+            rate_cache: RateCache::default(),
             result_mode_diff: ResultModeDiffLatch::new(),
-            result_rate_window: VecDeque::new(),
             last_emitted_event: None,
             was_result: false,
             rate_unread: false,
@@ -369,33 +176,19 @@ impl PlayStateDetector {
     }
 
     pub fn reset(&mut self) {
-        self.clear_observations();
-        // 결과창 진입 시 복구용 래치(result_mode_diff)는 reset 시에도 보존합니다.
-        self.last_emitted_event = None;
+        *self = Self::new(self.history_size);
     }
 
     /// A gap in observations is not evidence of another completed play.
     /// Retain only event deduplication, never visual evidence or a stable context.
     pub fn suspend(&mut self) {
-        self.clear_observations();
-        self.result_mode_diff.clear();
-        self.last_emitted_event = self
+        let was_result = self.was_result;
+        let completed = self
             .last_emitted_event
             .filter(|event| event.is_result_screen);
-    }
-
-    fn clear_observations(&mut self) {
-        self.history.clear();
-        self.mode_diff_cache.clear();
-        self.rate_cache.clear();
-        self.result_rate_window.clear();
-    }
-
-    pub fn clear_detected_cache(&mut self) {
-        self.result_mode_diff.clear();
-        self.last_emitted_event = None;
-        self.rate_cache.clear();
-        self.result_rate_window.clear();
+        self.reset();
+        self.was_result = was_result;
+        self.last_emitted_event = completed;
     }
 
     #[cfg(test)]
@@ -404,13 +197,21 @@ impl PlayStateDetector {
         self.result_mode_diff.diff.update(Some(Difficulty::NM));
     }
 
-    /// Inject successful CV observations; history and event emission still run normally.
+    /// 이 프레임의 결과창을 읽은 것으로 해 둔다. 이력과 이벤트는 평소대로 처리된다.
     #[cfg(test)]
-    pub(crate) fn seed_result_observation_for_test(&mut self, rate: f32, is_max_combo: bool) {
-        self.seed_detected_cache_for_test();
+    pub(crate) fn seed_result_observation_for_test(
+        &mut self,
+        frame: &CapturedFrame,
+        rois: &RoiManager,
+        (song_id, mode, diff): RecordKey,
+        rate: f32,
+        is_max_combo: bool,
+    ) {
+        self.result_mode_diff.update_if_some(Some(mode), Some(diff));
+        self.rate_cache.sync_key((song_id, mode, diff));
         self.rate_cache.set(
             Some(PatternRecord::Played { rate, is_max_combo }),
-            None,
+            Self::rate_input_checksums(frame, rois),
             0.0,
         );
     }
@@ -460,10 +261,10 @@ impl PlayStateDetector {
     ) -> (GameSessionState, Option<VerifiedPlayEvent>) {
         let scene = rois.current_scene();
 
-        // 결과창 → 선곡 복귀 전환 시점에만 결과창 캐시/이벤트 래치를 비운다.
+        // 결과창을 벗어나는 시점에만 비운다.
         // (선곡 화면 프레임마다 비우면 이벤트가 매 프레임 재방출되고 rate 캐시가 무력화된다)
         if self.was_result && !scene.is_result() {
-            self.clear_detected_cache();
+            self.reset();
         }
         self.was_result = scene.is_result();
         self.rate_unread = false;
@@ -500,8 +301,8 @@ impl PlayStateDetector {
             (m, d, true)
         } else {
             self.result_mode_diff.clear();
-            let (m, d, conf) = self.process_mode_diff_detection(frame, rois, now);
-            (m, d, conf)
+            let (diff, confident) = detect_difficulty(frame, rois);
+            (detect_button_mode(frame, rois), diff, confident)
         };
 
         let sid = song_id?;
@@ -511,10 +312,7 @@ impl PlayStateDetector {
             return None;
         }
 
-        let pattern_key = (sid, m, d);
-        if !is_result {
-            self.rate_cache.sync_key(Some(pattern_key));
-        }
+        self.rate_cache.sync_key((sid, m, d));
 
         debug_println!(
             "    [detect] song_id={:?}, mode={:?}, diff={:?}, confident={}",
@@ -525,22 +323,16 @@ impl PlayStateDetector {
         );
 
         // 1-2. 점수 / Rate / MAX COMBO 판독
-        let record = self.process_rate_detection(frame, rois, scene, is_result, now);
+        let record = self.process_rate_detection(frame, rois, now);
         self.rate_unread = record.is_none();
         let record = record.unwrap_or(PatternRecord::Unplayed);
-        let rate = record.rate();
-        let rate_valid = !is_result || rate >= MIN_VALID_RATE;
 
         Some(PlayContext {
             song_id: sid,
             mode: m,
             diff: d,
-            rate: if rate_valid { rate } else { 0.0 },
-            is_max_combo: if rate_valid && rate > 0.0 {
-                record.is_max_combo()
-            } else {
-                false
-            },
+            rate: record.rate(),
+            is_max_combo: record.is_max_combo(),
         })
     }
 
@@ -648,6 +440,19 @@ impl PlayStateDetector {
     }
 }
 
+/// 점수에서 rate를 구하고, 점수를 읽지 못했을 때만 rate 표시를 읽는다.
+/// 점수는 글자가 크고 흐린 글자에 강한 매처로 읽어서 rate보다 덜 틀린다.
+fn read_rate(frame: &CapturedFrame, rois: &RoiManager) -> templates::RateReading {
+    if let Some(rate) = rois
+        .and_then_roi(frame, "score", templates::detect_score)
+        .and_then(templates::rate_from_score)
+    {
+        return templates::RateReading::Valid(rate);
+    }
+    rois.and_then_roi(frame, "rate", |img| Some(templates::read_rate(img)))
+        .unwrap_or(templates::RateReading::Unreadable)
+}
+
 pub fn detect_button_mode_from_roi(
     frame: &CapturedFrame,
     rois: &RoiManager,
@@ -710,91 +515,65 @@ pub fn detect_difficulty(frame: &CapturedFrame, rois: &RoiManager) -> (Option<Di
     )
 }
 
-// 선곡창 Perfect Play (100.0%) 뱃지 대표 해시
-const TEMPLATE_SELECT_PERFECT_PHASH: u64 = 0xdca6ef1001714f9e;
-const TEMPLATE_SELECT_PERFECT_DHASH: u64 = 0xe4a5a484b4551545;
-const TEMPLATE_SELECT_PERFECT_AHASH: u64 = 0x3ffdf4600cdcdcb8;
-
-// 선곡창 Max Combo 뱃지 대표 해시
-const TEMPLATE_SELECT_MC_PHASH: u64 = 0xc25a6a8e372b67c8;
-const TEMPLATE_SELECT_MC_DHASH: u64 = 0x4909a11e9266a98f;
-const TEMPLATE_SELECT_MC_AHASH: u64 = 0x15f4f0073effff03;
-
-// 결과창 Perfect Play (100.0%) 뱃지 대표 해시
-const TEMPLATE_RESULT_PERFECT_PHASH: u64 = 0xdea7c998117c851e;
-const TEMPLATE_RESULT_PERFECT_DHASH: u64 = 0xd455544439b5b5a5;
-const TEMPLATE_RESULT_PERFECT_AHASH: u64 = 0x3fbdf4e014ddd450;
-
-// 결과창 Max Combo 뱃지 대표 해시
-const TEMPLATE_RESULT_MC_PHASH: u64 = 0xda5a52d2123b2fe8;
-const TEMPLATE_RESULT_MC_DHASH: u64 = 0x2929137dd4ef210f;
-const TEMPLATE_RESULT_MC_AHASH: u64 = 0xd4fce007fffffc00;
-
-fn calculate_hash_score(
+/// MAX COMBO·PERFECT PLAY 뱃지의 대표 해시
+struct BadgeHashes {
     phash: u64,
     dhash: u64,
     ahash: u64,
-    t_phash: u64,
-    t_dhash: u64,
-    t_ahash: u64,
-) -> f32 {
-    let p_dist = (phash ^ t_phash).count_ones() as f32;
-    let d_dist = (dhash ^ t_dhash).count_ones() as f32;
-    let a_dist = (ahash ^ t_ahash).count_ones() as f32;
-    0.5 * p_dist + 0.3 * d_dist + 0.2 * a_dist
+}
+
+/// 선곡 화면의 뱃지 (PERFECT PLAY, MAX COMBO)
+const SELECT_BADGES: [BadgeHashes; 2] = [
+    BadgeHashes {
+        phash: 0xdca6ef1001714f9e,
+        dhash: 0xe4a5a484b4551545,
+        ahash: 0x3ffdf4600cdcdcb8,
+    },
+    BadgeHashes {
+        phash: 0xc25a6a8e372b67c8,
+        dhash: 0x4909a11e9266a98f,
+        ahash: 0x15f4f0073effff03,
+    },
+];
+
+/// 결과창의 뱃지 (PERFECT PLAY, MAX COMBO)
+const RESULT_BADGES: [BadgeHashes; 2] = [
+    BadgeHashes {
+        phash: 0xdea7c998117c851e,
+        dhash: 0xd455544439b5b5a5,
+        ahash: 0x3fbdf4e014ddd450,
+    },
+    BadgeHashes {
+        phash: 0xda5a52d2123b2fe8,
+        dhash: 0x2929137dd4ef210f,
+        ahash: 0xd4fce007fffffc00,
+    },
+];
+
+impl BadgeHashes {
+    fn distance(&self, (phash, dhash, ahash): (u64, u64, u64)) -> f32 {
+        let bits = |a: u64, b: u64| (a ^ b).count_ones() as f32;
+        0.5 * bits(phash, self.phash)
+            + 0.3 * bits(dhash, self.dhash)
+            + 0.2 * bits(ahash, self.ahash)
+    }
 }
 
 // 뱃지 해시 매칭 허용 임계치 (빈 배경 평균 거리는 29~35이며, 1px 보간 오차 시 12~14점이 발생하므로 20.0으로 통일)
 const BADGE_MATCH_THRESHOLD: f32 = 20.0;
 
 pub fn detect_max_combo(frame: &CapturedFrame, rois: &RoiManager) -> bool {
-    let hashes = rois.and_then_roi(frame, "max_combo_badge", |img| img.compute_hashes(4).ok());
-
-    let Some((phash, dhash, ahash)) = hashes else {
-        return false;
+    let badges = if rois.current_scene().is_result() {
+        &RESULT_BADGES
+    } else {
+        &SELECT_BADGES
     };
-    let score_perfect = calculate_hash_score(
-        phash,
-        dhash,
-        ahash,
-        TEMPLATE_SELECT_PERFECT_PHASH,
-        TEMPLATE_SELECT_PERFECT_DHASH,
-        TEMPLATE_SELECT_PERFECT_AHASH,
-    );
-    let score_mc = calculate_hash_score(
-        phash,
-        dhash,
-        ahash,
-        TEMPLATE_SELECT_MC_PHASH,
-        TEMPLATE_SELECT_MC_DHASH,
-        TEMPLATE_SELECT_MC_AHASH,
-    );
-    score_perfect <= BADGE_MATCH_THRESHOLD || score_mc <= BADGE_MATCH_THRESHOLD
-}
-
-pub fn detect_max_combo_result(frame: &CapturedFrame, rois: &RoiManager) -> bool {
-    let hashes = rois.and_then_roi(frame, "max_combo_badge", |img| img.compute_hashes(4).ok());
-
-    let Some((phash, dhash, ahash)) = hashes else {
-        return false;
-    };
-    let score_perfect = calculate_hash_score(
-        phash,
-        dhash,
-        ahash,
-        TEMPLATE_RESULT_PERFECT_PHASH,
-        TEMPLATE_RESULT_PERFECT_DHASH,
-        TEMPLATE_RESULT_PERFECT_AHASH,
-    );
-    let score_mc = calculate_hash_score(
-        phash,
-        dhash,
-        ahash,
-        TEMPLATE_RESULT_MC_PHASH,
-        TEMPLATE_RESULT_MC_DHASH,
-        TEMPLATE_RESULT_MC_AHASH,
-    );
-    score_perfect <= BADGE_MATCH_THRESHOLD || score_mc <= BADGE_MATCH_THRESHOLD
+    rois.and_then_roi(frame, "max_combo_badge", |img| img.compute_hashes(4).ok())
+        .is_some_and(|hashes| {
+            badges
+                .iter()
+                .any(|badge| badge.distance(hashes) <= BADGE_MATCH_THRESHOLD)
+        })
 }
 
 /// 선곡 화면(1080p)의 rate 영역에 실제 캡처의 `0.00%`(기록 없음) 표시를 붙인다.

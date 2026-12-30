@@ -192,7 +192,6 @@ fn publish_skips_equal_display_state_and_tracks_atomic_values() {
         target_epoch: 1,
         focus: FocusState::Focused,
         fullscreen: Some(true),
-        generation: 1,
         committed_at: Instant::now(),
     });
     native.state.scene = SceneType::Freestyle;

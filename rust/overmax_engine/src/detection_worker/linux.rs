@@ -680,7 +680,6 @@ mod tests {
             target_epoch: 1,
             focus: FocusState::Focused,
             fullscreen: Some(true),
-            generation: 7,
             committed_at: std::time::Instant::now(),
         };
 

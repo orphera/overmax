@@ -16,7 +16,6 @@ pub(super) struct Backend {
     pub(super) foreign_toplevels: Vec<ForeignToplevel>,
     pub(super) game_window_title: String,
     pub(super) presentation_observation: SharedPresentationObservation,
-    pub(super) presentation_generation: u64,
     pub(super) presentation_target: PresentationTarget,
     pub(super) next_toplevel_identity: u64,
     pub(super) presentation_focus: Option<bool>,
@@ -166,7 +165,6 @@ impl Backend {
                 foreign_toplevels: Vec::new(),
                 game_window_title,
                 presentation_observation,
-                presentation_generation: 0,
                 presentation_target: PresentationTarget::default(),
                 next_toplevel_identity: 0,
                 presentation_focus: None,
@@ -225,7 +223,6 @@ impl Backend {
         let target_epoch = self
             .presentation_target
             .observe(target.map(|value| value.0));
-        self.presentation_generation = self.presentation_generation.wrapping_add(1);
         let observation = target.map(|(_, activated, fullscreen)| PresentationObservation {
             target_epoch,
             focus: if activated {
@@ -234,7 +231,6 @@ impl Backend {
                 FocusState::Background
             },
             fullscreen,
-            generation: self.presentation_generation,
             committed_at: Instant::now(),
         });
         let changed = if let Ok(mut shared) = self.presentation_observation.lock() {

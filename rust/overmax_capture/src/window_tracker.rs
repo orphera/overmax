@@ -14,7 +14,6 @@ pub struct PresentationObservation {
     pub target_epoch: u64,
     pub focus: FocusState,
     pub fullscreen: Option<bool>,
-    pub generation: u64,
     pub committed_at: std::time::Instant,
 }
 

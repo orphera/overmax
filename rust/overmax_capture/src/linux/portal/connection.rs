@@ -369,7 +369,6 @@ mod tests {
                 FocusState::Background
             },
             fullscreen: Some(true),
-            generation: 1,
             committed_at: Instant::now(),
         }
     }

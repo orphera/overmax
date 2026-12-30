@@ -42,7 +42,7 @@ pub fn compute_image_hashes(
 ) -> Result<(u64, u64, u64), error::CvError> {
     image::validate_image(data, width, height, channels, "compute_image_hashes")?;
     let mut gray = image::to_gray(data, channels);
-    image::stretch_contrast(&mut gray, width, height);
+    image::stretch_contrast(&mut gray);
     let (phash, dhash, ahash) = image::compute_hashes(&gray, width, height);
     Ok((phash, dhash, ahash))
 }
@@ -150,8 +150,8 @@ pub fn binarize_by_global_contrast_with_luma(
 }
 
 pub use image::{
-    adaptive_threshold_bradley_roth, binarize_by_luminance, resize_binary_nearest_into,
-    stretch_contrast, to_gray, LumaMethod,
+    adaptive_threshold_bradley_roth, resize_binary_nearest_into, stretch_contrast, to_gray,
+    LumaMethod,
 };
 
 /// 4x4 그리드 × RGB 3채널 × 8-bin 히스토그램 (총 384바이트).

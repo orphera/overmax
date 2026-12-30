@@ -55,29 +55,12 @@ impl Bgr<u8> {
         }
     }
 
-    /// 24-bit BGR 헥스 값(예: 0x554F2D -> B:0x55, G:0x4F, R:0x2D)으로부터 Bgr<u8> 생성.
-    #[inline]
-    pub const fn from_bgr_hex(hex: u32) -> Self {
-        Self {
-            b: ((hex >> 16) & 0xFF) as u8,
-            g: ((hex >> 8) & 0xFF) as u8,
-            r: (hex & 0xFF) as u8,
-        }
-    }
-
     #[inline]
     pub fn write_to_bgra(self, slice: &mut [u8], alpha: u8) {
         slice[0] = self.b;
         slice[1] = self.g;
         slice[2] = self.r;
         slice[3] = alpha;
-    }
-
-    #[inline]
-    pub fn swap_rb_slice(slice: &mut [u8]) {
-        for chunk in slice.chunks_exact_mut(4) {
-            chunk.swap(0, 2);
-        }
     }
 
     #[inline]

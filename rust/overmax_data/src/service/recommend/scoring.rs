@@ -123,6 +123,8 @@ pub(crate) const MOMENTUM_CLIMB_RATING_DELTA: f64 = 3.0;
 pub(crate) const MOMENTUM_RECOVERY_RATING_DELTA: f64 = -6.0;
 /// 세션 모멘텀 추천 최대 보너스
 pub(crate) const MOMENTUM_MAX_BONUS: f64 = 4.0;
+/// 이보다 많이 낮은 층의 곡은 손풀기로 본다.
+const WARMUP_FLOOR_GAP: f64 = 2.5;
 /// 세션 만료 유효 윈도우 시간 (4시간)
 pub(crate) const SESSION_IDLE_TIMEOUT_HOURS: f64 = 4.0;
 
@@ -174,43 +176,25 @@ impl SessionTrend {
             })
             .collect();
 
-        if valid_plays.is_empty() {
-            return None;
-        }
-
-        // 세션 내 최고 레이팅(Peak Rating)
-        let peak_rating = valid_plays
+        // 손풀기는 층으로만 정한다. 같은 층을 못 친 것은 손풀기가 아니다.
+        let best = valid_plays
             .iter()
-            .map(|r| r.rating)
-            .fold(0.0f64, |acc, r| acc.max(r));
+            .max_by(|a, b| a.rating.total_cmp(&b.rating))?;
+        let is_warmup = |r: &SessionPlayInfo| best.floor - r.floor > WARMUP_FLOOR_GAP;
 
-        // 손풀기 곡 임계값: 최고 레이팅 대비 30.0점 미만 (약 2.5~3 Floor 차이)
-        const WARMUP_RATING_GAP: f64 = 30.0;
-        let is_warmup = |r: &SessionPlayInfo| peak_rating - r.rating > WARMUP_RATING_GAP;
-
-        // 주력 플레이들이 1개 이상 존재하면 손풀기 곡은 세션 평균 레이팅 계산에서 제외
-        let core_plays: Vec<&SessionPlayInfo> = valid_plays
+        // 손풀기 곡은 세션 평균에서 뺀다.
+        let core_ratings: Vec<f64> = valid_plays
             .iter()
-            .copied()
             .filter(|r| !is_warmup(r))
+            .map(|r| r.rating)
             .collect();
-
-        let target_plays = if !core_plays.is_empty() {
-            &core_plays
-        } else {
-            &valid_plays
-        };
-
-        let avg_rating =
-            target_plays.iter().map(|r| r.rating).sum::<f64>() / target_plays.len() as f64;
+        let avg_rating = core_ratings.iter().sum::<f64>() / core_ratings.len() as f64;
 
         let trend = if valid_plays.len() == 1 {
             Self::Steady
         } else if is_warmup(last_play) {
             // 직전 곡이 손풀기 곡일 때: 절대 rating 편차가 아닌 손풀기 곡에서의 정확도(Rate)로 판정
-            if last_play.rate >= 99.7 || last_play.is_max_combo {
-                Self::Steady // 손풀기 성과 양호 -> 컨디션 유지
-            } else if last_play.rate < 97.0 {
+            if last_play.rate < 97.0 && !last_play.is_max_combo {
                 Self::Recovery // 손풀기에서 삐끗함 -> 회복 필요
             } else {
                 Self::Steady
@@ -445,8 +429,6 @@ pub(crate) fn derive_recommended_level(
     };
 
     // 4. 세션 플레이 분석 및 손풀기 가드 & 점진적 블렌딩
-    const WARMUP_FLOOR_GAP: f64 = 2.5;
-
     // 앵커 대비 2.5 미만 차이의 주력 플레이들
     let core_session_plays: Vec<&&SessionPlayInfo> = same_diff_plays
         .iter()

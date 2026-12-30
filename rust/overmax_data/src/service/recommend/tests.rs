@@ -801,6 +801,35 @@ fn test_session_trend_various_patterns() {
     let state = SessionTrend::analyze_session(&steady, now);
     assert_eq!(state.as_ref().map(|s| s.trend), Some(SessionTrend::Steady));
 
+    // 12층을 99.9%로 두 번 친 뒤 같은 층을 못 치면, 얼마나 못 쳤든 저조다.
+    let play = |floor, rate, ago| SessionPlayInfo {
+        rating: calculate_performance_rating(floor, rate),
+        floor,
+        rate,
+        diff: Difficulty::SC,
+        is_max_combo: false,
+        updated_at: now - ago,
+    };
+    let trend_after = |floor, rate| {
+        let plays = [
+            play(floor, rate, 60),
+            play(12.0, 99.9, 600),
+            play(12.0, 99.9, 900),
+        ];
+        SessionTrend::analyze_session(&plays, now).map(|s| s.trend)
+    };
+    for rate in [98.0, 97.3, 97.0, 96.5, 90.0] {
+        assert_eq!(
+            trend_after(12.0, rate),
+            Some(SessionTrend::Recovery),
+            "{rate}"
+        );
+    }
+    assert_eq!(trend_after(12.0, 99.5), Some(SessionTrend::Steady));
+    // 낮은 층의 손풀기는 정확도로 본다.
+    assert_eq!(trend_after(9.0, 98.0), Some(SessionTrend::Steady));
+    assert_eq!(trend_after(9.0, 96.0), Some(SessionTrend::Recovery));
+
     let mc_climb = vec![
         SessionPlayInfo {
             rating: 162.0,

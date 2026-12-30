@@ -373,7 +373,28 @@ fn waits_for_a_request_that_arrives_in_pieces() {
 #[test]
 fn requests_from_web_pages_are_refused() {
     let server = Server::start(30193);
-    let evil = "GET /events HTTP/1.1\r\nHost: attacker.example.com\r\n\r\n";
-    assert!(server.request(evil).0.contains("403"));
+    let status = |host| {
+        server
+            .request(&format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n"))
+            .0
+    };
+    for host in [
+        "127.0.0.1",
+        "127.0.0.1:30193",
+        "LOCALHOST:1",
+        "[::1]",
+        "[::1]:30193",
+    ] {
+        assert!(status(host).contains("200"), "{host}");
+    }
+    for host in [
+        "",
+        "example.com",
+        "localhost.example.com",
+        "127.0.0.1.example.com:30193",
+        "[::1].example.com",
+    ] {
+        assert!(status(host).contains("403"), "{host}");
+    }
     assert!(server.request(&post("text/plain", "{}")).0.contains("415"));
 }

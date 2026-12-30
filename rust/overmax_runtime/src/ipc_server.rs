@@ -277,10 +277,7 @@ impl Server {
         let mut request = http::Request::read(&stream)?;
         let refuse =
             |status, why| http::respond_json(&stream, status, "", &json!({ "error": why }));
-        if !["127.0.0.1", "localhost", "[::1]"]
-            .iter()
-            .any(|host| request.host.starts_with(host))
-        {
+        if !request.is_for_this_pc() {
             return refuse("403 Forbidden", "invalid host");
         }
         match (request.method.as_str(), request.path.as_str()) {

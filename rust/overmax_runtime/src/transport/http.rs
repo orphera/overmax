@@ -21,7 +21,7 @@ pub fn bind(preferred: u16, band: RangeInclusive<u16>) -> Option<(TcpListener, u
 pub struct Request<'a> {
     pub method: String,
     pub path: String,
-    pub host: String,
+    host: String,
     pub content_type: String,
     pub content_length: usize,
     reader: BufReader<&'a TcpStream>,
@@ -64,6 +64,16 @@ impl<'a> Request<'a> {
                 _ => {}
             }
         }
+    }
+
+    /// A web page can point its own name at this PC, but it cannot change the name it sends.
+    pub fn is_for_this_pc(&self) -> bool {
+        let is_port = |port: &str| port.bytes().all(|b| b.is_ascii_digit());
+        let name = match self.host.rsplit_once(":") {
+            Some((name, port)) if is_port(port) => name,
+            _ => &self.host,
+        };
+        ["127.0.0.1", "localhost", "[::1]"].contains(&name)
     }
 
     pub fn body(&mut self) -> std::io::Result<String> {

@@ -282,7 +282,7 @@ impl NativeApp {
                 lite_mode: height == overlay_ui::LITE_BASE_HEIGHT,
                 is_snap_manual: snap_position == "manual",
                 record_manager: &self.record_manager,
-                session_initial_record: self.runtime.session_initial_record(),
+                session_initial_record: self.runtime.record_before_result(&self.session),
                 toast: self.toast.as_ref(),
             },
         );

@@ -32,6 +32,8 @@ pub struct DetectionOutput {
     pub confidence: f32,
     pub state: GameSessionState,
     pub event: Option<VerifiedPlayEvent>,
+    /// 화면을 잠시 못 본 것이다. 결과창을 떠났다는 뜻이 아니다.
+    pub suspended: bool,
     pub current_song_id: Option<i32>,
     pub image_db_ready: bool,
     pub jacket_status: JacketMatchStatus,
@@ -140,6 +142,11 @@ impl<J: JacketIndex> DetectionPipeline<J> {
         self.reset_tracking();
         self.play_state.suspend();
         self.recovering_from_suspension = true;
+    }
+
+    /// 멈춘 뒤로 아직 어떤 화면도 다시 알아보지 못했다.
+    pub fn is_suspended(&self) -> bool {
+        self.recovering_from_suspension
     }
 
     fn reset_tracking(&mut self) {
@@ -508,6 +515,7 @@ impl<J: JacketIndex> DetectionPipeline<J> {
             confidence: self.hysteresis.confidence,
             state,
             event,
+            suspended: self.is_suspended(),
             current_song_id: self.current_song_id,
             image_db_ready: self.jacket_index.is_ready(),
             jacket_status,

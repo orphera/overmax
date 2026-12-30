@@ -277,7 +277,9 @@ impl DetectionWorker {
 
     fn on_capture_fatal(&mut self, pipeline: &mut DetectionPipeline, error: String) {
         pipeline.suspend();
-        self.send_detection_output(self.detecting_output(Some(error.clone())));
+        self.send_detection_output(
+            self.detecting_output(pipeline.is_suspended(), Some(error.clone())),
+        );
         self.request_repaint();
         self.log(format!("[Detection] capture unavailable: {error}"));
     }

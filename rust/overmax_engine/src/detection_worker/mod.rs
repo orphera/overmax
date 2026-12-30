@@ -248,7 +248,7 @@ impl DetectionWorker {
     }
 
     /// `detecting()` output that closes stale verified state after a capture failure.
-    fn detecting_output(&self, capture_fatal: Option<String>) -> DetectionOutput {
+    fn detecting_output(&self, suspended: bool, capture_fatal: Option<String>) -> DetectionOutput {
         DetectionOutput {
             scene_detected: false,
             is_song_select: false,
@@ -257,6 +257,7 @@ impl DetectionWorker {
             confidence: 0.0,
             state: GameSessionState::detecting(),
             event: None,
+            suspended,
             current_song_id: None,
             image_db_ready: false,
             jacket_status: JacketMatchStatus::NotSongSelect,
@@ -296,7 +297,7 @@ impl DetectionWorker {
         if self.last_window_id.replace(window.window) != Some(window.window) {
             self.on_new_window(pipeline);
         }
-        self.on_window_found(window).then_some(window)
+        self.on_window_found(pipeline, window).then_some(window)
     }
 
     /// 최소화했다가 되돌린 창은 새 창이 아니다.
@@ -309,13 +310,13 @@ impl DetectionWorker {
         self.log("[Detection] game window found".into());
     }
 
-    fn on_window_found(&mut self, window: WindowSnapshot) -> bool {
+    fn on_window_found(&mut self, pipeline: &DetectionPipeline, window: WindowSnapshot) -> bool {
         let WindowSnapshot {
             rect, foreground, ..
         } = window;
         if !self.was_found {
             if !foreground {
-                self.send_detection_output(self.detecting_output(None));
+                self.send_detection_output(self.detecting_output(pipeline.is_suspended(), None));
             }
             self.request_repaint();
         }
@@ -343,7 +344,7 @@ impl DetectionWorker {
             return;
         }
         self.interrupted = true;
-        self.send_detection_output(self.detecting_output(None));
+        self.send_detection_output(self.detecting_output(pipeline.is_suspended(), None));
         self.request_repaint();
         self.log(format!("[Detection] {reason}; state reset"));
     }
@@ -709,7 +710,7 @@ mod tests {
         let (mut worker, _log_rx, _detection_rx) = test_worker();
         let window = snapshot(RECT);
         worker.window = Some(window);
-        let out = worker.detecting_output(Some("device removed".to_string()));
+        let out = worker.detecting_output(true, Some("device removed".to_string()));
 
         assert!(!out.scene_detected);
         assert!(!out.is_song_select);
@@ -774,9 +775,17 @@ mod tests {
             assert!(worker.on_window(&mut pipeline, seen).is_none());
         }
 
-        let sent: Vec<_> = detection_rx.try_iter().map(|out| out.game_rect).collect();
-        assert_eq!(sent, [Some(RECT), None]);
+        let sent: Vec<_> = detection_rx
+            .try_iter()
+            .map(|out| (out.game_rect, out.suspended))
+            .collect();
+        assert_eq!(sent, [(Some(RECT), true), (None, true)]);
         assert!(!worker.was_found);
+
+        // 다른 창은 잠시 못 본 화면이 아니다.
+        background.window += 1;
+        worker.on_window(&mut pipeline, Some(background));
+        assert!(!detection_rx.recv().unwrap().suspended);
     }
 
     #[test]

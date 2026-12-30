@@ -17,7 +17,7 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
   - 오버레이 스냅과 스크린 앵커 드래그 제어: 마우스 드래그 시 Win32 비클라이언트 메시지(`WM_NCLBUTTONDOWN`)나 비동기 뷰포트 델타를 쓰지 않고, 드래그 시작 시점의 스크린 절대 좌표와 창 위치를 앵커로 잡는 픽셀 완벽 스크린 앵커 드래그(`PlatformState::handle_screen_drag`)를 적용하여 1픽셀의 오차 없이 커서를 100% 추종하며 타이틀바 헤더 노출을 방지함. 구석 고정(Snap) 시에는 `try_lock()`으로 백그라운드 스레드와의 락 경합을 방지하고, 기하 구조 캐시(`prev_snap_geometry`)를 적용하여 좌표 변화가 없을 때는 `SetWindowPos` 호출을 생략(0회)함.
 - **데이터 및 저장소 경로 추상화**: `overmax_data::AppPaths` — V-Archive DB (JSON) 및 로컬 기록 DB (SQLite). Portable 모드(바이너리 상대 경로)와 Installed/MSIX 모드(`%LOCALAPPDATA%\Overmax\` / Linux `XDG_DATA_HOME/overmax`) 듀얼 경로 지원. Win32 `GetCurrentPackageFullName` 무비용 패키지 감지, `.portable` 마커/디렉터리 권한 기반 자동 모드 판별, 초기 번들 에셋 시딩 및 포터블 데이터 마이그레이션(`ensure_dirs_and_seed`) 지원.
 - **배포 및 패키징 (Desktop Bridge / MSIX)**: Windows Desktop Bridge(Centennial) 기반 `AppxManifest.xml.template` 및 규격 비주얼 에셋(`packaging/msix/Assets/`)과 자동화 스크립트(`scripts/package-msix.ps1`) 구축. `runFullTrust` 권한, Windows SDK `MakeAppx`/`SignTool` 연동, SemVer ➔ MSIX `Major.Minor.Build.0` 규격화(스토어 승인 정책에 따라 Revision=0 고정), Microsoft Store 등록 메타데이터 및 정책 대응 가이드(`docs/store/STORE_LISTING.md`, `docs/store/PRIVACY.md`) 완비 및 GitHub Actions CI 워크플로우(`ci.yml`) MSIX 아티팩트 빌드 연동.
-- **외부 연동 (로컬 IPC)**: `overmax_runtime::ipc_server` — std-only 최소 HTTP 서버(의존성 0) 기반 단일 loopback 포트에서 SSE 이벤트 푸시(`GET /events`)와 JSON-RPC 2.0 RPC(`POST /rpc`)를 동시 제공. 프로토콜 ID는 `overmax-ipc/1`이며 기본 OFF(`ipc.enabled=false`), 기본 포트 30110(허용 대역 30100~30199, 바인딩 실패 시 대역 내 순차 스캔 → 전부 실패하면 fail-closed 비활성). 실제 확정 포트는 `cache/ipc_endpoint.json`(원자적 교체)으로 노출.
+- **외부 연동 (로컬 IPC)**: `overmax_runtime::ipc_server` — std-only 최소 HTTP 서버(의존성 0) 기반 단일 loopback 포트에서 SSE 이벤트 푸시(`GET /events`)와 JSON-RPC 2.0 RPC(`POST /rpc`)를 동시 제공. 프로토콜 ID는 `overmax-ipc/1`이며 기본 OFF(`ipc.enabled=false`), 기본 포트 30110(허용 대역 30100~30199, 바인딩 실패 시 대역 내 순차 스캔 → 전부 실패하면 fail-closed 비활성). 실제 확정 포트는 `cache/ipc_endpoint.json`(원자적 교체)으로 노출하고, 꺼져 있거나 앱을 끝내면 `null`로 바꾼다. 끄거나 포트를 바꾸면 열린 연결도 닫는다. RPC 실패는 HTTP 200과 본문의 `error`로 답한다.
 
 
 ---
@@ -79,8 +79,8 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
    ├── Settings / Sync / Debug Windows (설정 변경, V-Archive 기록 동기화, 실시간 로그)
    ├── Channel Receiver (디텍션 결과 수신 및 UI 상태 반영)
    │      └── drain_detection_results() → overmax_runtime::hub::Runtime::on_detection()
-   │              ├─ SessionTracker(PB 판정) → commit_record (RecordCommit: Updated/Unchanged/Failed)
-   │              └─ RuntimeObserver: IpcObserver → try_send(bounded 64) → [transport::sse] → SSE 클라이언트별 writer fan-out
+   │              ├─ SessionTracker(결과창 이전 기록을 패턴마다 기억, PB 판정; 잠시 못 본 것(`suspended`)으로는 지우지 않음) → commit_record (RecordCommit: Updated/Unchanged/Failed)
+   │              └─ RuntimeObserver: IpcObserver → IpcPublisher → SSE 연결별 대기열(32개, try_send) → 연결별 writer 스레드
    ├── IPC Command Receiver (set_overlay_visibility 등 GUI 제어 명령 수신)
    └── IpcPublisher / IpcServerHandle (shutdown) / BoundPortSlot (런타임 상태)
             ▲
@@ -94,10 +94,10 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
         ├── ImageIndexDb: overmax_cv (Hash + 그리드 히스토그램 매칭 -> song_id 탐색)
         └── PlayStateDetector: (버튼 모드, 난이도, 맥스콤보 감지)
 
-[Inbound Transport Subsystem (`overmax_runtime::transport`)]
-   ├── [Loopback HTTP Manager Thread] ← std-only TCP 리스너 (30100~30199 대역), DNS Rebinding 가드, 엔드포인트 파일 동기화, 라우팅
-   ├── [SSE Hub Thread]              ← 도메인 이벤트 SSE 프레이밍 직렬화, 연결별 단조 seq 할당, 15초 하트비트
-   └── [SSE Client Threads]          ← 16개 한도, 논블로킹 fan-out, dead connection 자동 회수
+[IPC 서버 (`overmax_runtime::ipc_server`, HTTP·SSE는 `transport`)]
+   ├── [ipc-server Thread]           ← 설정을 따라 포트를 열고 닫음 (30100~30199 대역), 엔드포인트 파일, 접속 확인 (켜짐 50ms / 꺼짐 250ms)
+   ├── [ipc-request Threads]         ← 요청 하나마다: `Host` 이름 검사, 라우팅, RPC
+   └── [sse-writer Threads]          ← 연결마다 하나 (16개 한도): 연결별 seq, 15초 하트비트, 끊어진 연결은 30초 안에 회수
 
 [Outbound Gateway Subsystem (`overmax_data::gateway`)]
    ├── http_client: 앱 전체가 나눠 쓰는 reqwest 클라이언트 하나, 상태 코드 검사
@@ -178,7 +178,7 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
   - V-Archive API를 통한 플레이 데이터 패치/자동 갱신.
   - 로컬 DB에만 존재하는 갱신 후보 데이터를 스캔하여 V-Archive 웹서버에 일괄 등록/삭제 지원 (`SyncWindow`).
 - **실시간 신기록 및 간편 업로드 알림**: 플레이 중 감지된 Rate가 V-Archive 기존 기록보다 높을 경우, 오버레이 헤더 내 단독 업로드 버튼(⬆) 활성화 및 상태 표시 램프 기능 지원.
-- **V-Archive 자동 업로드 (`varchive.auto_upload`, 기본 OFF)**: 안정 확정된 기록이 V-Archive 기록보다 나을 때(Rate +0.01 이상 또는 MAX COMBO 신규 달성), 값이 `delay_sec`(0/3초) 동안 변하지 않으면 자동 업로드. 범위는 결과창만 / 선곡창+결과창 선택. 값 변화·안정 이탈 시 타이머 리셋, 결과창 이탈 시 대기 값 즉시 업로드, 선곡창 커서 이동 시 취소. 즉시 모드라도 결과창에서는 MAX COMBO 확정 시 바로, 미확정 시 최대 3초 대기. 대기 중에는 ⬆ 버튼이 아래에서 위로 차오른다 (`ui/auto_upload.rs`).
+- **V-Archive 자동 업로드 (`varchive.auto_upload`, 기본 OFF)**: 안정 확정된 기록이 V-Archive 기록보다 나을 때(Rate +0.01 이상 또는 MAX COMBO 신규 달성), 값이 `delay_sec`(0/3초) 동안 변하지 않으면 자동 업로드. 범위는 결과창만 / 선곡창+결과창 선택. 값 변화·안정 이탈 시 타이머 리셋, 결과창 이탈 시 대기 값 즉시 업로드, 선곡창 커서 이동 시 취소. 실패한 값은 그대로 있으면 다시 올리지 않고, 다른 곡에 다녀오면 다시 올린다. 즉시 모드라도 결과창에서는 MAX COMBO 확정 시 바로, 미확정 시 최대 3초 대기. 대기 중에는 ⬆ 버튼이 아래에서 위로 차오른다 (`overmax_runtime::auto_upload`).
 - **업로드 피드백 토스트 알림 (Toast Notification)**: ⬆ 버튼 클릭 및 자동 업로드를 통한 V-Archive 단독 패턴 기록 업로드 시, `곡명(길면 페이드 클립) 패턴 · 결과` 형식으로 완료 및 에러 피드백을 오버레이 내부의 Detail 영역(메타 정보 줄)에 3초 동안 일시적으로 보여주는 경량 토스트 시스템 지원.
 
 ---

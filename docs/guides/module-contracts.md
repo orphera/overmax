@@ -40,7 +40,7 @@ overmax_tools      개발 도구 (DJMAX 판독기·ROI로 스크린샷 크롭, �
 |:---|:---|:---|
 | `overmax_runtime::hub` | `Runtime`, `RuntimeUpdate`, `RuntimeObserver`, `RecordCommit` | 감지 출력 1건을 기록 저장과 관찰자로 분배 |
 | `overmax_runtime::ipc_observer` | `IpcObserver` | 허브 갱신을 IPC SSE 이벤트로 발행 ([IPC 프로토콜](ipc-protocol-guide.md)) |
-| `overmax_runtime::ipc_server`, `transport` | `spawn_ipc_manager` 등 | 로컬 IPC 서버 (SSE + JSON-RPC) |
+| `overmax_runtime::ipc_server` | `spawn_ipc_manager` 등 | 로컬 IPC 서버 (SSE + JSON-RPC) |
 | `overmax_runtime::derived` | `recommend_for_state` | 감지 상태에 대한 추천 목록 계산 |
 | `overmax_runtime::upload_plan` | `pattern_needs_upload`, `prepare_pattern_upload` | V-Archive 업로드 필요 판단·후보 생성 |
 | `overmax_runtime::varchive_jobs` | `spawn_scan`, `spawn_fetch`, `spawn_upload`, `UploadOutcome` | V-Archive 백그라운드 작업 |
@@ -77,7 +77,7 @@ pub trait RuntimeObserver: Send {
 
 - **읽기 전용**: 기록을 쓰거나 허브 상태를 바꾸지 않는다. 기록 저장은 허브의 고정 순서 단계(`SessionTracker` → `commit_record`)가 끝난 뒤 관찰자가 호출된다.
 - **순서 무관**: 다른 관찰자의 실행 순서에 의존하지 않는다.
-- **빠르게 반환**: 감지 출력마다 UI 루프에서 호출된다. 네트워크·디스크 I/O는 채널로 넘겨 별도 스레드에서 처리한다 (`IpcObserver`는 `try_send`만 한다).
+- **빠르게 반환**: 감지 출력마다 UI 루프에서 호출된다. 네트워크·디스크 I/O는 채널로 넘겨 별도 스레드에서 처리한다 (`IpcObserver`는 연결별 대기열에 `try_send`만 한다).
 - 보장되는 값: `is_pb`는 결과창 진입 시점 기록 기준, `event`는 저장 성공 여부와 무관하게 전달, `commit`은 `Updated` / `Unchanged` / `Failed(사유)`.
 
 ### 3.2 `GameGeometrySource` (Linux)

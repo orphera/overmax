@@ -1,7 +1,7 @@
 //! IPC 관찰자: 런타임 갱신을 SSE 이벤트와 IPC 상태 캐시로 내보낸다.
 
 use crate::hub::{RuntimeObserver, RuntimeUpdate};
-use crate::ipc_server::{update_latest_state, IpcEvent, IpcPublisher, SongMeta};
+use crate::ipc_server::{IpcEvent, IpcPublisher, SongMeta};
 use overmax_core::{Difficulty, GameSessionState, Mode};
 use overmax_data::VArchiveDB;
 
@@ -62,7 +62,7 @@ impl IpcObserver {
 impl RuntimeObserver for IpcObserver {
     fn on_update(&mut self, update: &RuntimeUpdate<'_>) {
         // Publish current scene status; the IPC cache retains only stable song context.
-        update_latest_state(update.state.clone());
+        self.publisher.update_state(update.state);
         self.publish_state_events(update.state, update.varchive_db);
 
         // play_verified는 DB 커밋 성공 여부와 무관하게 확정 이벤트로 통지

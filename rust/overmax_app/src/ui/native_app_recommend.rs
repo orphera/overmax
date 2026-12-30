@@ -35,10 +35,12 @@ impl NativeApp {
                 self.session = output.state.clone();
             }
 
-            match self
-                .runtime
-                .on_detection(&output.state, output.event.as_ref(), &self.varchive_db)
-            {
+            match self.runtime.on_detection(
+                &output.state,
+                output.event.as_ref(),
+                output.suspended,
+                &self.varchive_db,
+            ) {
                 Some((event, RecordCommit::Updated)) => {
                     debug_ui::push_log(
                         &self.debug_state.log_lines,
@@ -67,7 +69,7 @@ impl NativeApp {
         if changed {
             self.refresh_overlay_data();
             if let Ok(recs) = serde_json::to_value(&self.recommendations) {
-                crate::system::ipc_server::update_latest_recommendations(recs);
+                self.ipc_publisher.update_recommendations(recs);
             }
             self.log_overlay_state();
             ctx.request_repaint();

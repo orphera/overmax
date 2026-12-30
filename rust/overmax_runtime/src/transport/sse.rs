@@ -1,125 +1,90 @@
-//! Pure SSE (Server-Sent Events) Stream Hub and Framing Engine.
+//! Server-Sent Events connections.
 //!
-//! Manages SSE client connections, keep-alive heartbeats, frame serialization,
-//! and non-blocking fan-out broadcast with automatic cleanup of dead connections.
+//! Whoever publishes an event puts it straight into the queue of each connection.
+//! One thread per connection writes its queue out, so publishing never waits.
 
+use overmax_core::lock_or_recover;
+use serde_json::Value;
 use std::io::Write;
 use std::net::TcpStream;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 
-/// Maximum simultaneous SSE clients.
-pub const MAX_CLIENTS: usize = 16;
-/// Capacity of client per-connection event queue.
-pub const CLIENT_QUEUE_CAPACITY: usize = 32;
-/// SSE heartbeat interval in seconds.
-pub const HEARTBEAT_SECS: u64 = 15;
+const MAX_CLIENTS: usize = 16;
+/// A client that falls this many events behind is dropped.
+const QUEUE_LEN: usize = 32;
+const HEARTBEAT: Duration = Duration::from_secs(15);
 
-/// Formats a single Server-Sent Events frame.
-pub fn format_sse_frame(event_name: &str, data: &str) -> String {
-    format!("event: {event_name}\ndata: {data}\n\n")
+#[derive(Clone, Debug)]
+pub struct SseEvent {
+    pub name: &'static str,
+    pub payload: Value,
 }
 
-/// Runs the SSE broadcast hub loop with custom frame formatting.
-pub fn run_sse_hub_loop<T, F, S>(
-    msg_rx: Receiver<T>,
-    new_client_rx: Receiver<TcpStream>,
-    shutdown: Arc<AtomicBool>,
-    format_frame: F,
-    mut initial_state_provider: S,
-) where
-    T: Clone + Send + 'static,
-    F: Fn(&T, u64) -> String + Send + Sync + 'static,
-    S: FnMut() -> Option<T>,
-{
-    let format_frame = Arc::new(format_frame);
-    let mut clients: Vec<SyncSender<T>> = Vec::new();
-    let tick = Duration::from_millis(50);
+struct Client {
+    queue: SyncSender<SseEvent>,
+    /// Gone once the writer thread has ended.
+    writer: Weak<()>,
+}
 
-    loop {
-        if shutdown.load(Ordering::Relaxed) {
-            break;
+#[derive(Default)]
+pub struct SseClients(Mutex<Vec<Client>>);
+
+impl SseClients {
+    pub fn send(&self, event: &SseEvent) {
+        lock_or_recover(&self.0).retain(|c| c.queue.try_send(event.clone()).is_ok());
+    }
+
+    /// Adds a connection, or closes it when there are too many.
+    /// `first` is sent before any later event; `format` gets the event and its number.
+    pub fn add(
+        &self,
+        stream: TcpStream,
+        first: impl FnOnce() -> Option<SseEvent>,
+        format: impl Fn(&SseEvent, u64) -> String + Send + 'static,
+    ) {
+        let mut clients = lock_or_recover(&self.0);
+        clients.retain(|c| c.writer.strong_count() > 0);
+        if clients.len() >= MAX_CLIENTS {
+            return;
         }
-
-        // Accept new SSE streams
-        while let Ok(stream) = new_client_rx.try_recv() {
-            if clients.len() >= MAX_CLIENTS {
-                let _ = stream.shutdown(std::net::Shutdown::Both);
-                continue;
-            }
-
-            let (tx, rx) = sync_channel::<T>(CLIENT_QUEUE_CAPACITY);
-            if let Some(initial_msg) = initial_state_provider() {
-                let _ = tx.try_send(initial_msg);
-            }
-
-            clients.push(tx);
-
-            let formatter = format_frame.clone();
-            std::thread::Builder::new()
-                .name("sse-writer".into())
-                .spawn(move || client_writer_loop(rx, stream, formatter))
-                .ok();
+        let (queue, events) = sync_channel(QUEUE_LEN);
+        if let Some(event) = first() {
+            let _ = queue.try_send(event);
         }
+        let alive = Arc::new(());
+        clients.push(Client {
+            queue,
+            writer: Arc::downgrade(&alive),
+        });
+        let _ = std::thread::Builder::new()
+            .name("sse-writer".into())
+            .spawn(move || {
+                let _alive = alive;
+                let _ = write_events(stream, &events, format);
+            });
+    }
 
-        // Receive broadcast messages
-        match msg_rx.recv_timeout(tick) {
-            Ok(msg) => {
-                clients.retain(|client_tx| client_tx.try_send(msg.clone()).is_ok());
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => {
-                break;
-            }
-        }
+    pub fn close_all(&self) {
+        lock_or_recover(&self.0).clear();
     }
 }
 
-fn client_writer_loop<T, F>(rx: Receiver<T>, mut stream: TcpStream, formatter: Arc<F>)
-where
-    F: Fn(&T, u64) -> String,
-{
-    let mut seq: u64 = 0;
-    let mut last_heartbeat = Instant::now();
-
+fn write_events(
+    mut stream: TcpStream,
+    events: &Receiver<SseEvent>,
+    format: impl Fn(&SseEvent, u64) -> String,
+) -> std::io::Result<()> {
+    let mut seq = 0;
     loop {
-        match rx.recv_timeout(Duration::from_secs(1)) {
-            Ok(msg) => {
-                let frame = formatter(&msg, seq);
-                if stream.write_all(frame.as_bytes()).is_err() || stream.flush().is_err() {
-                    return;
-                }
+        match events.recv_timeout(HEARTBEAT) {
+            Ok(event) => {
+                stream.write_all(format(&event, seq).as_bytes())?;
                 seq += 1;
-                last_heartbeat = Instant::now();
             }
-            Err(RecvTimeoutError::Timeout) => {
-                if last_heartbeat.elapsed() >= Duration::from_secs(HEARTBEAT_SECS) {
-                    if stream.write_all(b": ping\n\n").is_err() || stream.flush().is_err() {
-                        return;
-                    }
-                    last_heartbeat = Instant::now();
-                }
-            }
-            Err(RecvTimeoutError::Disconnected) => {
-                let _ = stream.shutdown(std::net::Shutdown::Both);
-                return;
-            }
+            Err(RecvTimeoutError::Timeout) => stream.write_all(b": ping\n\n")?,
+            Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sse_framing_formats_spec_compliant_frame() {
-        let frame = format_sse_frame("SceneDetected", r#"{"scene":"SongSelect"}"#);
-        assert_eq!(
-            frame,
-            "event: SceneDetected\ndata: {\"scene\":\"SongSelect\"}\n\n"
-        );
     }
 }

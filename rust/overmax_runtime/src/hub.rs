@@ -8,8 +8,9 @@
 //! The commit chain runs first in a fixed order; observers then read the result and
 //! must not depend on each other's order.
 
-use overmax_core::{GameSessionState, RecordValue, VerifiedPlayEvent};
+use overmax_core::{GameSessionState, RecordKey, RecordValue, VerifiedPlayEvent};
 use overmax_data::{RecordManager, VArchiveDB};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Result of applying one detection output, handed to every observer.
@@ -29,38 +30,41 @@ pub trait RuntimeObserver: Send {
     fn on_update(&mut self, update: &RuntimeUpdate<'_>);
 }
 
-/// Commit chain step 1: tracks the result-screen session and judges PB.
+/// Commit chain step 1: remembers the records from before this result screen and judges PB.
 #[derive(Default)]
 struct SessionTracker {
-    initial_record: Option<RecordValue>,
+    /// 결과창에서 패턴마다 처음 봤을 때의 기록. 잘못 읽은 패턴이 섞여도 서로 상관없다.
+    before: HashMap<RecordKey, RecordValue>,
 }
 
 impl SessionTracker {
-    /// 결과창 진입 시 현재 패턴의 기존 기록을 한 번 저장하고, 결과창을 벗어나면 비운다.
-    fn observe(&mut self, state: &GameSessionState, record_manager: &RecordManager) {
-        if state.scene.is_result() {
-            if let Some(ctx_val) = &state.context {
-                if self.initial_record.is_none() {
-                    let song_id = ctx_val.song_id;
-                    let rate_map = record_manager.get_rate_map(&[song_id]);
-                    if let Some(&(r, mc)) = rate_map.get(&(song_id, ctx_val.mode, ctx_val.diff)) {
-                        self.initial_record = Some((r, mc));
-                    } else {
-                        self.initial_record = Some((0.0, false));
-                    }
-                }
+    /// 결과창을 벗어나면 비운다. 잠시 못 본 것(`suspended`)은 벗어난 것이 아니다.
+    fn observe(&mut self, state: &GameSessionState, suspended: bool, records: &RecordManager) {
+        if !state.scene.is_result() {
+            if !suspended {
+                self.before.clear();
             }
-        } else {
-            self.initial_record = None;
+            return;
+        }
+        if let Some(key) = record_key(state) {
+            self.before.entry(key).or_insert_with(|| {
+                let rates = records.get_rate_map(&[key.0]);
+                rates.get(&key).copied().unwrap_or((0.0, false))
+            });
         }
     }
 
-    /// PB 판정: 결과창 진입 시점의 기존 기록(initial_record) 대비 향상 여부.
-    /// 스냅샷이 없으면(진입 직후 첫 이벤트 등) 보수적으로 false.
+    /// 결과창에 들어올 때의 기록보다 올랐는지.
     fn is_pb(&self, event: &VerifiedPlayEvent) -> bool {
-        self.initial_record
-            .is_some_and(|(initial_rate, _)| event.rate > initial_rate)
+        self.before
+            .get(&event.record_key())
+            .is_some_and(|(rate, _)| event.rate > *rate)
     }
+}
+
+fn record_key(state: &GameSessionState) -> Option<RecordKey> {
+    let ctx = state.context.as_ref()?;
+    Some((ctx.song_id, ctx.mode, ctx.diff))
 }
 
 /// Outcome of storing one verified play.
@@ -103,19 +107,21 @@ impl Runtime {
         self
     }
 
-    /// Record of the current pattern captured on result-screen entry.
-    pub fn session_initial_record(&self) -> Option<RecordValue> {
-        self.session.initial_record
+    /// Record of the pattern in `state` from before this result screen.
+    pub fn record_before_result(&self, state: &GameSessionState) -> Option<RecordValue> {
+        self.session.before.get(&record_key(state)?).copied()
     }
 
     /// Applies one detection output. Returns the event with its storage outcome, if any.
+    /// `suspended`: the screen could not be seen for a moment, which is not leaving it.
     pub fn on_detection(
         &mut self,
         state: &GameSessionState,
         event: Option<&VerifiedPlayEvent>,
+        suspended: bool,
         varchive_db: &VArchiveDB,
     ) -> Option<(VerifiedPlayEvent, RecordCommit)> {
-        self.session.observe(state, &self.record_manager);
+        self.session.observe(state, suspended, &self.record_manager);
         let is_pb = event.is_some_and(|event| self.session.is_pb(event));
         let commit = event.map(|event| commit_record(&self.record_manager, event));
 
@@ -197,16 +203,49 @@ mod tests {
 
         let (state, event) = result_state(95.0);
         assert_eq!(
-            runtime.on_detection(&state, Some(&event), &songs),
+            runtime.on_detection(&state, Some(&event), false, &songs),
             Some((event, RecordCommit::Updated))
         );
-        assert_eq!(runtime.session_initial_record(), Some((90.0, false)));
+        assert_eq!(runtime.record_before_result(&state), Some((90.0, false)));
         // 같은 결과창에서 다시 들어온 이벤트도 진입 시점 기록(90%) 기준으로 PB다.
         assert_eq!(
-            runtime.on_detection(&state, Some(&event), &songs),
+            runtime.on_detection(&state, Some(&event), false, &songs),
             Some((event, RecordCommit::Unchanged))
         );
 
         assert_eq!(*seen.lock().unwrap(), vec![(true, true), (true, false)]);
+    }
+
+    #[test]
+    fn record_before_the_result_survives_a_pause_but_not_leaving() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = RecordDB::new(dir.path().join("record.db"), Some("765611"));
+        assert!(db.initialize());
+        let manager = Arc::new(RecordManager::new(Arc::new(db)));
+        for (diff, rate) in [(Difficulty::SC, 90.0), (Difficulty::HD, 99.0)] {
+            manager
+                .try_upsert(77, Mode::B4, diff, rate, false, false)
+                .unwrap();
+        }
+        let mut runtime = Runtime::new(manager);
+        let songs = VArchiveDB::new();
+        let (state, event) = result_state(95.0);
+        let away = GameSessionState::detecting();
+
+        // 첫 프레임에 난이도를 잘못 읽었다.
+        let mut misread = state.clone();
+        misread.is_stable = false;
+        misread.context.as_mut().unwrap().diff = Difficulty::HD;
+        runtime.on_detection(&misread, None, false, &songs);
+
+        runtime.on_detection(&state, Some(&event), false, &songs);
+        runtime.on_detection(&away, None, true, &songs);
+        runtime.on_detection(&state, None, false, &songs);
+        assert_eq!(runtime.record_before_result(&state), Some((90.0, false)));
+
+        // 플레이 화면을 알아보지 못해도 떠난 것은 안다.
+        runtime.on_detection(&away, None, false, &songs);
+        runtime.on_detection(&state, None, false, &songs);
+        assert_eq!(runtime.record_before_result(&state), Some((95.0, false)));
     }
 }

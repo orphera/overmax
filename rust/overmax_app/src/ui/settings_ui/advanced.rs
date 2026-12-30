@@ -171,7 +171,8 @@ fn export_diagnostics(ctx: &SettingsUiContext) {
     else {
         return;
     };
-    let (description, level) = match diagnostics::export(&ctx.paths, &dest) {
+    let debug_log = crate::ui::debug_ui::log_text(&ctx.log_lines);
+    let (description, level) = match diagnostics::export(&ctx.paths, &debug_log, &dest) {
         Ok(()) => (
             crate::t!("sys-diagnostics-export-success", path = dest.display()),
             rfd::MessageLevel::Info,

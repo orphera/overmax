@@ -104,7 +104,7 @@ pub struct SharedUiState {
 }
 
 pub struct SharedDebugState {
-    pub log_lines: Arc<Mutex<VecDeque<Arc<str>>>>,
+    pub log_lines: debug_ui::LogLines,
     pub paused: Arc<AtomicBool>,
     pub filters: Arc<Mutex<std::collections::HashMap<String, bool>>>,
 }

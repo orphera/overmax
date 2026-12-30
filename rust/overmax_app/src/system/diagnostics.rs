@@ -1,6 +1,6 @@
 //! 문제 제보용 진단 정보 zip 내보내기.
 //!
-//! 로그, 실행 환경, 사용자 설정을 하나의 zip으로 묶는다. 계정·경로처럼 플레이어를 특정할 수 있는
+//! 로그, 디버그 창의 줄, 실행 환경, 사용자 설정을 하나의 zip으로 묶는다. 계정·경로처럼 플레이어를 특정할 수 있는
 //! 값은 묶기 전에 가린다.
 
 use std::fs::{self, File};
@@ -19,8 +19,8 @@ pub fn default_file_name() -> String {
     format!("overmax-diagnostics-{}.zip", log_file::file_stamp())
 }
 
-/// `dest`에 진단 zip을 만든다.
-pub fn export(paths: &AppPaths, dest: &Path) -> io::Result<()> {
+/// `dest`에 진단 zip을 만든다. `debug_log`는 디버그 창에 지금 있는 줄이고, 파일로는 남지 않는다.
+pub fn export(paths: &AppPaths, debug_log: &str, dest: &Path) -> io::Result<()> {
     let masker = Masker::from_env();
     let mut zip = ZipWriter::new(File::create(dest)?);
     let mut add = |name: &str, text: &str| -> io::Result<()> {
@@ -29,6 +29,7 @@ pub fn export(paths: &AppPaths, dest: &Path) -> io::Result<()> {
     };
 
     add("system.txt", &system_info(paths))?;
+    add("debug-window.log", debug_log)?;
     if let Ok(raw) = fs::read_to_string(paths.settings_user_json()) {
         add("settings.user.json", &mask_settings(&raw))?;
     }
@@ -186,7 +187,8 @@ mod tests {
         fs::write(logs.join("overmax-20261127-000000.log"), "hello").expect("log");
 
         let dest = temp.path().join("out.zip");
-        export(&paths, &dest).expect("export");
+        let debug_log = "[Main] Steam 76561198000000001";
+        export(&paths, debug_log, &dest).expect("export");
 
         let mut archive = zip::ZipArchive::new(File::open(&dest).expect("open")).expect("zip");
         let mut names: Vec<String> = archive
@@ -197,6 +199,7 @@ mod tests {
         assert_eq!(
             names,
             [
+                "debug-window.log",
                 "logs/overmax-20261126-000000.log",
                 "logs/overmax-20261127-000000.log",
                 "settings.user.json",
@@ -209,5 +212,6 @@ mod tests {
         };
         assert!(read("logs/overmax-20261126-000000.log").starts_with("<읽지 못함"));
         assert_eq!(read("logs/overmax-20261127-000000.log"), "hello");
+        assert_eq!(read("debug-window.log"), "[Main] Steam <steamid>");
     }
 }

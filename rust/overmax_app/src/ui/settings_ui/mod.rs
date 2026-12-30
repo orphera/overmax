@@ -30,6 +30,7 @@ pub struct SettingsUiContext {
     pub fetch_tx: Sender<(String, String, i32)>,
     pub steam_users:
         Arc<Mutex<std::collections::HashMap<String, crate::system::steam_session::SteamUser>>>,
+    pub log_lines: crate::ui::debug_ui::LogLines,
     /// IPC 서버 실제 바인딩 포트 (None = 비활성)
     pub ipc_bound_port: crate::system::ipc_server::BoundPortSlot,
 }

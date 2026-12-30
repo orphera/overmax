@@ -508,14 +508,12 @@ impl DetectionWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::detection_worker::tests::snapshot;
+    use crate::detection_worker::tests::{snapshot, test_worker};
     use overmax_capture::{CaptureEngine, CaptureErrorAction};
     use overmax_capture::{FocusState, PresentationObservation};
     use overmax_data::ImageIndexDb;
-    use overmax_data::Settings;
     use overmax_frame::CapturedFrame;
     use overmax_frame::WindowRect;
-    use std::sync::mpsc;
     struct FailedCapture(CaptureErrorAction);
 
     impl CaptureEngine for FailedCapture {
@@ -641,20 +639,7 @@ mod tests {
 
     #[test]
     fn publishes_initial_non_foreground_window_once() {
-        let (log_tx, _log_rx) = mpsc::channel();
-        let (game_tx, _game_rx) = mpsc::channel();
-        let (detection_tx, detection_rx) = mpsc::channel();
-        let mut worker = DetectionWorker::new(
-            overmax_data::AppPaths::new_portable(""),
-            Settings::default(),
-            std::sync::Arc::new(std::sync::Mutex::new(serde_json::Value::Null)),
-            log_tx,
-            game_tx,
-            detection_tx,
-            None,
-            std::sync::Arc::new(std::sync::Mutex::new(None)),
-            Box::new(|| {}),
-        );
+        let (mut worker, _log_rx, detection_rx) = test_worker();
         let mut background = snapshot(WindowRect {
             left: 1920,
             top: 0,
@@ -692,20 +677,7 @@ mod tests {
 
     #[test]
     fn sends_detecting_once_per_capture_failure_streak() {
-        let (log_tx, _log_rx) = mpsc::channel();
-        let (game_tx, _game_rx) = mpsc::channel();
-        let (detection_tx, detection_rx) = mpsc::channel();
-        let mut worker = DetectionWorker::new(
-            overmax_data::AppPaths::new_portable(""),
-            Settings::default(),
-            std::sync::Arc::new(std::sync::Mutex::new(serde_json::Value::Null)),
-            log_tx,
-            game_tx,
-            detection_tx,
-            None,
-            std::sync::Arc::new(std::sync::Mutex::new(None)),
-            Box::new(|| {}),
-        );
+        let (mut worker, _log_rx, detection_rx) = test_worker();
         let mut pipeline = DetectionPipeline::new(ImageIndexDb::new("missing.db", 0.6));
 
         worker.on_capture_interrupted(&mut pipeline, "first");
@@ -723,20 +695,7 @@ mod tests {
 
     #[test]
     fn permanent_capture_error_stops_instead_of_reconnecting() {
-        let (log_tx, _log_rx) = mpsc::channel();
-        let (game_tx, _game_rx) = mpsc::channel();
-        let (detection_tx, detection_rx) = mpsc::channel();
-        let mut worker = DetectionWorker::new(
-            overmax_data::AppPaths::new_portable(""),
-            Settings::default(),
-            std::sync::Arc::new(std::sync::Mutex::new(serde_json::Value::Null)),
-            log_tx,
-            game_tx,
-            detection_tx,
-            None,
-            std::sync::Arc::new(std::sync::Mutex::new(None)),
-            Box::new(|| {}),
-        );
+        let (mut worker, _log_rx, detection_rx) = test_worker();
         let mut pipeline = DetectionPipeline::new(ImageIndexDb::new("missing.db", 0.6));
 
         let result = worker.handle_linux_capture_error(

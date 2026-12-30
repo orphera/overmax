@@ -242,34 +242,11 @@ impl DetectionWorker {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use overmax_data::Settings;
-    use std::sync::mpsc;
-    fn worker() -> (
-        DetectionWorker,
-        mpsc::Receiver<String>,
-        mpsc::Receiver<DetectionOutput>,
-    ) {
-        let (log_tx, log_rx) = mpsc::channel();
-        let (game_tx, _game_rx) = mpsc::channel();
-        let (detection_tx, detection_rx) = mpsc::channel();
-        let worker = DetectionWorker::new(
-            overmax_data::AppPaths::new_portable(""),
-            Settings::default(),
-            std::sync::Arc::new(std::sync::Mutex::new(serde_json::Value::Null)),
-            log_tx,
-            game_tx,
-            detection_tx,
-            None,
-            std::sync::Arc::new(std::sync::Mutex::new(None)),
-            Box::new(|| {}),
-        );
-        (worker, log_rx, detection_rx)
-    }
+    use crate::detection_worker::tests::test_worker;
 
     #[test]
     fn dxgi_failures_are_logged_once_per_change() {
-        let (mut worker, log_rx, _detection_rx) = worker();
+        let (mut worker, log_rx, _detection_rx) = test_worker();
         for failure in [None, Some("lost"), Some("lost"), Some("edge"), None, None] {
             worker.log_dxgi_failure_change(failure);
         }
@@ -281,7 +258,7 @@ mod tests {
 
     #[test]
     fn windows_window_missing_emits_detecting_output() {
-        let (mut worker, _log_rx, detection_rx) = worker();
+        let (mut worker, _log_rx, detection_rx) = test_worker();
         worker.was_found = true;
         worker.on_window_missing();
 

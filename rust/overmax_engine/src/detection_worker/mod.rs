@@ -73,8 +73,8 @@ pub fn spawn(
             runtime_telemetry,
             presentation_observation,
             repaint_callback,
-        )
-        .with_image_index_reload(image_index_reload_rx);
+            image_index_reload_rx,
+        );
         #[cfg(all(target_os = "linux", feature = "portal-capture"))]
         {
             worker.platform.portal = Some(portal);
@@ -140,7 +140,7 @@ struct DetectionWorker {
     presentation_observation: SharedPresentationObservation,
     capture_failure_active: bool,
     /// `image_index.db`가 백그라운드에서 갱신되었을 때 앱이 보내는 재로드 신호
-    image_index_reload_rx: Option<Receiver<()>>,
+    image_index_reload_rx: Receiver<()>,
 }
 
 impl DetectionWorker {
@@ -155,6 +155,7 @@ impl DetectionWorker {
         runtime_telemetry: Option<Arc<RuntimeTelemetry>>,
         presentation_observation: SharedPresentationObservation,
         repaint_callback: Box<dyn Fn() + Send + Sync + 'static>,
+        image_index_reload_rx: Receiver<()>,
     ) -> Self {
         let telemetry_log_path = paths.cache_dir().join("telemetry.log");
         let prev_log_path = paths.cache_dir().join("telemetry.prev.log");
@@ -191,13 +192,8 @@ impl DetectionWorker {
             platform: PlatformState::new(),
             presentation_observation,
             capture_failure_active: false,
-            image_index_reload_rx: None,
+            image_index_reload_rx,
         }
-    }
-
-    fn with_image_index_reload(mut self, rx: Receiver<()>) -> Self {
-        self.image_index_reload_rx = Some(rx);
-        self
     }
 
     fn run(&mut self) {
@@ -241,14 +237,7 @@ impl DetectionWorker {
     }
 
     fn reload_image_index_if_requested(&self, pipeline: &mut DetectionPipeline) {
-        let Some(rx) = &self.image_index_reload_rx else {
-            return;
-        };
-        let mut requested = false;
-        while rx.try_recv().is_ok() {
-            requested = true;
-        }
-        if requested {
+        if self.image_index_reload_rx.try_iter().count() > 0 {
             self.log("[Detection] image_index.db 갱신 감지: 인덱스 재로드".to_string());
             pipeline.replace_jacket_index(self.load_image_db().into());
         }
@@ -604,11 +593,33 @@ impl WindowQueryScheduler {
 
 #[cfg(test)]
 mod tests {
-    use super::{DetectionWorker, JacketMatchStatus, RepaintFingerprint};
+    use super::{DetectionOutput, DetectionWorker, JacketMatchStatus, RepaintFingerprint};
     use overmax_core::{Difficulty, GameSessionState, Mode, PlayContext, SceneType};
     use overmax_data::Settings;
     use overmax_frame::{WindowRect, WindowSnapshot};
     use std::sync::mpsc;
+
+    pub(super) fn test_worker() -> (
+        DetectionWorker,
+        mpsc::Receiver<String>,
+        mpsc::Receiver<DetectionOutput>,
+    ) {
+        let (log_tx, log_rx) = mpsc::channel();
+        let (detection_tx, detection_rx) = mpsc::channel();
+        let worker = DetectionWorker::new(
+            overmax_data::AppPaths::new_portable(""),
+            Settings::default(),
+            std::sync::Arc::new(std::sync::Mutex::new(serde_json::Value::Null)),
+            log_tx,
+            mpsc::channel().0,
+            detection_tx,
+            None,
+            std::sync::Arc::new(std::sync::Mutex::new(None)),
+            Box::new(|| {}),
+            mpsc::channel().1,
+        );
+        (worker, log_rx, detection_rx)
+    }
 
     pub(super) fn snapshot(rect: WindowRect) -> WindowSnapshot {
         WindowSnapshot {
@@ -671,20 +682,7 @@ mod tests {
 
     #[test]
     fn detecting_output_resets_session_context_and_propagates_fatal() {
-        let (log_tx, _log_rx) = mpsc::channel();
-        let (game_tx, _game_rx) = mpsc::channel();
-        let (detection_tx, _detection_rx) = mpsc::channel();
-        let worker = DetectionWorker::new(
-            overmax_data::AppPaths::new_portable(""),
-            Settings::default(),
-            std::sync::Arc::new(std::sync::Mutex::new(serde_json::Value::Null)),
-            log_tx,
-            game_tx,
-            detection_tx,
-            None,
-            std::sync::Arc::new(std::sync::Mutex::new(None)),
-            Box::new(|| {}),
-        );
+        let (worker, _log_rx, _detection_rx) = test_worker();
         let test_rect = WindowRect {
             left: 100,
             top: 200,

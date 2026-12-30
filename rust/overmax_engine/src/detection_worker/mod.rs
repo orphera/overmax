@@ -91,7 +91,6 @@ struct RepaintFingerprint {
     current_song_id: Option<i32>,
     is_song_select: bool,
     scene_detected: bool,
-    jacket_status: JacketMatchStatus,
     capture_fatal: Option<String>,
 }
 
@@ -104,7 +103,6 @@ impl From<&DetectionOutput> for RepaintFingerprint {
             current_song_id: output.current_song_id,
             is_song_select: output.is_song_select,
             scene_detected: output.scene_detected,
-            jacket_status: output.jacket_status.clone(),
             capture_fatal: output.capture_fatal.clone(),
         }
     }
@@ -405,7 +403,7 @@ impl DetectionWorker {
         self.log_verified_event(&out);
 
         let fingerprint = Some(RepaintFingerprint::from(&out));
-        let changed = self.last_fingerprint != fingerprint;
+        let changed = self.last_fingerprint != fingerprint || out.event.is_some();
         self.last_fingerprint = fingerprint;
         self.last_sleep_hint = out.sleep_hint;
         self.send_detection_output(out);
@@ -413,6 +411,7 @@ impl DetectionWorker {
             self.request_repaint();
         }
     }
+
     fn log_detection_summary(&mut self, out: &DetectionOutput) {
         if !out.is_song_select {
             self.log_detection_throttled(format!(
@@ -613,8 +612,7 @@ fn interruption(
 #[cfg(test)]
 mod tests {
     use super::{
-        interruption, DetectionOutput, DetectionPipeline, DetectionWorker, JacketMatchStatus,
-        RepaintFingerprint,
+        interruption, DetectionOutput, DetectionPipeline, DetectionWorker, RepaintFingerprint,
     };
     use overmax_core::{Difficulty, GameSessionState, Mode, PlayContext, SceneType};
     use overmax_frame::{WindowRect, WindowSnapshot};
@@ -681,7 +679,6 @@ mod tests {
             current_song_id: Some(1),
             is_song_select: true,
             scene_detected: true,
-            jacket_status: JacketMatchStatus::NotSongSelect,
             capture_fatal: None,
         };
         assert!(base == base.clone());

@@ -28,7 +28,7 @@ pub fn load_merged_settings_from_paths(paths: &SettingsPaths, defaults: Value) -
     merge_settings_layers(
         defaults,
         load_json_object(&paths.settings_json),
-        load_json_object(&paths.settings_user_json),
+        load_user_layer(&paths.settings_user_json),
     )
 }
 
@@ -58,11 +58,32 @@ pub fn merge_settings_layers(
 }
 
 fn load_json_object(path: &Path) -> Value {
-    let Ok(text) = fs::read_to_string(path) else {
-        return empty_object();
-    };
+    read_json_object(path).unwrap_or_else(|error| {
+        eprintln!("[Settings] {error}");
+        empty_object()
+    })
+}
 
-    serde_json::from_str(&text).unwrap_or_else(|_| empty_object())
+/// 읽지 못한 사용자 설정은 다음 저장이 덮어쓰지 않도록 `settings.user.json.bad`로 옮겨 둔다.
+fn load_user_layer(path: &Path) -> Value {
+    read_json_object(path).unwrap_or_else(|error| {
+        let moved = fs::rename(path, path.with_extension("json.bad"));
+        eprintln!("[Settings] {error}; moved to settings.user.json.bad: {moved:?}");
+        empty_object()
+    })
+}
+
+/// 없는 파일은 빈 설정이다. 편집기가 앞에 붙인 BOM은 떼고 읽는다.
+fn read_json_object(path: &Path) -> Result<Value, String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(empty_object()),
+        Err(e) => return Err(format!("cannot read {name}: {e}")),
+    };
+    serde_json::from_str::<Map<String, Value>>(text.trim_start_matches('\u{feff}'))
+        .map(Value::Object)
+        .map_err(|e| format!("cannot read {name}: {e}"))
 }
 
 fn merge_object_value(base: &mut Map<String, Value>, override_value: Value) {

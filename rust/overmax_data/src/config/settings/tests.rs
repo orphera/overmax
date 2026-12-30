@@ -1,6 +1,7 @@
 use super::{
-    diff_settings, load_base_settings, load_merged_settings, merge_settings_layers,
-    normalize_settings, AutoUploadScope, Settings, SettingsPaths,
+    diff_settings, load_base_settings, load_merged_settings, load_merged_settings_from_paths,
+    merge_settings_layers, normalize_settings, save_user_settings_to_path, AutoUploadScope,
+    Settings, SettingsPaths,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -196,5 +197,48 @@ fn test_normalize_settings_keeps_valid_language() {
         let mut settings = json!({"language": valid});
         normalize_settings(&mut settings);
         assert_eq!(settings["language"], json!(valid));
+    }
+}
+
+#[test]
+fn user_settings_with_a_bom_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = SettingsPaths::in_dir(dir.path());
+    fs::write(
+        &paths.settings_user_json,
+        "\u{feff}{\"overlay\":{\"scale\":1.25}}",
+    )
+    .unwrap();
+
+    let merged = load_merged_settings_from_paths(&paths, json!({"overlay":{"scale":1.0}}));
+
+    assert_eq!(merged["overlay"]["scale"], json!(1.25));
+    assert!(paths.settings_user_json.exists());
+}
+
+#[test]
+fn unreadable_user_settings_are_set_aside() {
+    for text in [
+        r#"{"varchive":{"user_map":{"1":{"v_id":"me"}},}}"#,
+        "[]",
+        "",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = SettingsPaths::in_dir(dir.path());
+        fs::write(&paths.settings_user_json, text).unwrap();
+        let defaults = json!({"overlay":{"scale":1.0}});
+
+        assert_eq!(
+            load_merged_settings_from_paths(&paths, defaults.clone()),
+            defaults
+        );
+        save_user_settings_to_path(
+            &paths.settings_user_json,
+            &json!({"overlay":{"scale":1.25}}),
+        )
+        .unwrap();
+
+        let kept = fs::read_to_string(dir.path().join("settings.user.json.bad")).unwrap();
+        assert_eq!(kept, text);
     }
 }

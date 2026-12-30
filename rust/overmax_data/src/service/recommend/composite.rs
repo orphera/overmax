@@ -9,7 +9,8 @@ use crate::gateway::recommend_provider::{parse_recommendations, ProviderEntry};
 use crate::service::record_manager::RecordManager;
 
 use super::local::LocalFloorRecommender;
-use super::types::{RecommendContext, RecommendEntry, RecommendResult, VaryDim};
+use super::strategy::{sort_classic, Player};
+use super::types::{RecommendContext, RecommendEntry, RecommendResult, RecommendStrategy, VaryDim};
 
 /// 외부 서버에서 받아 둔 추천 파일.
 pub struct ProviderCacheReader {
@@ -110,20 +111,40 @@ impl Recommender {
 
     /// 외부 추천이 있으면 그것을, 없으면 같은 층의 추천을 준다. 평균과 권장 레벨은 언제나 로컬에서 구한다.
     pub fn recommend(&self, ctx: &RecommendContext) -> RecommendResult {
-        let mut entries = self.external_entries(ctx);
-        if entries.is_empty() {
-            entries = self.local.recommend(ctx);
-        }
-        let footer = self.local.floor_summary(ctx);
-        RecommendResult {
-            entries,
-            avg_rate: footer.avg_rate,
-            has_record_count: footer.has_record_count,
-            total_count: footer.total_count,
-            recommended_level: footer.recommended_level,
-        }
-    }
+        let local = &self.local;
+        let mut candidates = local.same_floor(ctx);
+        let player =
+            (ctx.strategy == RecommendStrategy::Smart && !candidates.is_empty()).then(|| {
+                let find_floor = |id, mode, diff| local.find_pattern_floor(id, mode, diff);
+                Player::load(&local.rdb, find_floor, ctx.button_mode, ctx.target_rate)
+            });
 
+        let rates = candidates.iter().filter_map(|c| c.rate);
+        let rates: Vec<f64> = rates.filter(|rate| *rate > 0.0).collect();
+        let mut result = RecommendResult {
+            has_record_count: rates.len(),
+            total_count: candidates.len(),
+            recommended_level: player
+                .as_ref()
+                .and_then(|player| player.recommended_level(ctx.difficulty)),
+            ..RecommendResult::empty()
+        };
+        if !rates.is_empty() {
+            result.avg_rate = rates.iter().sum::<f64>() / rates.len() as f64;
+        }
+
+        result.entries = self.external_entries(ctx);
+        if result.entries.is_empty() {
+            local.retain_recommendable(ctx, &mut candidates);
+            match &player {
+                Some(player) => player.sort(&mut candidates),
+                None => sort_classic(&mut candidates),
+            }
+            candidates.truncate(ctx.max_results);
+            result.entries = candidates.into_iter().map(|c| c.into_entry()).collect();
+        }
+        result
+    }
     /// 받아 둔 추천에 곡과 기록을 붙인다. 곡 목록에 없는 곡은 뺀다.
     fn external_entries(&self, ctx: &RecommendContext) -> Vec<RecommendEntry> {
         let Some(provider) = &self.provider else {

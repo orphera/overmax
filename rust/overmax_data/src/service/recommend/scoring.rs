@@ -1,61 +1,17 @@
 use super::types::{RecommendReason, RecommendReasonKind};
 use overmax_core::Difficulty;
 
-/// 미플레이 신규 도전 추천 기본 최대 보너스
-pub(crate) const UNPLAYED_MAX_BONUS: f64 = 5.5;
 /// 추천 사유 뱃지 부여를 위한 최소 점수 임계값
 pub(crate) const REASON_THRESHOLD: f64 = 1.5;
 
-/// 미플레이 곡의 난이도 적합도와 세션 모멘텀을 기반으로 추천 점수를 산출한다.
-pub(crate) fn unplayed_challenge_score(
-    cand_floor: f64,
-    ref_floor: f64,
-    trend_state: Option<&SessionTrendState>,
-) -> f64 {
-    let delta = cand_floor - ref_floor;
-
-    let Some(state) = trend_state else {
-        // 세션 데이터가 없을 때: 현재 층과 가까울수록 높은 기본 점수 (최대 5.0)
-        let dist = delta.abs();
-        if dist <= 0.3 {
-            return (1.0 - (dist / 0.3)) * (UNPLAYED_MAX_BONUS - 0.5);
-        }
-        return 0.0;
-    };
-
-    match state.trend {
-        SessionTrend::Climbing => {
-            // 컨디션 쾌조: 동급(0.0) ~ 상위 난이도(+0.25) 도전에 최고 점수 (5.5점)
-            if (0.0..=0.35).contains(&delta) {
-                let center = 0.15;
-                let dist = (delta - center).abs();
-                (1.0 - (dist / 0.20)).max(0.0) * UNPLAYED_MAX_BONUS
-            } else {
-                0.0
-            }
-        }
-        SessionTrend::Steady => {
-            // 안정 순항: 현재 선곡 난이도와 일치하는(±0.15) 미플레이 곡에 5.0점
-            if delta.abs() <= 0.15 {
-                (1.0 - (delta.abs() / 0.15)) * (UNPLAYED_MAX_BONUS - 0.5)
-            } else {
-                0.0
-            }
-        }
-        SessionTrend::Recovery => {
-            // 컨디션 저조: 첫 도전인 미플레이 곡 특성을 감안하여 과도하게 낮추지 않고
-            // 살짝 부담 없는 난이도(-0.2 층 부근)에 4.5점 부여 (기성곡 손풀기 -0.3층보다 완만하게 적용)
-            if (-0.4..=0.0).contains(&delta) {
-                let center = -0.2;
-                let dist = (delta - center).abs();
-                (1.0 - (dist / 0.2)).max(0.0) * (UNPLAYED_MAX_BONUS - 1.0)
-            } else {
-                0.0
-            }
-        }
+/// 새 곡의 점수. 후보는 모두 같은 층이라 세션의 흐름만으로 정해진다.
+pub(crate) fn unplayed_score(trend: Option<SessionTrend>) -> f64 {
+    match trend {
+        None | Some(SessionTrend::Steady) => 5.0,
+        Some(SessionTrend::Climbing) => 1.375,
+        Some(SessionTrend::Recovery) => 0.0,
     }
 }
-
 /// 재도전 목표 정확도. 100.0(퍼펙트) 대신 현실적인 재도전 유인 지점으로 설정.
 pub(crate) const RETRY_TARGET_RATE: f64 = 99.5;
 /// 이 시간 이내에 플레이한 곡은 재도전 우선순위에서 사실상 제외(당일 반복 추천 억제).
@@ -273,91 +229,39 @@ impl SessionTrend {
     }
 }
 
-/// 직전 플레이 성과와 후보 곡의 Floor 및 Rate 관계를 평가하여 세션 모멘텀 가중치를 반환한다.
-pub(crate) fn session_flow_score(
-    cand_floor: f64,
-    cand_rate: Option<f64>,
-    ref_floor: f64,
-    trend_state: Option<&SessionTrendState>,
-) -> f64 {
-    let Some(state) = trend_state else {
-        return 0.0;
-    };
-
-    let delta = cand_floor - ref_floor;
-
-    // 1. 동일 Floor 내부 정렬 (floor_range: 0.0 또는 근접 층) -> 상대 Performance Rating 기반 정규화
-    if delta.abs() <= 0.05 {
-        if let Some(rate) = cand_rate {
-            let cand_rating = calculate_performance_rating(cand_floor, rate);
-            let rating_delta = cand_rating - state.avg_rating;
-
-            return match state.trend {
-                SessionTrend::Climbing => {
-                    // 컨디션 쾌조/상승: 내 평균 실력 대비 살짝 미달인 정복 대상 미숙달곡 (-12.0 ~ -1.5)
-                    if (-12.0..=-1.5).contains(&rating_delta) {
-                        let center = -6.0;
-                        let dist = (rating_delta - center).abs();
-                        (1.0 - (dist / 6.0)).max(0.0) * MOMENTUM_MAX_BONUS
-                    } else {
-                        0.0
-                    }
-                }
-                SessionTrend::Recovery => {
-                    // 컨디션 저조/손풀기: 내 실력으로 안정적으로 고득점을 낼 수 있는 검증된 안정곡 (+1.5 이상)
-                    if rating_delta >= 1.5 {
-                        let ratio = ((rating_delta - 1.5) / 8.0).clamp(0.0, 1.0);
-                        ratio * MOMENTUM_MAX_BONUS
-                    } else {
-                        0.0
-                    }
-                }
-                SessionTrend::Steady => {
-                    // 안정 순항: 평균 실력 부근 (±4.0 이내)
-                    if rating_delta.abs() <= 4.0 {
-                        (1.0 - (rating_delta.abs() / 4.0)) * (MOMENTUM_MAX_BONUS * 0.75)
-                    } else {
-                        0.0
-                    }
-                }
-            };
-        }
-        return match state.trend {
-            SessionTrend::Steady => MOMENTUM_MAX_BONUS * 0.5,
-            _ => 0.0,
-        };
-    }
-
-    // 2. 서로 다른 Floor 간 정렬 (floor_range > 0일 때의 모멘텀 가중치)
-    match state.trend {
+/// 후보 곡의 레이팅이 세션 평균과 얼마나 다른지로 세션 모멘텀 점수를 매긴다.
+pub(crate) fn session_flow_score(floor: f64, rate: f64, session: &SessionTrendState) -> f64 {
+    let rating_delta = calculate_performance_rating(floor, rate) - session.avg_rating;
+    match session.trend {
         SessionTrend::Climbing => {
-            if (0.0..=0.4).contains(&delta) && delta > 0.0 {
-                let center = 0.25;
-                let dist = (delta - center).abs();
-                (1.0 - (dist / 0.25)).max(0.0) * MOMENTUM_MAX_BONUS
-            } else {
-                0.0
-            }
-        }
-        SessionTrend::Steady => {
-            if delta.abs() <= 0.15 {
-                (1.0 - (delta.abs() / 0.15)) * (MOMENTUM_MAX_BONUS * 0.75)
+            // 컨디션 쾌조/상승: 내 평균 실력 대비 살짝 미달인 정복 대상 미숙달곡 (-12.0 ~ -1.5)
+            if (-12.0..=-1.5).contains(&rating_delta) {
+                let center = -6.0;
+                let dist = (rating_delta - center).abs();
+                (1.0 - (dist / 6.0)).max(0.0) * MOMENTUM_MAX_BONUS
             } else {
                 0.0
             }
         }
         SessionTrend::Recovery => {
-            if (-0.5..0.0).contains(&delta) {
-                let center = -0.3;
-                let dist = (delta - center).abs();
-                (1.0 - (dist / 0.3)).max(0.0) * MOMENTUM_MAX_BONUS
+            // 컨디션 저조/손풀기: 내 실력으로 안정적으로 고득점을 낼 수 있는 검증된 안정곡 (+1.5 이상)
+            if rating_delta >= 1.5 {
+                let ratio = ((rating_delta - 1.5) / 8.0).clamp(0.0, 1.0);
+                ratio * MOMENTUM_MAX_BONUS
+            } else {
+                0.0
+            }
+        }
+        SessionTrend::Steady => {
+            // 안정 순항: 평균 실력 부근 (±4.0 이내)
+            if rating_delta.abs() <= 4.0 {
+                (1.0 - (rating_delta.abs() / 4.0)) * (MOMENTUM_MAX_BONUS * 0.75)
             } else {
                 0.0
             }
         }
     }
 }
-
 /// Microsoft TrueSkill / TrueMatch 기반의 단일 난이도 계열 실력 정규분포 N(μ, σ²).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GaussianSkill {

@@ -5,14 +5,16 @@ use std::time::Duration;
 use overmax_core::{Difficulty, Mode};
 
 use crate::community::client::VArchiveDB;
+use crate::service::recommend::local::LocalFloorRecommender;
 use crate::service::recommend::scoring::{
     calculate_performance_rating, derive_recommend_reason, derive_recommended_level,
     derive_skill_profile, retry_priority, session_flow_score, top50_boundary_score, GaussianSkill,
     SessionPlayInfo, SessionTrend, SessionTrendState, SkillProfile,
 };
+use crate::service::recommend::strategy::now_unix;
 use crate::service::recommend::{
-    LocalFloorRecommender, ProviderCacheReader, RecommendContext, RecommendReasonKind,
-    RecommendResult, RecommendStrategy, Recommender, VaryDim,
+    ProviderCacheReader, RecommendContext, RecommendReasonKind, RecommendResult, RecommendStrategy,
+    Recommender, VaryDim,
 };
 use crate::service::record_manager::RecordManager;
 
@@ -21,9 +23,7 @@ fn ctx(song_id: i32) -> RecommendContext {
         song_id,
         button_mode: Mode::B4,
         difficulty: Difficulty::SC,
-        floor_range: 0.0,
         max_results: 6,
-        same_mode_only: true,
         v_id: None,
         strategy: RecommendStrategy::Smart,
         target_rate: 99.0,
@@ -150,21 +150,19 @@ fn test_smart_recommend_false_sorts_by_classic_rate_and_omits_reason() {
     db.upsert(3, Mode::B4, Difficulty::SC, 99.0, false, false);
 
     let rdb = Arc::new(RecordManager::new(Arc::new(db)));
-    let recommender = LocalFloorRecommender::new(Arc::new(vdb), rdb);
+    let recommender = Recommender::new(Arc::new(vdb), rdb);
 
     let ctx = RecommendContext {
         song_id: 1,
         button_mode: Mode::B4,
         difficulty: Difficulty::SC,
-        floor_range: 0.5,
         max_results: 10,
-        same_mode_only: true,
         v_id: None,
         strategy: RecommendStrategy::Classic,
         target_rate: 99.0,
     };
 
-    let entries = recommender.recommend(&ctx);
+    let entries = recommender.recommend(&ctx).entries;
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].song_id, 2);
     assert_eq!(entries[0].rate, Some(95.0));
@@ -413,33 +411,17 @@ fn test_top50_boundary_score_cases() {
 fn test_session_flow_score_and_timeout() {
     let now = 1_000_000i64;
 
-    let steady_state = SessionTrendState {
-        trend: SessionTrend::Steady,
-        avg_rating: 160.0,
+    // 13층 97.5%의 레이팅은 138.7, 98.5%는 156.0이다.
+    let flow = |rate, avg_rating, trend| {
+        let state = SessionTrendState { trend, avg_rating };
+        session_flow_score(13.0, rate, &state)
     };
-    let climbing_state = SessionTrendState {
-        trend: SessionTrend::Climbing,
-        avg_rating: 160.0,
-    };
-    let recovery_state = SessionTrendState {
-        trend: SessionTrend::Recovery,
-        avg_rating: 160.0,
-    };
-
-    assert_eq!(session_flow_score(13.0, None, 13.0, None), 0.0);
-
-    let s_steady_same = session_flow_score(13.0, None, 13.0, Some(&steady_state));
-    assert!((s_steady_same - 2.0).abs() < 1e-6);
-
-    let s_climb_up = session_flow_score(13.25, None, 13.0, Some(&climbing_state));
-    assert!((s_climb_up - 4.0).abs() < 1e-6);
-
-    let s_climb_down = session_flow_score(12.7, None, 13.0, Some(&climbing_state));
-    assert!((s_climb_down - 0.0).abs() < 1e-6);
-
-    let s_rec_down = session_flow_score(12.7, None, 13.0, Some(&recovery_state));
-    assert!((s_rec_down - 4.0).abs() < 1e-6);
-
+    assert_eq!(flow(98.5, 156.0, SessionTrend::Steady), 3.0);
+    assert_eq!(flow(98.5, 161.0, SessionTrend::Steady), 0.0);
+    assert_eq!(flow(98.5, 162.0, SessionTrend::Climbing), 4.0);
+    assert_eq!(flow(98.5, 156.0, SessionTrend::Climbing), 0.0);
+    assert_eq!(flow(98.5, 140.0, SessionTrend::Recovery), 4.0);
+    assert_eq!(flow(98.5, 156.0, SessionTrend::Recovery), 0.0);
     let expired_plays = vec![SessionPlayInfo {
         rating: 160.0,
         floor: 13.0,
@@ -656,9 +638,9 @@ fn test_score_scale_ranges_and_dominance() {
 
     let climbing_state = SessionTrendState {
         trend: SessionTrend::Climbing,
-        avg_rating: 160.0,
+        avg_rating: 162.0,
     };
-    let max_flow = session_flow_score(13.25, None, 13.0, Some(&climbing_state));
+    let max_flow = session_flow_score(13.0, 98.5, &climbing_state);
     assert!((max_flow - 4.0).abs() < 1e-6);
 
     assert!(
@@ -846,7 +828,7 @@ fn test_session_trend_various_patterns() {
 
 #[test]
 fn test_candidate_ranking_integration_multi_signal_hierarchy() {
-    let now = LocalFloorRecommender::now_unix();
+    let now = now_unix();
 
     let mut vdb = VArchiveDB::new();
     let make_song = |id: i32, name: &str, floor_str: Option<&str>, dlc: &str| {
@@ -879,23 +861,23 @@ fn test_candidate_ranking_integration_multi_signal_hierarchy() {
 
     vdb.songs = vec![
         serde_json::from_value(make_song(0, "Current Song", Some("13.0"), "RV")).unwrap(),
-        serde_json::from_value(make_song(1, "Combo (Top50+Flow)", Some("13.25"), "RV")).unwrap(),
+        serde_json::from_value(make_song(1, "Combo (Top50+Flow)", Some("13.0"), "RV")).unwrap(),
         serde_json::from_value(make_song(2, "Strong Retry", Some("13.0"), "RV")).unwrap(),
         serde_json::from_value(make_song(3, "Mid Retry", Some("13.0"), "RV")).unwrap(),
-        serde_json::from_value(make_song(4, "Pure Flow", Some("13.25"), "RV")).unwrap(),
+        serde_json::from_value(make_song(4, "Pure Flow", Some("13.0"), "RV")).unwrap(),
         serde_json::from_value(make_song(5, "Weak Signal", Some("13.0"), "RV")).unwrap(),
         serde_json::from_value(make_song(6, "Unplayed Regular", Some("13.0"), "RV")).unwrap(),
-        serde_json::from_value(make_song(7, "Unplayed New Target", Some("13.15"), "P1")).unwrap(),
+        serde_json::from_value(make_song(7, "Unplayed New Target", Some("13.0"), "P1")).unwrap(),
         serde_json::from_value(make_song(
             8,
             "Unowned DLC Song",
-            Some("13.15"),
+            Some("13.0"),
             "UNOWNED_COLLAB",
         ))
         .unwrap(),
-        serde_json::from_value(make_song(999, "Session Core 11", Some("11.0"), "RV")).unwrap(),
-        serde_json::from_value(make_song(998, "Session Core 10", Some("10.0"), "RV")).unwrap(),
-        serde_json::from_value(make_song(997, "Session Warmup 7", Some("7.0"), "RV")).unwrap(),
+        serde_json::from_value(make_song(999, "Session Core", Some("14.0"), "RV")).unwrap(),
+        serde_json::from_value(make_song(998, "Session Core", Some("14.0"), "RV")).unwrap(),
+        serde_json::from_value(make_song(997, "Session Warmup", Some("10.0"), "RV")).unwrap(),
     ];
     vdb.songs
         .extend((101..=149).map(|id| {
@@ -954,7 +936,7 @@ fn test_candidate_ranking_integration_multi_signal_hierarchy() {
 
     let session_events = [
         (999, "SC", 99.5, now - 300),
-        (998, "SC", 98.0, now - 600),
+        (998, "SC", 98.5, now - 600),
         (997, "SC", 99.8, now - 900),
     ];
     for (sid, diff, rate, ts) in session_events {
@@ -972,7 +954,7 @@ fn test_candidate_ranking_integration_multi_signal_hierarchy() {
         (2, 91.0, long_ago),
         (3, 95.0, long_ago),
         (4, 99.5, long_ago),
-        (5, 99.4, older),
+        (5, 100.0, older),
     ];
     for (sid, rate, ts) in records {
         conn.execute(
@@ -985,21 +967,19 @@ fn test_candidate_ranking_integration_multi_signal_hierarchy() {
 
     let rdb = Arc::new(RecordManager::new(Arc::new(db)));
     rdb.refresh();
-    let recommender = LocalFloorRecommender::new(Arc::new(vdb), rdb);
+    let recommender = Recommender::new(Arc::new(vdb), rdb);
 
     let ctx = RecommendContext {
         song_id: 0,
         button_mode: Mode::B4,
         difficulty: Difficulty::SC,
-        floor_range: 0.5,
         max_results: 10,
-        same_mode_only: true,
         v_id: None,
         strategy: RecommendStrategy::Smart,
         target_rate: 99.0,
     };
 
-    let entries = recommender.recommend(&ctx);
+    let entries = recommender.recommend(&ctx).entries;
 
     assert_eq!(
         entries.len(),
@@ -1007,43 +987,22 @@ fn test_candidate_ranking_integration_multi_signal_hierarchy() {
         "Total 7 candidates (Song 0 and unowned Song 8 excluded)"
     );
 
-    assert_eq!(entries[0].song_id, 1);
+    let order: Vec<_> = entries
+        .iter()
+        .map(|e| (e.song_id, e.reason.as_ref().map(|r| r.kind)))
+        .collect();
     assert_eq!(
-        entries[0].reason.as_ref().map(|r| r.kind),
-        Some(RecommendReasonKind::Top50Attack)
+        order,
+        [
+            (2, Some(RecommendReasonKind::Retry)),
+            (1, Some(RecommendReasonKind::Top50Attack)),
+            (3, Some(RecommendReasonKind::Retry)),
+            (4, Some(RecommendReasonKind::Climbing)),
+            (6, None),
+            (7, None),
+            (5, None),
+        ]
     );
-
-    assert_eq!(entries[1].song_id, 2);
-    assert_eq!(
-        entries[1].reason.as_ref().map(|r| r.kind),
-        Some(RecommendReasonKind::Retry)
-    );
-
-    assert_eq!(entries[2].song_id, 7);
-    assert_eq!(
-        entries[2].reason.as_ref().map(|r| r.kind),
-        Some(RecommendReasonKind::Unplayed)
-    );
-    assert_eq!(entries[2].rate, None);
-
-    assert_eq!(entries[3].song_id, 3);
-    assert_eq!(
-        entries[3].reason.as_ref().map(|r| r.kind),
-        Some(RecommendReasonKind::Retry)
-    );
-
-    assert_eq!(entries[4].song_id, 4);
-    assert_eq!(
-        entries[4].reason.as_ref().map(|r| r.kind),
-        Some(RecommendReasonKind::Climbing)
-    );
-
-    assert_eq!(entries[5].song_id, 6);
-    assert_eq!(entries[5].rate, None);
-    assert_eq!(entries[5].reason, None);
-
-    assert_eq!(entries[6].song_id, 5);
-    assert_eq!(entries[6].reason, None);
 }
 
 #[test]
@@ -1126,7 +1085,7 @@ fn test_8b_end_of_moonlight_scenario_gating_and_footer() {
         serde_json::from_value(make_8b_song(118, "Extreme Z4", "11.2", 11)).unwrap(),
         serde_json::from_value(make_8b_song(119, "FEAR", "11.1", 11)).unwrap(),
         serde_json::from_value(make_8b_song(156, "Ya! Party!", "12.2", 12)).unwrap(),
-        serde_json::from_value(make_8b_song(136, "NB RANGER", "12.1", 12)).unwrap(),
+        serde_json::from_value(make_8b_song(136, "NB RANGER", "12.2", 12)).unwrap(),
         serde_json::from_value(make_8b_song(10, "Easy Warmup", "5.0", 5)).unwrap(),
     ];
 
@@ -1180,21 +1139,19 @@ fn test_8b_end_of_moonlight_scenario_gating_and_footer() {
 
     let rdb = Arc::new(RecordManager::new(Arc::new(db)));
     rdb.refresh();
-    let recommender = LocalFloorRecommender::new(Arc::new(vdb), rdb);
+    let recommender = Recommender::new(Arc::new(vdb), rdb);
 
     // [검증 1]: 사용자가 고난도 곡 (Ya! Party! 8B SC 12.2) 위에 커서를 두고 추천을 조회할 때
     let ctx_high = RecommendContext {
         song_id: 156,
         button_mode: Mode::B8,
         difficulty: Difficulty::SC,
-        floor_range: 0.5,
         max_results: 10,
-        same_mode_only: true,
         v_id: None,
         strategy: RecommendStrategy::Smart,
         target_rate: 99.0,
     };
-    let high = recommender.recommend(&ctx_high);
+    let high = recommender.recommend(&ctx_high).entries;
     for entry in &high {
         if let Some(reason) = &entry.reason {
             assert_ne!(
@@ -1208,7 +1165,7 @@ fn test_8b_end_of_moonlight_scenario_gating_and_footer() {
     }
 
     // [검증 2]: Footer 추천 레벨은 커서 위치에 무관하게 SC 11 또는 SC 12로 일관되게 표시
-    let footer_high = recommender.floor_summary(&ctx_high);
+    let footer_high = recommender.recommend(&ctx_high);
     assert_eq!(
         footer_high.recommended_level,
         Some("SC 11".to_string()).or(Some("SC 12".to_string()))
@@ -1219,14 +1176,12 @@ fn test_8b_end_of_moonlight_scenario_gating_and_footer() {
         song_id: 10,
         button_mode: Mode::B8,
         difficulty: Difficulty::SC,
-        floor_range: 0.5,
         max_results: 10,
-        same_mode_only: true,
         v_id: None,
         strategy: RecommendStrategy::Smart,
         target_rate: 99.0,
     };
-    let footer_low = recommender.floor_summary(&ctx_low);
+    let footer_low = recommender.recommend(&ctx_low);
     assert_eq!(
         footer_low.recommended_level, footer_high.recommended_level,
         "Footer level MUST NOT change between low and high cursor selections!"
@@ -1286,21 +1241,19 @@ fn test_pad_patterns_maintain_consistent_footer_level_across_nm_hd_mx() {
 
     let rdb = Arc::new(RecordManager::new(Arc::new(db)));
     rdb.refresh();
-    let recommender = LocalFloorRecommender::new(Arc::new(vdb), rdb);
+    let recommender = Recommender::new(Arc::new(vdb), rdb);
 
     // 1. SC 커서 조회 -> "SC 12"
     let ctx_sc1 = RecommendContext {
         song_id: 1,
         button_mode: Mode::B4,
         difficulty: Difficulty::SC,
-        floor_range: 0.5,
         max_results: 6,
-        same_mode_only: true,
         v_id: None,
         strategy: RecommendStrategy::Smart,
         target_rate: 99.0,
     };
-    let footer_sc1 = recommender.floor_summary(&ctx_sc1);
+    let footer_sc1 = recommender.recommend(&ctx_sc1);
     assert_eq!(footer_sc1.recommended_level, Some("SC 12".to_string()));
 
     // 2. 패드 패턴 NM 조회 (Song 1 NM - 공식 레벨 4) -> Pad 추천 "13"
@@ -1308,42 +1261,36 @@ fn test_pad_patterns_maintain_consistent_footer_level_across_nm_hd_mx() {
         song_id: 1,
         button_mode: Mode::B4,
         difficulty: Difficulty::NM,
-        floor_range: 0.5,
         max_results: 6,
-        same_mode_only: true,
         v_id: None,
         strategy: RecommendStrategy::Smart,
         target_rate: 99.0,
     };
-    let footer_nm = recommender.floor_summary(&ctx_nm);
+    let footer_nm = recommender.recommend(&ctx_nm);
 
     // 3. 패드 패턴 HD 조회 (Song 2 HD - 비공식 floor 3.2 존재) -> Pad 추천 동일하게 "13" 유지!
     let ctx_hd = RecommendContext {
         song_id: 2,
         button_mode: Mode::B4,
         difficulty: Difficulty::HD,
-        floor_range: 0.5,
         max_results: 6,
-        same_mode_only: true,
         v_id: None,
         strategy: RecommendStrategy::Smart,
         target_rate: 99.0,
     };
-    let footer_hd = recommender.floor_summary(&ctx_hd);
+    let footer_hd = recommender.recommend(&ctx_hd);
 
     // 4. 패드 패턴 MX 조회 (Song 2 MX - 비공식 floor 5.1 존재) -> Pad 추천 동일하게 "13" 유지!
     let ctx_mx = RecommendContext {
         song_id: 2,
         button_mode: Mode::B4,
         difficulty: Difficulty::MX,
-        floor_range: 0.5,
         max_results: 6,
-        same_mode_only: true,
         v_id: None,
         strategy: RecommendStrategy::Smart,
         target_rate: 99.0,
     };
-    let footer_mx = recommender.floor_summary(&ctx_mx);
+    let footer_mx = recommender.recommend(&ctx_mx);
 
     // [핵심 검증]: NM, HD, MX 어느 패턴을 가리키든 Pad 추천 레벨은 100% 동일하게 일관성 유지!
     assert_eq!(
@@ -1438,19 +1385,17 @@ fn test_local_top50_fallback_when_varchive_unconnected() {
     assert!(summary.cutoff_rating > 110.0);
 
     // 2. LocalFloorRecommender: V-Archive 연동 및 당일 세션 플레이(play_events)가 0건이어도 즉시 추천 레벨 산출!
-    let recommender = LocalFloorRecommender::new(Arc::new(vdb), rdb);
+    let recommender = Recommender::new(Arc::new(vdb), rdb);
     let ctx = RecommendContext {
         song_id: 1,
         button_mode: Mode::B4,
         difficulty: Difficulty::SC,
-        floor_range: 0.5,
         max_results: 6,
-        same_mode_only: true,
         v_id: None,
         strategy: RecommendStrategy::Smart,
         target_rate: 99.0,
     };
-    let footer = recommender.floor_summary(&ctx);
+    let footer = recommender.recommend(&ctx);
     assert_eq!(
         footer.recommended_level,
         Some("SC 12".to_string()),

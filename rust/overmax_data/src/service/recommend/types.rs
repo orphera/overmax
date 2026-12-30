@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::community::client::Song;
-use crate::service::record_manager::RecordManager;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -116,9 +115,7 @@ pub struct RecommendContext {
     pub song_id: i32,
     pub button_mode: Mode,
     pub difficulty: Difficulty,
-    pub floor_range: f64,
     pub max_results: usize,
-    pub same_mode_only: bool,
     pub v_id: Option<String>,
     pub strategy: RecommendStrategy,
     pub target_rate: f64,
@@ -133,34 +130,6 @@ pub enum VaryDim {
     VId,
 }
 
-#[derive(Clone, Debug)]
-pub struct LocalRecommendFooter {
-    pub avg_rate: f64,
-    pub has_record_count: usize,
-    pub total_count: usize,
-    pub recommended_level: Option<String>,
-}
-
-impl LocalRecommendFooter {
-    pub fn empty() -> Self {
-        Self {
-            avg_rate: -1.0,
-            has_record_count: 0,
-            total_count: 0,
-            recommended_level: None,
-        }
-    }
-}
-
-pub(crate) struct CandidateSearchParams {
-    pub target_mode: Mode,
-    pub ref_floor: f64,
-    pub use_official: bool,
-    pub ref_diff_grp: &'static str,
-    pub floor_range: f64,
-    pub same_mode_only: bool,
-}
-
 pub(crate) struct RawCandidate<'a> {
     pub song_id: i32,
     pub song: &'a Song,
@@ -173,6 +142,7 @@ pub(crate) struct RawCandidate<'a> {
     pub is_max_combo: bool,
     pub updated_at: Option<i64>,
     pub varchive_rating: Option<f64>,
+    pub score: f64,
     pub reason: Option<RecommendReason>,
 }
 
@@ -197,32 +167,6 @@ impl<'a> RawCandidate<'a> {
             reason: self.reason,
         }
     }
-}
-
-pub(crate) struct StrategySortParams<'a, 'b, F>
-where
-    F: Fn(i32, Mode, Difficulty) -> f64,
-{
-    pub candidates: &'b mut Vec<RawCandidate<'a>>,
-    pub rdb: &'b RecordManager,
-    pub find_floor: F,
-    pub button_mode: Mode,
-    pub ref_floor: f64,
-    pub max_results: usize,
-    pub target_rate: f64,
-    pub now_unix: i64,
-}
-
-pub(crate) struct StrategyFooterParams<'a, F>
-where
-    F: Fn(i32, Mode, Difficulty) -> f64,
-{
-    pub rdb: &'a RecordManager,
-    pub find_floor: F,
-    pub button_mode: Mode,
-    pub current_diff: Difficulty,
-    pub target_rate: f64,
-    pub now_unix: i64,
 }
 
 #[cfg(test)]

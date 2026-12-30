@@ -136,8 +136,8 @@ pub(crate) struct SyncWorkerChannels {
     pub(crate) upload_res_tx: Sender<UploadResultMsg>,
     pub(crate) fetch_req_rx: Receiver<(String, String, i32)>,
     pub(crate) fetch_req_tx: Sender<(String, String, i32)>,
-    pub(crate) fetch_res_rx: Receiver<(String, i32, Result<(), String>)>,
-    pub(crate) fetch_res_tx: Sender<(String, i32, Result<(), String>)>,
+    pub(crate) fetch_res_rx: Receiver<(i32, Result<(), String>)>,
+    pub(crate) fetch_res_tx: Sender<(i32, Result<(), String>)>,
     pub(crate) delete_req_rx: Receiver<overmax_data::RecordKey>,
     pub(crate) delete_req_tx: Sender<overmax_data::RecordKey>,
 }

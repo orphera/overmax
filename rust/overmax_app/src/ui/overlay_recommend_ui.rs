@@ -185,6 +185,7 @@ fn draw_reason_badge(ui: &mut egui::Ui, reason: &overmax_data::RecommendReason, 
         overmax_data::RecommendReasonKind::Recovery => Color32::from_rgb(40, 190, 130), // 에메랄드
         overmax_data::RecommendReasonKind::Retry => Color32::from_rgb(255, 95, 95),     // 코랄레드
         overmax_data::RecommendReasonKind::Unplayed => Color32::from_rgb(30, 200, 160), // 민트/청록 (신규)
+        overmax_data::RecommendReasonKind::Provider => Color32::from_rgb(120, 130, 150), // 회색
     };
     ui.painter()
         .rect_filled(badge_rect, CornerRadius::same((3.0 * scale) as u8), color);
@@ -220,6 +221,7 @@ fn reason_tooltip(reason: &overmax_data::RecommendReason) -> String {
         overmax_data::RecommendReasonKind::Unplayed => {
             crate::t!("reco-reason-unplayed").to_string()
         }
+        overmax_data::RecommendReasonKind::Provider => reason.detail.clone(),
     }
 }
 

@@ -93,7 +93,7 @@ GET {endpoint}?song_id={id}&mode={mode}&diff={diff}&v_id={v_id}
 | `entries[].song_id` | number | **필수**. V-Archive 곡 ID. |
 | `entries[].mode` | string | **필수**. `"4B"`, `"5B"`, `"6B"`, `"8B"`. |
 | `entries[].diff` | string | **필수**. `"NM"`, `"HD"`, `"MX"`, `"SC"`. |
-| `entries[].reason` | string | 선택. 추천 사유 라벨 (예: `"인기곡"`, `"개인화 추천"`). |
+| `entries[].reason` | string | 선택. 추천 사유 라벨 (예: `"인기곡"`, `"개인화 추천"`). 화면에는 `EXT` 배지가 붙고, 배지에 마우스를 올리면 사유가 나옵니다. |
 | `entries[].score` | number | 선택. 추천 점수/우선순위 (0.0 ~ 1.0 권장). |
 
 ---

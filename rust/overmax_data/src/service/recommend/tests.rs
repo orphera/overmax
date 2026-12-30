@@ -84,7 +84,14 @@ fn external_recommendations_replace_the_local_list() {
     std::fs::write(dir.path().join("B4.json"), received).unwrap();
     let result = provided.recommend(&ctx(1));
     assert_eq!(result.entries[0].score, Some(98.5));
-    assert_eq!(result.entries[0].floor_name.as_deref(), Some("인기곡"));
+    let reason = result.entries[0].reason.as_ref().unwrap();
+    assert_eq!(reason.kind, RecommendReasonKind::Provider);
+    assert_eq!(reason.detail, "인기곡");
+    assert!(
+        result.entries[0].floor_name.is_some(),
+        "난이도 이름은 곡 목록의 것이다"
+    );
+    assert_eq!(result.entries[1].reason, None);
     assert_eq!(result.total_count, 3, "평균은 로컬에서 구한다");
     assert_eq!(names(result), ["Song 102", "One"], "모르는 곡은 빠진다");
     let expired = with_provider(Duration::ZERO);

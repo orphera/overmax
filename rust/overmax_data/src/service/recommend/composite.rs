@@ -10,7 +10,10 @@ use crate::service::record_manager::RecordManager;
 
 use super::local::LocalFloorRecommender;
 use super::strategy::{sort_classic, Player};
-use super::types::{RecommendContext, RecommendEntry, RecommendResult, RecommendStrategy, VaryDim};
+use super::types::{
+    RecommendContext, RecommendEntry, RecommendReason, RecommendReasonKind, RecommendResult,
+    RecommendStrategy, VaryDim,
+};
 
 /// 외부 서버에서 받아 둔 추천 파일.
 pub struct ProviderCacheReader {
@@ -170,11 +173,15 @@ impl Recommender {
                     floor: pattern.and_then(|p| {
                         LocalFloorRecommender::parse_floor_value(p.floor_name.as_ref())
                     }),
-                    floor_name: e.reason,
+                    floor_name: pattern.and_then(|p| p.floor_name.as_ref().map(|s| s.to_string())),
                     rate: record.map(|(rate, _)| f64::from(*rate)),
                     is_max_combo: record.is_some_and(|(_, is_max_combo)| *is_max_combo),
                     score: e.score,
-                    reason: None,
+                    reason: e.reason.map(|detail| RecommendReason {
+                        kind: RecommendReasonKind::Provider,
+                        detail,
+                        rank: None,
+                    }),
                 })
             })
             .collect();

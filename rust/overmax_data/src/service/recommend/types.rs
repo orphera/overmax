@@ -19,6 +19,8 @@ pub enum RecommendReasonKind {
     Retry,
     /// 미플레이 첫 클리어 도전 추천
     Unplayed,
+    /// 외부 서버가 준 추천. 사유는 detail에 서버가 적은 그대로 있다.
+    Provider,
 }
 
 impl RecommendReasonKind {
@@ -30,6 +32,7 @@ impl RecommendReasonKind {
             Self::Recovery => "REST",
             Self::Retry => "TRY",
             Self::Unplayed => "CLR",
+            Self::Provider => "EXT",
         }
     }
 }

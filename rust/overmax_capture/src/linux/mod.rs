@@ -9,6 +9,4 @@ mod window_tracker;
 
 pub use capture_engine::AdaptiveCaptureEngine;
 pub use geometry_source::{spawn_game_geometry_source, GameGeometry, SharedGameGeometry};
-pub use window_tracker::{
-    restore_foreground_by_title, FocusObservation, FocusSource, WindowTracker,
-};
+pub use window_tracker::{restore_foreground_by_title, WindowTracker};

@@ -55,8 +55,8 @@ pub use linux::portal::{
 };
 #[cfg(target_os = "linux")]
 pub use linux::{
-    restore_foreground_by_title, spawn_game_geometry_source, AdaptiveCaptureEngine,
-    FocusObservation, FocusSource, GameGeometry, SharedGameGeometry, WindowTracker,
+    restore_foreground_by_title, spawn_game_geometry_source, AdaptiveCaptureEngine, GameGeometry,
+    SharedGameGeometry, WindowTracker,
 };
 #[cfg(target_os = "windows")]
 pub use windows::{

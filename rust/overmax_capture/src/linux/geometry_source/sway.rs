@@ -153,20 +153,19 @@ fn parse_tree(title: &str, payload: &[u8]) -> Result<Option<ResolvedGeometry>, S
     let tree: Value =
         serde_json::from_slice(payload).map_err(|error| format!("invalid tree JSON: {error}"))?;
     let mut matches = Vec::new();
-    collect_matches(&tree, None, true, title, &mut matches);
-    if matches.len() != 1 {
-        return Ok(None);
-    }
-    let (visible, geometry) = matches.pop().expect("one match was checked");
-    Ok(visible.then_some(geometry).flatten())
+    collect_matches(&tree, None, title, &mut matches);
+    Ok(match matches.as_mut_slice() {
+        [geometry] => geometry.take(),
+        _ => None,
+    })
 }
 
+/// Collects every window titled `title`; a hidden or malformed one counts as `None`.
 fn collect_matches<'a>(
     node: &'a Value,
     inherited_output: Option<&'a str>,
-    ancestors_visible: bool,
     title: &str,
-    matches: &mut Vec<(bool, Option<ResolvedGeometry>)>,
+    matches: &mut Vec<Option<ResolvedGeometry>>,
 ) {
     let Some(node_type) = node.get("type").and_then(Value::as_str) else {
         return;
@@ -178,17 +177,11 @@ fn collect_matches<'a>(
     } else {
         inherited_output
     };
-    let visible = match node_type {
-        "output" => ancestors_visible && node.get("active").and_then(Value::as_bool) == Some(true),
-        "workspace" => {
-            ancestors_visible && node.get("visible").and_then(Value::as_bool) == Some(true)
-        }
-        _ => ancestors_visible && node.get("visible").and_then(Value::as_bool).unwrap_or(true),
-    };
-
     // Floating windows are `floating_con` nodes under a workspace's `floating_nodes`.
     if matches!(node_type, "con" | "floating_con") && matches_title(node, title) {
-        let geometry = output.and_then(|output| {
+        // Only windows carry `visible`; Sway already accounts for the workspace and output.
+        let visible = node.get("visible").and_then(Value::as_bool) == Some(true);
+        let geometry = output.filter(|_| visible).and_then(|output| {
             // `rect` is absolute and includes borders; `window_rect` is the client
             // area relative to the node.
             let rect = node.get("rect")?;
@@ -204,16 +197,13 @@ fn collect_matches<'a>(
                 rect,
             })
         });
-        matches.push((
-            visible && node.get("visible").and_then(Value::as_bool) == Some(true),
-            geometry,
-        ));
+        matches.push(geometry);
     }
 
     for key in ["nodes", "floating_nodes"] {
         if let Some(children) = node.get(key).and_then(Value::as_array) {
             for child in children {
-                collect_matches(child, output, visible, title, matches);
+                collect_matches(child, output, title, matches);
             }
         }
     }
@@ -237,16 +227,20 @@ fn json_i32(value: &Value) -> Option<i32> {
 mod tests {
     use super::{is_geometry_event, parse_tree, OUTPUT_EVENT, WINDOW_EVENT};
 
+    // Shape of the GET_TREE example in sway-ipc(7): workspaces have no `visible`.
     const TREE: &str = r#"{
         "type":"root",
         "nodes":[{
+            "type":"output",
+            "name":"__i3",
+            "nodes":[{"type":"workspace","name":"__i3_scratch","nodes":[]}]
+        },{
             "type":"output",
             "name":"DP-1",
             "active":true,
             "nodes":[{
                 "type":"workspace",
                 "name":"4",
-                "visible":true,
                 "nodes":[{
                     "type":"con",
                     "name":"DJMAX RESPECT V",
@@ -299,9 +293,9 @@ mod tests {
     }
 
     #[test]
-    fn requires_a_visible_output_and_valid_rectangle() {
-        let inactive = TREE.replace("\"active\":true", "\"active\":false");
-        assert!(parse_tree("DJMAX RESPECT V", inactive.as_bytes())
+    fn requires_a_named_output_and_valid_rectangle() {
+        let unnamed = TREE.replace("\"name\":\"DP-1\"", "\"name\":\"\"");
+        assert!(parse_tree("DJMAX RESPECT V", unnamed.as_bytes())
             .unwrap()
             .is_none());
         let invalid_rect = TREE.replace("\"width\":1280", "\"width\":0");

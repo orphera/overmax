@@ -6,32 +6,26 @@ macro_rules! debug_println {
     };
 }
 
-mod atlas_layout;
-#[cfg(test)]
-mod atlas_layout_tests;
-mod atlas_translator;
 mod detection_pipeline;
 mod hysteresis;
 mod jacket_index;
 mod play_state;
+mod regions;
 mod roi;
-mod roi_config;
 mod telemetry;
 pub mod templates;
 
-pub use atlas_layout::{
-    atlas_layout_for_side, build_virtual_atlas, build_virtual_atlas_for_side,
-    result_panel_right_dx, AtlasSlot, ATLAS_HEIGHT, ATLAS_SLOTS, ATLAS_SLOT_COUNT, ATLAS_WIDTH,
-};
-pub use atlas_translator::AtlasTranslator;
 pub use detection_pipeline::{
     detect_freestyle_result_colorbar_match, detect_static_scene, DetectionOutput,
     DetectionPipeline, JacketMatchStatus, SleepHint,
 };
 pub use jacket_index::{JacketHit, JacketIndex};
 pub use play_state::{detect_button_mode, detect_difficulty, detect_max_combo, MIN_VALID_RATE};
+pub use regions::{
+    atlas_layout_for_side, build_virtual_atlas, build_virtual_atlas_for_side, ATLAS_HEIGHT,
+    ATLAS_WIDTH,
+};
 pub use roi::RoiManager;
-pub use roi_config::{GlobalRoiConfig, SceneRoiConfig};
 pub use telemetry::{
     current_timestamp_str, format_duration_us, DetectionDeliveryTelemetry, PipelineStatsCollector,
     PipelineTelemetrySnapshot, RuntimeTelemetry, TimingAggregator,

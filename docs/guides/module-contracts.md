@@ -51,8 +51,8 @@ overmax_tools      개발 도구 (DJMAX 판독기·ROI로 스크린샷 크롭, �
 | `overmax_groundtruth` | `parse_line`, `parse_jsonl`, `resolve`, `Label`, `LabelKind`, `RoiLabel`, `FrameLabel`, `Reading`, `Observed`, `expected_observation`, `is_correct`, `sha256_hex` | 정답 라벨(JSONL) 파싱, SHA-256으로 로컬 이미지 연결, 판독 결과 비교 |
 | `overmax_tools` | `load_frame` | 스크린샷을 1920x1080 BGRA 프레임으로 읽는 개발 도구용 로더 (`overmax_app::bin_utils`가 다시 내보냄) |
 | `overmax_detect` | `DetectionPipeline<J>`, `DetectionOutput`, `SleepHint`, `JacketMatchStatus`, `JacketIndex`, `JacketHit` | 감지 파이프라인과 자켓 인덱스 경계 (§3.3) |
-| `overmax_detect` | `RoiManager`, `GlobalRoiConfig`, `SceneRoiConfig`, `AtlasTranslator` | ROI 표와 아틀라스 좌표 해석 |
-| `overmax_detect` | `AtlasSlot`, `ATLAS_SLOTS`, `ATLAS_WIDTH`/`ATLAS_HEIGHT`/`ATLAS_SLOT_COUNT`, `atlas_layout_for_side`, `build_virtual_atlas`, `build_virtual_atlas_for_side`, `result_panel_right_dx` | DJMAX GPU 아틀라스 슬롯 표와, 캡처·가상 아틀라스에 넘길 `AtlasLayout` 생성 |
+| `overmax_detect` | `RoiManager` | 씬과 이름으로 읽을 자리(ROI)를 찾는다. 전체 화면과 아틀라스를 크기로 구별한다 |
+| `overmax_detect` | `ATLAS_WIDTH`/`ATLAS_HEIGHT`, `atlas_layout_for_side`, `build_virtual_atlas`, `build_virtual_atlas_for_side` | 같은 표에서 캡처·가상 아틀라스에 넘길 `AtlasLayout`을 만든다 |
 | `overmax_detect` | `detect_static_scene`, `detect_freestyle_result_colorbar_match`, `detect_button_mode`, `detect_difficulty`, `detect_max_combo`, `MIN_VALID_RATE`, `templates::*` | 단일 프레임 판독 함수 (도구·테스트용) |
 | `overmax_detect` | `RuntimeTelemetry`, `PipelineStatsCollector`, `PipelineTelemetrySnapshot`, `DetectionDeliveryTelemetry`, `TimingAggregator`, `format_duration_us`, `current_timestamp_str` | 감지·전달 텔레메트리 |
 | `overmax_capture` | `CaptureEngine`, `CaptureErrorAction`, `AdaptiveCaptureEngine`, `PreferredCaptureEngine` (Windows), `hdr_pipeline` (Windows) | 화면 캡처 엔진 |

@@ -1,4 +1,4 @@
-use crate::roi_config::GlobalRoiConfig;
+use crate::regions::{self, ATLAS_HEIGHT, ATLAS_WIDTH};
 use overmax_core::{Difficulty, PanelSide, SceneType};
 use overmax_frame::CapturedFrame;
 use overmax_frame::ImageView;
@@ -17,26 +17,20 @@ pub struct RoiManager {
     offset_y: i32,
     current_scene: SceneType,
     panel_side: PanelSide,
-    is_atlas: bool,
-    pub(crate) config: GlobalRoiConfig,
 }
 
 impl RoiManager {
     pub fn new(width: i32, height: i32) -> Self {
         let mut manager = Self {
-            width,
-            height,
+            width: 0,
+            height: 0,
             scale: 1.0,
             offset_x: 0,
             offset_y: 0,
             current_scene: SceneType::Unknown,
             panel_side: PanelSide::Left,
-            is_atlas: width == 512 && height == 512,
-            config: GlobalRoiConfig::default(),
         };
-        if !manager.is_atlas {
-            manager.calculate_transform();
-        }
+        manager.update_window_size(width, height);
         manager
     }
 
@@ -66,73 +60,47 @@ impl RoiManager {
         self.offset_y
     }
 
+    /// 받은 화면이 전체 화면이 아니라 아틀라스인지. 크기로 구별한다.
     pub fn is_atlas_mode(&self) -> bool {
-        self.is_atlas
+        (self.width, self.height) == (ATLAS_WIDTH as i32, ATLAS_HEIGHT as i32)
     }
 
     pub fn update_window_size(&mut self, width: i32, height: i32) {
-        if width == 512 && height == 512 {
-            self.is_atlas = true;
-            self.width = width;
-            self.height = height;
-            self.scale = 1.0;
-            self.offset_x = 0;
-            self.offset_y = 0;
-            return;
-        }
-        self.is_atlas = false;
-        if self.width == width && self.height == height {
+        if (self.width, self.height) == (width, height) {
             return;
         }
         self.width = width;
         self.height = height;
-        self.calculate_transform();
+        if self.is_atlas_mode() {
+            (self.scale, self.offset_x, self.offset_y) = (1.0, 0, 0);
+        } else {
+            self.calculate_transform();
+        }
     }
 
     /// 지정된 씬의 ROI 영역을 반환합니다.
     pub fn get_roi_for_scene(&self, name: &str, scene: SceneType) -> Option<RoiRect> {
-        if self.is_atlas {
-            return crate::atlas_translator::AtlasTranslator::get_roi_for_scene(name, scene);
-        }
-        let roi = self
-            .config
-            .rois
-            .get(name)
-            .or_else(|| self.config.scenes.get(&scene)?.rois.get(name))?;
-        Some(self.transform_roi(RoiRect::from(*roi)))
+        self.get_roi_for_scene_side(name, scene, PanelSide::Left)
     }
 
-    /// 오픈매치 결과창 ROI를 내 패널 쪽에 맞춰 반환한다.
-    /// 오른쪽 패널은 왼쪽 패널 배치를 그대로 x축으로 옮긴 것이다(뒤집히지 않음).
-    /// 아틀라스 모드에서는 캡처가 패널 슬롯을 옮겨 복사하므로 같은 슬롯을 그대로 가리킨다.
+    /// 오픈매치 결과창에서 내 패널이 `side`에 있을 때의 ROI.
     pub fn get_roi_for_scene_side(
         &self,
         name: &str,
         scene: SceneType,
         side: PanelSide,
     ) -> Option<RoiRect> {
-        if self.is_atlas || side == PanelSide::Left || !is_result_panel_roi(name) {
-            return self.get_roi_for_scene(name, scene);
-        }
-        let dx = crate::atlas_layout::result_panel_right_dx(scene)?;
-        let roi = self.config.scenes.get(&scene)?.rois.get(name)?;
-        Some(self.transform_roi(RoiRect {
-            x1: roi.x + dx,
-            y1: roi.y,
-            x2: roi.x + roi.width + dx,
-            y2: roi.y + roi.height,
-        }))
+        let region = regions::find(name, scene)?;
+        Some(if self.is_atlas_mode() {
+            region.atlas_rect().into()
+        } else {
+            self.transform_roi(region.screen_rect(side).into())
+        })
     }
 
+    /// 어느 화면인지 알아내는 데 쓰는, 씬에 속하지 않는 ROI.
     pub fn get_global_roi(&self, name: &str) -> Option<RoiRect> {
-        if self.is_atlas {
-            return crate::atlas_translator::AtlasTranslator::get_roi_for_scene(
-                name,
-                SceneType::Unknown,
-            );
-        }
-        let roi = self.config.rois.get(name)?;
-        Some(self.transform_roi(RoiRect::from(*roi)))
+        self.get_roi_for_scene(name, SceneType::Unknown)
     }
 
     pub fn get_roi(&self, name: &str) -> Option<RoiRect> {
@@ -148,33 +116,14 @@ impl RoiManager {
         self.get_roi(name).and_then(|roi| roi.and_then(frame, f))
     }
 
-    pub fn get_diff_panel_roi_for_scene(
-        &self,
-        diff: Difficulty,
-        scene: SceneType,
-    ) -> Option<RoiRect> {
-        if self.is_atlas {
-            return crate::atlas_translator::AtlasTranslator::get_diff_panel_roi_for_scene(
-                diff, scene,
-            );
-        }
-        let offset = match diff {
-            Difficulty::NM => 0,
-            Difficulty::HD => 120,
-            Difficulty::MX => 240,
-            Difficulty::SC => 360,
-        };
-        let roi = self.config.scenes.get(&scene)?.rois.get("diff_panel")?;
-        Some(self.transform_roi(RoiRect {
-            x1: roi.x + offset,
-            y1: roi.y,
-            x2: roi.x + roi.width + offset,
-            y2: roi.y + roi.height,
-        }))
-    }
-
+    /// 선곡 화면의 난이도 칸.
     pub fn get_diff_panel_roi(&self, diff: Difficulty) -> Option<RoiRect> {
-        self.get_diff_panel_roi_for_scene(diff, self.current_scene)
+        self.get_roi(match diff {
+            Difficulty::NM => "diff_panel_NM",
+            Difficulty::HD => "diff_panel_HD",
+            Difficulty::MX => "diff_panel_MX",
+            Difficulty::SC => "diff_panel_SC",
+        })
     }
 
     fn calculate_transform(&mut self) {
@@ -214,14 +163,6 @@ impl RoiManager {
     }
 }
 
-/// 내 패널과 함께 움직이는 결과창 ROI. 상단 자켓처럼 패널 밖 요소는 제외한다.
-fn is_result_panel_roi(name: &str) -> bool {
-    matches!(
-        name,
-        "score" | "rate" | "max_combo_badge" | "openmatch_diff" | "openmatch_mode" | "dj_power"
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::{RoiManager, RoiRect, SceneType};
@@ -257,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn test_roi_manager_atlas_mode_delegates_to_atlas_translator() {
+    fn switches_between_the_screen_and_the_atlas_by_frame_size() {
         let mut manager = RoiManager::new(1920, 1080);
         assert!(!manager.is_atlas_mode());
 
@@ -265,7 +206,6 @@ mod tests {
         manager.update_window_size(512, 512);
         assert!(manager.is_atlas_mode());
 
-        // 아틀라스 점프 테이블 좌표(42, 0, 449, 94) 반환 검증
         let atlas_roi = manager.get_roi_for_scene("score", SceneType::ResultFreestyle);
         assert_eq!(
             atlas_roi,

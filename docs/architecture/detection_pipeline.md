@@ -71,12 +71,14 @@ ROI 좌표 및 크기는 `rust/overmax_data/src/config/scene_config.rs` 및 `rus
 | `rate` | 이번 플레이의 최종 판정률(Rate %) 템플릿 매칭 추출 |
 | `score` | 이번 플레이의 최종 점수(Score) 템플릿 매칭 추출 (Rate 교차 검증용) |
 | `max_combo_badge` | 75x75 대형 뱃지 영역 해시 대조로 이번 플레이의 Max Combo 달성 여부 감지 |
-| `player_panel` / `mode_colorbar` | 오픈매치 결과창 엣지 감지 및 BGA 명암 조건 판정 정밀화 |
+| `mode_colorbar` | 프리스타일 결과창 판별: 왼쪽 위 모드 색 띠의 평균 색 |
+| `dj_power_probe_*` / `dj_power` | 오픈매치 결과창 판별: 내 패널 아래의 "DJ POWER" 라벨로 인원 배치와 패널 쪽을 정함 |
 
 ### 전역 (Global)
 | ROI 이름 | ROI 목적 및 활용 방식 |
 | :--- | :--- |
-| `logo` | 상단 340x75 전역 ROI (로고 템플릿 매칭 및 ROI 좌표계 기준점 제공) |
+| `gp_*` | 레인 경계선 6곳. 플레이 중인지 판별 |
+| `pause_title` | 일시정지 제목. 일시정지 화면 판별 |
 
 ---
 

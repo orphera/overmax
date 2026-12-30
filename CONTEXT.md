@@ -112,8 +112,8 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 
 ## 1. 초저지연 화면 캡처 및 아틀라스 파이프라인 (Sub-millisecond GPU ROI Atlas & Double Buffering)
 
-- **$512 \times 512$ GPU ROI Atlas**: 1080p 전체 화면(8.3MB)을 CPU RAM으로 전송하고 크롭하던 대역폭 병목을 원천 해소하기 위해, 디텍션에 필요한 52개 ROI(224,160 px)를 $512 \times 512$(1MB) 텍스처 내에 100% 무손실 1:1 패킹한 정적 슬롯 테이블(`overmax-detect`의 `atlas_layout.rs`, 캡처에는 범용 `AtlasLayout`으로 전달) 및 $O(1)$ 정적 점프 테이블 트랜슬레이터(`atlas_translator.rs`)를 도입했습니다. (초기 43개/240,098 px에서 증가. `ResultFreestyle/mode` 미사용 슬롯 제거와 3개 결과 씬의 동일 좌표 `jacket` 슬롯 통합으로 32,700px를 확보해 `gp_*` 6개와 `pause_title`을 추가함. [Decision Log](docs/decisions/detection_pipeline.md) 2026-09-27 참조. 2026-12-05에 오픈매치 결과창 DJ POWER 슬롯 6개 추가)
-- **D3D11 하드웨어 직접 복사 (Zero Draw Call)**: 1080p 16:9 환경에서는 셰이더 및 Render Target 없이, 백버퍼에서 Staging 텍스처로 `CopySubresourceRegion`을 47회 직행(< 50 µs)하여 VRAM 내부 복사 비용을 극소화했습니다.
+- **$512 \times 512$ GPU ROI Atlas**: 1080p 전체 화면(8.3MB)을 CPU RAM으로 전송하고 크롭하던 대역폭 병목을 원천 해소하기 위해, 디텍션에 필요한 50개 ROI(193,572 px)를 $512 \times 512$(1MB) 텍스처 내에 100% 무손실 1:1 패킹했습니다. 자리마다 화면 좌표와 아틀라스 좌표를 한 줄에 적은 표 하나(`overmax-detect`의 `regions.rs`)를 전체 화면 판독, 아틀라스 복사, 아틀라스 판독이 함께 쓰고, 캡처에는 범용 `AtlasLayout`으로 넘깁니다.
+- **D3D11 하드웨어 직접 복사 (Zero Draw Call)**: 1080p 16:9 환경에서는 셰이더 및 Render Target 없이, 백버퍼에서 Staging 텍스처로 `CopySubresourceRegion`을 ROI마다 한 번씩 직행(< 50 µs)하여 VRAM 내부 복사 비용을 극소화했습니다.
 - **핑퐁 더블 버퍼링 (Double-Buffered Staging Textures) & GPU 스톨 0ms 소거**: 동기식 `context.Map`에 의한 4~5ms의 GPU 파이프라인 대기 스톨을 소거하기 위해 2개의 Staging 텍스처를 교대로 운용합니다. 새 프레임 획득 시 GPU 복사 후 `context.Flush()`로 비동기 DMA 전송을 시작하고, CPU는 이전 틱에 이미 복사가 완료된 Staging 버퍼를 즉시 `Map`하여 GPU 대기 시간을 0ms로 소거했습니다.
 - **3단계 정량 기여도 완전 분리 판정 (Attribution Analysis)**:
   - **[A] main (단일 1080p, 4.50ms) ➔ [B] fullframe-db (더블 1080p, 3.17ms)**: 더블버퍼링의 순수 기여도는 **-1.33ms (34.3% 비중)** 로 GPU 동기화 대기를 소거하지만, 8.3MB 풀프레임 복사 비용으로 인해 3.17ms 잔존.
@@ -135,14 +135,13 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 
 - **재킷 엣지/유사도 기반 씬 우선 판독**: 결과창(Result), 오픈매치(OpenMatch), 프리스타일(Freestyle) 씬의 경우, 재킷 영역의 엣지 강도(JACKET_EDGE_THRESHOLD = 15.0) 또는 우측의 곡 카테고리 띠(5x60) 영역의 단색 감지(check_category_band_solid)가 활성화되는 경우에 한해 재킷 이미지 매칭을 시도합니다. 이때 사용되는 재킷 매칭 임계값은 설정 파일의 `similarity_threshold` 값을 모든 씬에서 오프셋 없이 100% 동일하게 연동하여 사용합니다. 매칭에 성공하면 즉시 해당 씬과 곡 ID를 확정하여 씬 감지 반응성을 대폭 개선하고 CPU 부하를 경감합니다.
 - **100% Pure Rust CV 템플릿 매칭 (Windows OCR 완전 제거)**: Windows OCR 및 WinRT COM 의존성을 전면 삭제하고 Pure Rust Native 템플릿 매칭(`detector::templates`)으로 로고 및 씬 판별을 단일화하여 무의미한 OS 의존성과 오버헤드를 완전히 차단했습니다.
-- **동적 ROI 전환**: `RoiManager`가 감지된 씬(`SceneType`)에 따라 최적의 ROI 세트(Freestyle / Online)를 동적으로 전환.
-  - `logo` ROI는 씬과 독립적으로 상단 고정 좌표를 가지며, 씬 판별의 트리거 역할을 수행.
-- **씬 독립(Global) ROI**: 특정 씬에 속하지 않는 ROI는 `GlobalRoiConfig.rois`에 위치하며, 아틀라스 모드에서는 `SceneType::Unknown` 스코프로 조회됩니다. `RoiManager::get_global_roi()`가 이 경로를 캡슐화하여 아틀라스/전체 프레임 양쪽을 모두 처리합니다.
+- **동적 ROI 전환**: `RoiManager`가 감지된 씬(`SceneType`)에 따라 ROI 세트를 동적으로 전환.
+- **씬 독립(Global) ROI**: 특정 씬에 속하지 않는 ROI(`gp_*`, `pause_title`)는 표에서 `SceneType::Unknown`에 속하고 `RoiManager::get_global_roi()`로 읽습니다.
 - **인게임(Gameplay/Paused) 씬 판독**: 레인 스트라이프 6개(`gp_*`)와 일시정지 제목(`pause_title`) ROI를 판독하여 인게임 구간을 명시적으로 구분합니다. 정적 씬 파싱보다 먼저 수행하며, 결과/인게임 씬과 동일한 2프레임 commitment를 공유합니다. 판독기는 GPU 아틀라스 프레임(512x512) 또는 전체 프레임(1920x1080) 양쪽 입력을 지원하며, 지원하지 않는 해상도에서는 인게임 히스토리를 즉시 무효화합니다.
   - 인게임/일시정지 구간에서는 오버레이가 자동으로 숨겨지며, `always_visible` 옵션으로 예외 처리됩니다.
   - 판독은 매 프레임이 아니라 씬 폴링 주기(0.3~2.0초)에만 수행되며, 인게임 후보 확인을 위해 다음 캡처에서 1회 완화 쿨다운을 적용합니다.
-- **오픈매치 결과창 내 패널 판별 (`PanelSide`)**: 기어가 오른쪽이면 내 결과 패널이 오른쪽에 뜬다(2인 +980px, 1인·3인 이상 +1180px, 패널 안 배치는 뒤집히지 않음). 내 패널 아래에만 뜨는 "DJ POWER" 라벨을 좌우 4곳의 고정 탐지 ROI(`dj_power_probe_*`)에서 템플릿 비교(NCC ≥ 0.7, 1080p 이상. 더 작은 창에서는 찾지 못한다)로 찾아 인원 배치와 패널 쪽을 정하고, 그 패널의 `dj_power`·`player_panel`로 재확인한다. `RoiManager`는 씬과 함께 패널 쪽을 보관하며 결과창 패널 ROI만 옮겨 읽는다(상단 자켓 제외). 플레이 중 기어 위치는 2인에서 좌우 기어가 모두 보여 근거로 쓰지 않는다.
-  - GPU 아틀라스에는 오른쪽 패널 슬롯을 둘 공간이 없어, 파이프라인이 요청한 쪽(`atlas_panel_side`)이 바뀌면 작업 루프가 그쪽 패널 슬롯(`AtlasSlot::follows_result_panel`)을 옮긴 원본 좌표 표(`AtlasSrcRects`)를 캡처에 넘긴다. 캡처는 패널 쪽을 모르고 표대로 복사만 한다. 반영이 1프레임 늦으므로 패널과 함께 움직이는 `dj_power` 슬롯에 라벨이 보일 때만 결과를 인정한다.
+- **오픈매치 결과창 내 패널 판별 (`PanelSide`)**: 기어가 오른쪽이면 내 결과 패널이 오른쪽에 뜬다(2인 +980px, 1인·3인 이상 +1180px, 패널 안 배치는 뒤집히지 않음). 내 패널 아래에만 뜨는 "DJ POWER" 라벨을 좌우 4곳의 고정 탐지 ROI(`dj_power_probe_*`)에서 템플릿 비교(NCC ≥ 0.7, 1080p 이상. 더 작은 창에서는 찾지 못한다)로 찾아 인원 배치와 패널 쪽을 정하고, 그 패널의 `dj_power`로 재확인한다. `RoiManager`는 씬과 함께 패널 쪽을 보관하며 결과창 패널 ROI만 옮겨 읽는다(상단 자켓 제외). 플레이 중 기어 위치는 2인에서 좌우 기어가 모두 보여 근거로 쓰지 않는다.
+  - GPU 아틀라스에는 오른쪽 패널 슬롯을 둘 공간이 없어, 파이프라인이 요청한 쪽(`atlas_panel_side`)이 바뀌면 작업 루프가 표에서 `.right(..)`가 붙은 자리를 옮긴 레이아웃(`atlas_layout_for_side`)을 캡처에 넘긴다. 캡처는 패널 쪽을 모르고 표대로 복사만 한다. 반영이 1프레임 늦으므로 패널과 함께 움직이는 `dj_power` 슬롯에 라벨이 보일 때만 결과를 인정한다.
 - **히스테리시스 버퍼**: `HysteresisBuffer`를 통해 선곡 화면 진입/이탈 판정 및 신뢰도(Confidence) 계산.
 
 ## 4. 곡 인식 (Song Recognition)

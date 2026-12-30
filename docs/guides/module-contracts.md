@@ -45,7 +45,7 @@ overmax_tools      개발 도구 (DJMAX 판독기·ROI로 스크린샷 크롭, �
 | `overmax_runtime::upload_plan` | `pattern_needs_upload`, `prepare_pattern_upload` | V-Archive 업로드 필요 판단·후보 생성 |
 | `overmax_runtime::varchive_jobs` | `spawn_scan`, `spawn_fetch`, `spawn_upload`, `UploadOutcome` | V-Archive 백그라운드 작업 |
 | `overmax_runtime::auto_upload` | `AutoUploadScheduler` | 자동 업로드 대기·발사 판단 (시간은 호출자가 주입) |
-| `overmax_data::config` | `varchive_account`, `steam_session`, `settings_writer` | 계정 설정 조회, Steam 로그인 사용자, 설정 디바운스 저장 |
+| `overmax_data::config` | `settings`, `varchive_account`, `steam_session` | 설정 읽기와 저장, 계정 설정 조회, Steam 로그인 사용자 |
 | `overmax_data::RecordManager` | `try_handle_verified_play`, `try_upsert`, `try_delete` | 저장 실패(`Err`)와 변경 없음(`Ok(false)`)을 구분하는 기록 API |
 | `overmax_frame` | `CapturedFrame`, `ImageView`, `ImageRegion`, `RoiRect`, `RawRoiRect`, `WindowRect`, `WindowSnapshot`, `crop_roi`, `region_mean_bgr`, `compute_pixel_checksum`, `make_thumbnail`, `thumbnail_changed`, `mean_abs_diff`, `AtlasLayout`, `AtlasCopy`, `build_atlas`, `fit_centered`, `Fit` | 캡처와 감지가 공유하는 프레임·사각형·창 기하 타입, 범용 아틀라스 레이아웃 |
 | `overmax_groundtruth` | `parse_line`, `parse_jsonl`, `resolve`, `Label`, `LabelKind`, `RoiLabel`, `FrameLabel`, `Reading`, `Observed`, `expected_observation`, `is_correct`, `sha256_hex` | 정답 라벨(JSONL) 파싱, SHA-256으로 로컬 이미지 연결, 판독 결과 비교 |

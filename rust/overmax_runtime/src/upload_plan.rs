@@ -1,9 +1,9 @@
 //! V-Archive 업로드 판단: 업로드가 필요한지, 무엇을 올릴지.
 
 use overmax_core::PlayContext;
-use overmax_data::{RecordManager, SyncCandidate, VArchiveDB};
+use overmax_data::{needs_upload, RecordManager, SyncCandidate, VArchiveDB};
 
-/// `ctx` 기록이 V-Archive 기록보다 나은지(Rate +0.01 이상 또는 MAX COMBO 신규 달성) 판단한다.
+/// `ctx` 기록과 로컬 최고 기록을 합친 것이 V-Archive에 올릴 만한지 판단한다.
 pub fn pattern_needs_upload(record_manager: &RecordManager, ctx: &PlayContext) -> bool {
     let song_id = ctx.song_id;
     let mode = ctx.mode;
@@ -12,21 +12,9 @@ pub fn pattern_needs_upload(record_manager: &RecordManager, ctx: &PlayContext) -
     let local = record_manager.get_local_record(song_id, mode, diff);
     let varchive = record_manager.get_varchive_cache_record(song_id, mode, diff);
 
-    let (mut local_rate, mut local_mc) = local.unwrap_or((0.0, false));
-    if ctx.rate > local_rate {
-        local_rate = ctx.rate;
-    }
-    if ctx.is_max_combo {
-        local_mc = true;
-    }
-
-    match (Some((local_rate, local_mc)), varchive) {
-        (Some((l_rate, l_mc)), Some((v_rate, v_mc))) => {
-            (l_rate - v_rate) >= 0.01 || (l_mc && !v_mc)
-        }
-        (Some((l_rate, _)), None) => l_rate > 0.0,
-        _ => false,
-    }
+    let (rate, is_max_combo) = local.unwrap_or((0.0, false));
+    let best = (ctx.rate.max(rate), ctx.is_max_combo || is_max_combo);
+    needs_upload(best, varchive)
 }
 
 /// `session_ctx` 기록을 로컬 최고 기록과 합쳐 단일 패턴 업로드 후보를 만든다.

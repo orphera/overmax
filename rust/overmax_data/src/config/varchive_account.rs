@@ -2,14 +2,9 @@
 
 use crate::Settings;
 
-pub fn first_steam_from_settings(settings: &Settings) -> String {
-    let varchive = settings.varchive();
-    varchive.user_map.keys().next().cloned().unwrap_or_default()
-}
-
 pub fn account_path_for_steam(settings: &Settings, steam: &str) -> String {
     settings
-        .varchive()
+        .varchive
         .user_map
         .get(steam)
         .and_then(|entry| entry.account_path.clone())
@@ -29,16 +24,10 @@ pub fn varchive_user_id(settings: &Settings, steam: &str) -> Option<String> {
     if steam.is_empty() {
         return None;
     }
-    let varchive = settings.varchive();
+    let varchive = &settings.varchive;
     varchive
         .user_map
         .get(steam)
         .and_then(|u| u.v_id.clone())
         .filter(|id| !id.is_empty())
-}
-
-pub fn button_num(mode: &str) -> i32 {
-    crate::community::client::Mode::from_str(mode)
-        .map(|m| m.button_count())
-        .unwrap_or(4)
 }

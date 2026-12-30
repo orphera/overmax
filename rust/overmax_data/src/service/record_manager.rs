@@ -62,10 +62,7 @@ impl RecordManager {
 
     pub fn refresh(&self) {
         let steam_id = self.record_db.get_steam_id();
-        let cache = self
-            .record_db
-            .load_varchive_records(&steam_id)
-            .unwrap_or_default();
+        let cache = self.record_db.load_varchive_records(&steam_id);
         if let Ok(mut guard) = self.varchive_cache.lock() {
             *guard = cache;
         }

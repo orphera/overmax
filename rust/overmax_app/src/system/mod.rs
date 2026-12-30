@@ -1,6 +1,5 @@
 pub use overmax_data::community::cache_downloader as cache_update;
 pub use overmax_data::community::varchive_api as varchive_upload;
-pub use overmax_data::config::settings_writer;
 pub use overmax_data::config::steam_session;
 pub use overmax_data::service::recommend_provider_fetch;
 pub use overmax_runtime::{ipc_server, transport};

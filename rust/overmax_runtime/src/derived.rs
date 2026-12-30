@@ -21,7 +21,7 @@ pub fn recommend_for_state(
     let Some(ctx) = &state.context else {
         return RecommendResult::empty();
     };
-    let rec_settings = settings.recommend();
+    let rec_settings = &settings.recommend;
     let smart_recommend = rec_settings.smart_recommend;
     let target_rate = rec_settings.target_rate;
     let strategy = RecommendStrategy::from_smart_flag(smart_recommend);
@@ -37,7 +37,7 @@ pub fn recommend_for_state(
         target_rate,
     };
 
-    let provider_settings = settings.recommend_provider();
+    let provider_settings = &settings.recommend_provider;
     if provider_settings.enabled {
         if let Some(url) = &provider_settings.url {
             let clean_url = url.trim();

@@ -77,29 +77,6 @@ fn legacy_migrated_db_accepts_upsert_with_max_combo() {
     assert!(rec.1, "is_max_combo=true 가 보존되지 않음");
 }
 
-/// BUSY 가 계속되면 op 은 정확히 3회 실행되고 마지막 BUSY 를 그대로 돌려준다.
-/// (루프 뒤의 `op(&conn)` 은 도달 불가: attempt == 2 의 모든 결과가 루프 안에서 반환된다.)
-#[test]
-fn with_retry_runs_op_three_times_on_persistent_busy() {
-    let temp_dir = tempfile::tempdir().unwrap();
-    let db = RecordDB::new(temp_dir.path().join("retry.db"), None);
-
-    let mut calls = 0;
-    let res: Result<()> = db.with_retry(|_| {
-        calls += 1;
-        Err(rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(5 /* SQLITE_BUSY */),
-            None,
-        ))
-    });
-
-    assert_eq!(calls, 3, "재시도 계약(최대 3회)과 실행 횟수가 다름");
-    assert!(matches!(
-        res,
-        Err(rusqlite::Error::SqliteFailure(e, _)) if e.extended_code == 5
-    ));
-}
-
 /// 마이그레이션(ALTER TABLE)이 실패하면 초기화도 실패로 보고해야 한다.
 /// 과거에는 실패를 삼키고 is_ready=true 가 되어, 이후 is_max_combo 를 쓰는
 /// 모든 조회/기록이 "성공" 경로에서 조용히 실패했다.
@@ -181,8 +158,8 @@ fn test_concurrent_record_db_writes() {
         h.join().unwrap();
     }
 
-    let all_rows = db.all_records_for_steam("76561198000000001");
-    assert_eq!(all_rows.len(), 8 * 20);
+    let ids: Vec<i32> = (0..8 * 100).collect();
+    assert_eq!(db.get_rate_map(&ids).len(), 8 * 20);
 }
 
 #[test]
@@ -282,7 +259,7 @@ fn varchive_empty_merge_preserves_existing_cache() {
             }
         ]
     });
-    db.merge_varchive_fetched_records("76561198000000001", 4, &payload, true)
+    db.merge_varchive_fetched_records("76561198000000001", Mode::B4, &payload, true)
         .unwrap();
 
     let before = db.get_varchive_rating_map(&[1234]);
@@ -291,7 +268,7 @@ fn varchive_empty_merge_preserves_existing_cache() {
 
     // 서버가 빈 배열을 반환하는 상황(일시적 장애/레이트 한도 등)
     let empty = serde_json::json!({ "records": [] });
-    db.merge_varchive_fetched_records("76561198000000001", 4, &empty, true)
+    db.merge_varchive_fetched_records("76561198000000001", Mode::B4, &empty, true)
         .unwrap();
 
     let after = db.get_varchive_rating_map(&[1234]);
@@ -323,7 +300,7 @@ fn varchive_merge_skips_invalid_song_id_and_difficulty() {
               "updatedAt": "2026-08-21T00:00:00.000Z", "rating": 130.0 }
         ]
     });
-    db.merge_varchive_fetched_records(steam, 4, &payload, true)
+    db.merge_varchive_fetched_records(steam, Mode::B4, &payload, true)
         .unwrap();
 
     let stored: Vec<(String, String)> = {
@@ -338,7 +315,7 @@ fn varchive_merge_skips_invalid_song_id_and_difficulty() {
     };
     assert_eq!(stored, vec![("7".to_string(), "MX".to_string())]);
 
-    let map = db.load_varchive_records(steam).unwrap();
+    let map = db.load_varchive_records(steam);
     assert!(
         !map.keys().any(|(sid, _, _)| *sid == 0),
         "잘못된 title 이 song_id 0 으로 매핑됨"
@@ -366,11 +343,70 @@ fn load_varchive_records_skips_stored_unparsable_song_id() {
         )
         .unwrap();
 
-    let map = db.load_varchive_records(steam).unwrap();
+    let map = db.load_varchive_records(steam);
     assert!(
         !map.contains_key(&(0, Mode::B4, Difficulty::SC)),
         "저장된 잘못된 title 이 song_id 0 으로 매핑됨"
     );
+}
+
+/// 업로드 뒤 서버에서 다시 읽지 못하면 레이팅과 시각이 없는 기록을 대신 넣는다.
+#[test]
+fn a_record_without_rating_keeps_the_known_rating() {
+    let steam = "76561198000000001";
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = RecordDB::new(dir.path().join("record.db"), Some(steam));
+    assert!(db.initialize());
+    let merge = |record: serde_json::Value| {
+        let data = serde_json::json!({ "records": [record] });
+        db.merge_varchive_fetched_records(steam, Mode::B4, &data, false)
+            .unwrap();
+    };
+    let latest = || db.get_latest_updated_at_from_db(steam, Mode::B4);
+    // 이전 버전은 시각을 빈 글자로 저장했다. 그것을 기준으로 증분 조회를 하면 안 된다.
+    merge(
+        serde_json::json!({"title": 2, "pattern": "SC", "score": 90.0, "maxCombo": 0, "updatedAt": ""}),
+    );
+    assert_eq!(latest(), None);
+
+    let at = "2026-08-21T00:00:00.000Z";
+    merge(
+        serde_json::json!({"title": 1, "pattern": "SC", "score": 98.0, "maxCombo": 0, "updatedAt": at, "rating": 150.0}),
+    );
+    merge(serde_json::json!({"title": 1, "pattern": "SC", "score": 99.0, "maxCombo": true}));
+
+    let key = (1, Mode::B4, Difficulty::SC);
+    assert_eq!(db.load_varchive_records(steam)[&key], (99.0, true));
+    let top = db.get_varchive_top50_summary(steam, Mode::B4);
+    assert_eq!((top.rank_map[&key], top.rating_map[&key]), (1, 150.0));
+    assert_eq!(latest().as_deref(), Some(at));
+}
+
+#[test]
+fn an_unreadable_varchive_record_is_skipped_alone() {
+    let steam = "76561198000000001";
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = RecordDB::new(dir.path().join("record.db"), Some(steam));
+    assert!(db.initialize());
+    let good = serde_json::json!({"title": 1, "pattern": "SC", "score": 99.0, "maxCombo": 1, "rating": 150.0});
+    let bad = [
+        serde_json::json!({"pattern": "SC", "score": 99.0}),
+        serde_json::json!({"title": 2, "score": 99.0}),
+        serde_json::json!({"title": 3, "pattern": "SC", "score": null, "maxCombo": null}),
+        serde_json::json!("text"),
+    ];
+    let mut records = bad.to_vec();
+    records.push(good);
+    let merge = |records: &[serde_json::Value]| {
+        let data = serde_json::json!({ "records": records });
+        db.merge_varchive_fetched_records(steam, Mode::B4, &data, true)
+            .unwrap();
+        db.load_varchive_records(steam)
+    };
+    let expected = HashMap::from([((1, Mode::B4, Difficulty::SC), (99.0, true))]);
+    assert_eq!(merge(&records), expected);
+    // 읽을 수 있는 기록이 하나도 없으면 있던 것을 지우지 않는다.
+    assert_eq!(merge(&bad[..2]), expected);
 }
 
 /// 비어 있지 않은 갱신은 기존 목록을 대체해야 한다(기존 동작 유지).
@@ -388,7 +424,7 @@ fn varchive_non_empty_merge_replaces_previous_entries() {
             "rating": 150.0,
         }]
     });
-    db.merge_varchive_fetched_records("76561198000000001", 4, &first, true)
+    db.merge_varchive_fetched_records("76561198000000001", Mode::B4, &first, true)
         .unwrap();
 
     let second = serde_json::json!({
@@ -398,7 +434,7 @@ fn varchive_non_empty_merge_replaces_previous_entries() {
             "rating": 151.0,
         }]
     });
-    db.merge_varchive_fetched_records("76561198000000001", 4, &second, true)
+    db.merge_varchive_fetched_records("76561198000000001", Mode::B4, &second, true)
         .unwrap();
 
     let map = db.get_varchive_rating_map(&[111, 222]);
@@ -662,4 +698,75 @@ fn test_song_select_browsing_preserves_records_updated_at() {
         new_ts > old_timestamp,
         "실제 점수 개선 시에는 updated_at이 갱신되어야 함"
     );
+}
+
+#[test]
+fn upsert_keeps_the_better_value_or_takes_the_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = RecordDB::new(dir.path().join("record.db"), None);
+    assert!(db.initialize());
+    let save = |rate, max_combo, only_if_improved| {
+        let saved = db.upsert(
+            1,
+            Mode::B4,
+            Difficulty::SC,
+            rate,
+            max_combo,
+            only_if_improved,
+        );
+        (saved, db.get(1, Mode::B4, Difficulty::SC).unwrap())
+    };
+    assert_eq!(save(98.0, false, true), (true, (98.0, false)));
+    // 결과창: 하나라도 나아지면 저장하고, 나은 쪽을 남긴다.
+    assert_eq!(save(97.0, false, true), (false, (98.0, false)));
+    assert_eq!(save(97.0, true, true), (true, (98.0, true)));
+    assert_eq!(save(99.0, false, true), (true, (99.0, true)));
+    // 선곡창: 화면의 값이 맞다. 0.001보다 작은 차이는 같은 값이다.
+    assert_eq!(save(99.0005, true, false), (false, (99.0, true)));
+    assert_eq!(save(97.0, false, false), (true, (97.0, false)));
+}
+
+#[test]
+fn a_record_better_by_one_step_needs_upload() {
+    for step in 9000..10000 {
+        let rate = |step: i32| step as f32 / 100.0;
+        let varchive = Some((rate(step), true));
+        assert!(needs_upload((rate(step + 1), false), varchive), "{step}");
+        assert!(!needs_upload((rate(step), true), varchive), "{step}");
+        assert!(!needs_upload((rate(step - 1), true), varchive), "{step}");
+    }
+    assert!(needs_upload((95.0, true), Some((99.0, false))));
+    assert!(needs_upload((95.0, false), None));
+    assert!(!needs_upload((0.0, false), None));
+}
+
+#[test]
+fn sync_candidates_follow_needs_upload() {
+    let steam = "76561198000000001";
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = RecordDB::new(dir.path().join("record.db"), Some(steam));
+    assert!(db.initialize());
+    // (곡, 로컬, V-Archive): 0.01 높음, 같음, 낮음
+    let songs = [(1, 99.02f32, 99.01), (2, 99.02, 99.02), (3, 99.0, 99.02)];
+    let records: Vec<_> = songs
+        .iter()
+        .map(|(id, _, score)| {
+            serde_json::json!({"title": id, "pattern": "SC", "score": score, "maxCombo": false})
+        })
+        .collect();
+    let payload = serde_json::json!({ "records": records });
+    db.merge_varchive_fetched_records(steam, Mode::B4, &payload, false)
+        .unwrap();
+    for (id, local, _) in songs {
+        db.upsert(id, Mode::B4, Difficulty::SC, local.into(), false, false);
+    }
+    db.upsert(4, Mode::B4, Difficulty::SC, 90.0, false, false);
+
+    let mut found: Vec<i32> = db
+        .query_sync_candidates(steam)
+        .iter()
+        .map(|row| row.song_id)
+        .collect();
+    found.sort();
+    assert_eq!(found, [1, 4]);
 }

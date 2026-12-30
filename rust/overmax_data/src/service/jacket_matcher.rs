@@ -1,16 +1,6 @@
 use crate::store::image_index::{ImageEntry, ImageMatch};
 use std::sync::Arc;
 
-#[derive(Clone, Debug)]
-pub struct JacketMatcherConfig {
-    pub similarity_threshold: f32,
-    /// HOG 매칭이 완전히 제거됨에 따라, `margin_threshold`와 `disable_hog`는
-    /// 더 이상 런타임 매칭에 실질적 영향을 미치지 않지만, 사용자 설정 파일(`settings.user.json`)
-    /// 호환성을 깨지 않고 무해하게 유지하기 위해 필드를 보존합니다.
-    pub margin_threshold: f32,
-    pub disable_hog: bool,
-}
-
 #[derive(Debug)]
 struct MatchCache {
     recent_indices: Vec<usize>,
@@ -18,7 +8,7 @@ struct MatchCache {
 
 pub struct JacketMatcher {
     entries: Arc<Vec<ImageEntry>>,
-    config: JacketMatcherConfig,
+    similarity_threshold: f32,
     cache: std::sync::Mutex<MatchCache>,
     // SoA (Structure of Arrays) 평탄화 버퍼: L1/L2 CPU 캐시 연속성 극대화 및 SIMD 가속
     phash_list: Vec<u64>,
@@ -38,7 +28,7 @@ impl JacketMatcher {
     /// 95% 이상의 완전 불일치 곡 후보군들은 POPCNT 3번으로 즉시 탈락(Early Exit)됩니다.
     const HAMMING_EARLY_EXIT_THRESHOLD: u32 = 42;
 
-    pub fn new(entries: Arc<Vec<ImageEntry>>, config: JacketMatcherConfig) -> Self {
+    pub fn new(entries: Arc<Vec<ImageEntry>>, similarity_threshold: f32) -> Self {
         let phash_list = entries.iter().map(|e| e.phash).collect();
         let dhash_list = entries.iter().map(|e| e.dhash).collect();
         let ahash_list = entries.iter().map(|e| e.ahash).collect();
@@ -58,7 +48,7 @@ impl JacketMatcher {
 
         Self {
             entries,
-            config,
+            similarity_threshold,
             cache: std::sync::Mutex::new(MatchCache {
                 recent_indices: Vec::new(),
             }),
@@ -182,7 +172,7 @@ impl JacketMatcher {
         }
 
         if let Some(idx) = best_idx {
-            if best_sim >= self.config.similarity_threshold {
+            if best_sim >= self.similarity_threshold {
                 self.update_cache(idx);
                 return Some(ImageMatch {
                     image_id: self.entries[idx].image_id.clone(),
@@ -215,12 +205,7 @@ mod tests {
             dummy_entry("song-a", 0x0000_0000_0000_0000),
             dummy_entry("song-b", 0xFFFF_FFFF_FFFF_FFFF),
         ]);
-        let config = JacketMatcherConfig {
-            similarity_threshold: 0.75,
-            margin_threshold: 3.0,
-            disable_hog: false,
-        };
-        let matcher = JacketMatcher::new(entries, config);
+        let matcher = JacketMatcher::new(entries, 0.75);
 
         // 8x8 BGRA 이미지 모킹 (전부 0)
         let query_data = vec![0u8; 8 * 8 * 4];

@@ -216,8 +216,13 @@ mod tests {
                 {"title": "2", "pattern": "MX", "score": 95.0, "maxCombo": false}
             ]
         });
-        rdb.merge_varchive_fetched_records("76561198000000000", 4, &v_payload, false)
-            .unwrap();
+        rdb.merge_varchive_fetched_records(
+            "76561198000000000",
+            overmax_core::Mode::B4,
+            &v_payload,
+            false,
+        )
+        .unwrap();
 
         let vdb = VArchiveDB::new();
         let candidates = build_candidates(&vdb, &rdb, "76561198000000000");

@@ -8,14 +8,13 @@ use crate::community::client::VArchiveDB;
 use crate::community::sheet_meta::{
     AssistMeta, GoldMeta, PatternMetaEntry, PatternSheetMeta, PatternSheetMetaItem,
 };
-use crate::config::compatibility::DataCompatibility;
+use crate::config::paths::AppPaths;
 use crate::config::settings::Settings;
 use crate::gateway::asset_download::{
     download_asset_bytes, download_asset_text, fetch_github_release_asset_url,
 };
 use overmax_core::Mode;
 
-const PATTERN_META_CACHE: &str = "cache/pattern_meta.json";
 const IMAGE_DB_OWNER: &str = "orphera";
 const IMAGE_DB_REPO: &str = "overmax-image-db";
 const IMAGE_DB_ASSET: &str = "image_index.db";
@@ -53,24 +52,24 @@ pub struct StartupCacheManager {
 }
 
 impl StartupCacheManager {
-    pub fn init(root: &Path, settings: &Settings, log_tx: Sender<String>) -> Self {
-        let root_buf = root.to_path_buf();
+    pub fn init(paths: &AppPaths, settings: &Settings, log_tx: Sender<String>) -> Self {
+        let paths_clone = paths.clone();
         let settings_clone = settings.clone();
         let (tx, rx) = mpsc::channel();
 
-        if !has_all_required_caches(root, settings) {
+        if !has_all_required_caches(paths) {
             let log_tx_clone = log_tx.clone();
-            refresh_startup_caches(root, settings, &mut |msg| {
+            refresh_startup_caches(paths, settings, &mut |msg| {
                 let _ = log_tx_clone.send(msg);
             });
         } else {
             std::thread::spawn(move || {
                 let mut logs = Vec::new();
                 let mut updated_any = false;
-                let image_path = root_buf.join(&settings_clone.jacket_matcher().db_path);
+                let image_path = paths_clone.image_index_db();
                 let image_version_before = local_version(&image_path);
 
-                refresh_startup_caches(&root_buf, &settings_clone, &mut |msg| {
+                refresh_startup_caches(&paths_clone, &settings_clone, &mut |msg| {
                     if msg.contains("갱신 완료") || msg.contains("업데이트 완료") {
                         updated_any = true;
                     }
@@ -82,10 +81,9 @@ impl StartupCacheManager {
                 }
 
                 if updated_any {
-                    let compat = DataCompatibility::current();
-                    let songs_path = root_buf.join(compat.songs_json);
-                    let dlcs_path = root_buf.join(compat.dlcs_json);
-                    let meta_path = root_buf.join(PATTERN_META_CACHE);
+                    let songs_path = paths_clone.songs_json();
+                    let dlcs_path = paths_clone.dlcs_json();
+                    let meta_path = paths_clone.pattern_meta_json();
 
                     let mut new_vdb = VArchiveDB::new();
                     let _ = new_vdb.load_dlcs_from_file(&dlcs_path);
@@ -134,18 +132,11 @@ impl StartupCacheManager {
     }
 }
 
-pub fn has_all_required_caches(root: &Path, settings: &Settings) -> bool {
-    let varchive = settings.varchive();
-
-    let songs_path = root.join(&varchive.cache_path);
-    let dlcs_path = root.join(&varchive.dlcs_cache_path);
-    let pattern_meta_path = root.join(PATTERN_META_CACHE);
-    let image_db_path = root.join(&settings.jacket_matcher().db_path);
-
-    is_valid_file(&songs_path)
-        && is_valid_file(&dlcs_path)
-        && is_valid_file(&pattern_meta_path)
-        && is_valid_file(&image_db_path)
+fn has_all_required_caches(paths: &AppPaths) -> bool {
+    is_valid_file(&paths.songs_json())
+        && is_valid_file(&paths.dlcs_json())
+        && is_valid_file(&paths.pattern_meta_json())
+        && is_valid_file(&paths.image_index_db())
 }
 
 fn is_valid_file(path: &Path) -> bool {
@@ -155,14 +146,13 @@ fn is_valid_file(path: &Path) -> bool {
             .unwrap_or(false)
 }
 
-pub fn refresh_startup_caches(root: &Path, settings: &Settings, log: LogFn<'_>) {
-    refresh_songs_json(root, settings, &mut *log);
-    refresh_dlcs_json(root, settings, &mut *log);
+fn refresh_startup_caches(paths: &AppPaths, settings: &Settings, log: LogFn<'_>) {
+    let songs_path = paths.songs_json();
+    let dlcs_path = paths.dlcs_json();
+    refresh_songs_json(&songs_path, settings, &mut *log);
+    refresh_dlcs_json(&dlcs_path, settings, &mut *log);
 
     // Load VArchiveDB dynamically to map CSV rows to song IDs
-    let compat = DataCompatibility::current();
-    let songs_path = root.join(compat.songs_json);
-    let dlcs_path = root.join(compat.dlcs_json);
     let mut varchive_db = VArchiveDB::new();
 
     // Load dlcs first if available
@@ -174,22 +164,21 @@ pub fn refresh_startup_caches(root: &Path, settings: &Settings, log: LogFn<'_>) 
         ));
     }
 
-    refresh_pattern_meta(root, &varchive_db, &mut *log);
-    refresh_image_index(root, settings, &mut *log);
+    refresh_pattern_meta(&paths.pattern_meta_json(), &varchive_db, &mut *log);
+    refresh_image_index(&paths.image_index_db(), &mut *log);
 }
 
-fn refresh_songs_json(root: &Path, settings: &Settings, log: LogFn<'_>) {
-    let varchive = settings.varchive();
-    let path = root.join(&varchive.cache_path);
+fn refresh_songs_json(path: &Path, settings: &Settings, log: LogFn<'_>) {
+    let varchive = &settings.varchive;
     let ttl = varchive.cache_ttl_sec;
-    if !is_stale(&path, Duration::from_secs(ttl)) {
+    if !is_stale(path, Duration::from_secs(ttl)) {
         return;
     }
     let url = &varchive.songs_api_url;
     let timeout = varchive.download_timeout_sec;
     match download_asset_bytes(url, Some(Duration::from_secs(timeout))) {
         Ok(bytes) => {
-            if let Err(e) = write_atomic(&path, &bytes) {
+            if let Err(e) = write_atomic(path, &bytes) {
                 log(format!("[Cache] songs.json 저장 실패: {e}"));
             } else {
                 log("[Cache] songs.json 갱신 완료".into());
@@ -199,18 +188,17 @@ fn refresh_songs_json(root: &Path, settings: &Settings, log: LogFn<'_>) {
     }
 }
 
-fn refresh_dlcs_json(root: &Path, settings: &Settings, log: LogFn<'_>) {
-    let varchive = settings.varchive();
-    let path = root.join(&varchive.dlcs_cache_path);
+fn refresh_dlcs_json(path: &Path, settings: &Settings, log: LogFn<'_>) {
+    let varchive = &settings.varchive;
     let ttl = varchive.cache_ttl_sec;
-    if !is_stale(&path, Duration::from_secs(ttl)) {
+    if !is_stale(path, Duration::from_secs(ttl)) {
         return;
     }
     let url = &varchive.dlcs_api_url;
     let timeout = varchive.download_timeout_sec;
     match download_asset_bytes(url, Some(Duration::from_secs(timeout))) {
         Ok(bytes) => {
-            if let Err(e) = write_atomic(&path, &bytes) {
+            if let Err(e) = write_atomic(path, &bytes) {
                 log(format!("[Cache] dlcs.json 저장 실패: {e}"));
             } else {
                 log("[Cache] dlcs.json 갱신 완료".into());
@@ -220,9 +208,8 @@ fn refresh_dlcs_json(root: &Path, settings: &Settings, log: LogFn<'_>) {
     }
 }
 
-fn refresh_pattern_meta(root: &Path, varchive_db: &VArchiveDB, log: LogFn<'_>) {
-    let path = root.join(PATTERN_META_CACHE);
-    if !is_stale(&path, DAY) {
+fn refresh_pattern_meta(path: &Path, varchive_db: &VArchiveDB, log: LogFn<'_>) {
+    if !is_stale(path, DAY) {
         return;
     }
     type Key = (String, overmax_core::Mode, overmax_core::Difficulty);
@@ -245,30 +232,29 @@ fn refresh_pattern_meta(root: &Path, varchive_db: &VArchiveDB, log: LogFn<'_>) {
     let Ok(text) = serde_json::to_vec_pretty(&entries) else {
         return;
     };
-    if let Err(e) = write_atomic(&path, &text) {
+    if let Err(e) = write_atomic(path, &text) {
         log(format!("[Cache] pattern_meta.json 저장 실패: {e}"));
     } else {
         log("[Cache] pattern_meta.json 갱신 완료".into());
     }
 }
 
-fn refresh_image_index(root: &Path, settings: &Settings, log: LogFn<'_>) {
-    let path = root.join(&settings.jacket_matcher().db_path);
+fn refresh_image_index(path: &Path, log: LogFn<'_>) {
     let Ok((tag, url)) =
         fetch_github_release_asset_url(IMAGE_DB_OWNER, IMAGE_DB_REPO, IMAGE_DB_ASSET)
     else {
         log("[ImageDBUpdater] 릴리즈 정보 조회 실패".into());
         return;
     };
-    if local_version(&path).as_deref() == Some(tag.as_str()) && path.exists() {
+    if is_valid_file(path) && local_version(path).as_deref() == Some(tag.as_str()) {
         log(format!("[ImageDBUpdater] 최신 버전 유지 중: {tag}"));
         return;
     }
     match download_asset_bytes(&url, Some(Duration::from_secs(60)))
-        .and_then(|b| write_atomic(&path, &b))
+        .and_then(|b| write_atomic(path, &b))
     {
         Ok(()) => {
-            let _ = std::fs::write(version_path(&path), &tag);
+            let _ = std::fs::write(version_path(path), &tag);
             log(format!("[ImageDBUpdater] 업데이트 완료: {tag}"));
         }
         Err(e) => log(format!("[ImageDBUpdater] 다운로드 실패: {e}")),

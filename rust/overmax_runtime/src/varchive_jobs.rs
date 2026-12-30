@@ -3,6 +3,7 @@
 //! UI 프레임워크에 의존하지 않도록 화면 갱신 요청(`Notify`)과 로그 출력(`LogSink`)은
 //! 호출자가 주입한다.
 
+use overmax_core::Mode;
 use overmax_data::community::varchive_api;
 use overmax_data::{build_candidates, RecordDB, SyncCandidate, VArchiveDB};
 use std::path::PathBuf;
@@ -44,15 +45,14 @@ pub fn spawn_fetch(
     notify: Notify,
 ) {
     std::thread::spawn(move || {
-        let buttons = if button == 0 {
-            vec![4, 5, 6, 8]
-        } else {
-            vec![button]
-        };
-        for b in buttons {
+        let modes = Mode::ALL
+            .into_iter()
+            .filter(|mode| button == 0 || mode.button_count() == button);
+        for mode in modes {
+            let b = mode.button_count();
             log(format!("[VArchiveClient] 기록 요청 중: {} ({}B)", v_id, b));
 
-            let since = record_db.get_latest_updated_at_from_db(&steam_id, b);
+            let since = record_db.get_latest_updated_at_from_db(&steam_id, mode);
             if let Some(ref s) = since {
                 log(format!("[VArchiveClient] 증분 조회 적용 (since={})", s));
             }
@@ -60,8 +60,12 @@ pub fn spawn_fetch(
             match varchive_api::fetch_records_blocking(&v_id, b, since.as_deref()) {
                 Ok(data) => {
                     let clear_first = since.is_none();
-                    let save_res =
-                        record_db.merge_varchive_fetched_records(&steam_id, b, &data, clear_first);
+                    let save_res = record_db.merge_varchive_fetched_records(
+                        &steam_id,
+                        mode,
+                        &data,
+                        clear_first,
+                    );
 
                     if let Err(e) = save_res {
                         log(format!("[VArchiveClient] 캐시 저장 실패: {}", e));
@@ -149,17 +153,18 @@ fn sync_varchive_cache_after_upload(
     steam: &str,
     candidate: &SyncCandidate,
 ) -> Result<Option<usize>, UploadCacheError> {
-    let btn = overmax_data::config::varchive_account::button_num(candidate.button_mode.as_str());
+    let mode = candidate.button_mode;
+    let btn = mode.button_count();
 
     if !v_id.is_empty() {
         match varchive_api::fetch_single_song_records_blocking(v_id, btn, candidate.song_id) {
             Ok(data) => record_db
-                .merge_varchive_fetched_records(steam, btn, &data, false)
+                .merge_varchive_fetched_records(steam, mode, &data, false)
                 .map_err(UploadCacheError::ApiOkMergeFailed)?,
             Err(e) => {
                 let payload = upload_fallback_payload(candidate);
                 record_db
-                    .merge_varchive_fetched_records(steam, btn, &payload, false)
+                    .merge_varchive_fetched_records(steam, mode, &payload, false)
                     .map_err(|ue| UploadCacheError::ApiAndFallbackFailed {
                         api: e,
                         fallback: ue,
@@ -169,22 +174,16 @@ fn sync_varchive_cache_after_upload(
     } else {
         let payload = upload_fallback_payload(candidate);
         record_db
-            .merge_varchive_fetched_records(steam, btn, &payload, false)
+            .merge_varchive_fetched_records(steam, mode, &payload, false)
             .map_err(UploadCacheError::FallbackFailed)?
     };
 
-    Ok(record_db
-        .get_varchive_top50_rank(
-            steam,
-            candidate.button_mode,
-            &candidate.song_id.to_string(),
-            candidate.difficulty,
-        )
-        .ok()
-        .flatten())
+    let top50 = record_db.get_varchive_top50_summary(steam, mode);
+    let key = (candidate.song_id, mode, candidate.difficulty);
+    Ok(top50.rank_map.get(&key).copied())
 }
 
-/// 오프라인/실패 폴백용 단일 곡 기록 페이로드.
+/// 서버에서 다시 읽지 못했을 때 대신 넣는 기록. 서버만 아는 레이팅과 시각은 적지 않는다.
 fn upload_fallback_payload(candidate: &SyncCandidate) -> serde_json::Value {
     serde_json::json!({
         "records": [
@@ -192,8 +191,7 @@ fn upload_fallback_payload(candidate: &SyncCandidate) -> serde_json::Value {
                 "title": candidate.song_id,
                 "pattern": candidate.difficulty,
                 "score": candidate.overmax_rate,
-                "maxCombo": candidate.overmax_mc,
-                "updatedAt": ""
+                "maxCombo": candidate.overmax_mc
             }
         ]
     })

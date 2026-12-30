@@ -177,7 +177,7 @@ impl DetectionWorker {
                 .ok()
                 .and_then(|value| *value);
             let fps =
-                (1000 / self.settings.screen_capture().active_sleep_ms.max(1)).clamp(1, 30) as u32;
+                (1000 / self.settings.screen_capture.active_sleep_ms.max(1)).clamp(1, 30) as u32;
             let poll = portal.poll(
                 || tracker.game_snapshot().map(|value| value.is_some()),
                 || {
@@ -645,7 +645,7 @@ mod tests {
         let (game_tx, _game_rx) = mpsc::channel();
         let (detection_tx, detection_rx) = mpsc::channel();
         let mut worker = DetectionWorker::new(
-            std::path::PathBuf::new(),
+            overmax_data::AppPaths::new_portable(""),
             Settings::default(),
             std::sync::Arc::new(std::sync::Mutex::new(serde_json::Value::Null)),
             log_tx,
@@ -696,7 +696,7 @@ mod tests {
         let (game_tx, _game_rx) = mpsc::channel();
         let (detection_tx, detection_rx) = mpsc::channel();
         let mut worker = DetectionWorker::new(
-            std::path::PathBuf::new(),
+            overmax_data::AppPaths::new_portable(""),
             Settings::default(),
             std::sync::Arc::new(std::sync::Mutex::new(serde_json::Value::Null)),
             log_tx,
@@ -727,7 +727,7 @@ mod tests {
         let (game_tx, _game_rx) = mpsc::channel();
         let (detection_tx, detection_rx) = mpsc::channel();
         let mut worker = DetectionWorker::new(
-            std::path::PathBuf::new(),
+            overmax_data::AppPaths::new_portable(""),
             Settings::default(),
             std::sync::Arc::new(std::sync::Mutex::new(serde_json::Value::Null)),
             log_tx,

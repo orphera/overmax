@@ -1,6 +1,7 @@
 use super::{
-    diff_settings, load_base_settings, load_merged_settings, merge_settings_layers,
-    normalize_settings, AutoUploadScope, Settings, SettingsPaths,
+    diff_settings, load_base_settings_from_paths, load_merged_settings_from_paths,
+    merge_settings_layers, normalize_settings, save_user_settings_to_path, AutoUploadScope,
+    Settings, SettingsPaths,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -18,11 +19,12 @@ fn load_base_ignores_user_json_layer() {
     .unwrap();
 
     let defaults = json!({"overlay":{"scale":1.0,"base_opacity":0.8}});
-    let base = load_base_settings(&root, defaults.clone());
+    let paths = SettingsPaths::in_dir(&root);
+    let base = load_base_settings_from_paths(&paths, defaults.clone());
     assert_eq!(base["overlay"]["scale"], json!(1.25));
     assert_eq!(base["overlay"]["base_opacity"], json!(0.8));
 
-    let merged = load_merged_settings(&root, defaults);
+    let merged = load_merged_settings_from_paths(&paths, defaults);
     assert_eq!(merged["overlay"]["base_opacity"], json!(0.3));
 
     let _ = fs::remove_dir_all(root);
@@ -73,7 +75,8 @@ fn loads_settings_json_then_user_settings_json_from_root() {
     )
     .unwrap();
 
-    let merged = load_merged_settings(&root, json!({"overlay":{"scale":1.0}}));
+    let paths = SettingsPaths::in_dir(&root);
+    let merged = load_merged_settings_from_paths(&paths, json!({"overlay":{"scale":1.0}}));
     assert_eq!(merged["overlay"]["scale"], json!(1.25));
     assert_eq!(merged["overlay"]["base_opacity"], json!(0.7));
 
@@ -119,13 +122,8 @@ fn test_normalize_settings() {
             "scale": 1.1, // should snap to 1.0 or 1.25. (1.1-1.0)=0.1, (1.25-1.1)=0.15 => 1.0
             "base_opacity": 1.5 // should clamp to 1.0
         },
-        "window_tracker": {
-            "poll_interval_sec": 0.01 // should become 0.05
-        },
         "varchive": {
-            "user_map": {
-                "some_id": "some_v_id"
-            }
+            "auto_upload": {"delay_sec": 10} // should snap to 3
         },
         "recommend": {
             "target_rate": 99.6 // should snap to 99.5 or 99.7 => (99.6-99.5)=0.1 vs (99.7-99.6)=0.1 => 99.5
@@ -140,11 +138,7 @@ fn test_normalize_settings() {
     assert_eq!(settings["language"], json!("auto"));
     assert_eq!(settings["overlay"]["scale"], json!(1.0));
     assert_eq!(settings["overlay"]["base_opacity"], json!(1.0));
-    assert_eq!(settings["window_tracker"]["poll_interval_sec"], json!(0.05));
-    assert_eq!(
-        settings["varchive"]["user_map"]["some_id"],
-        json!({"v_id": "some_v_id", "account_path": ""})
-    );
+    assert_eq!(settings["varchive"]["auto_upload"]["delay_sec"], json!(3));
     assert_eq!(settings["recommend"]["target_rate"], json!(99.5));
     assert_eq!(settings["ipc"]["port"], json!(30110));
 }
@@ -152,28 +146,58 @@ fn test_normalize_settings() {
 #[test]
 fn auto_upload_defaults_off_result_only_three_seconds() {
     let settings: Settings = serde_json::from_value(json!({"varchive": {}})).unwrap();
-    let auto = settings.varchive().auto_upload;
+    let auto = settings.varchive.auto_upload;
     assert!(!auto.enabled);
     assert_eq!(auto.scope, AutoUploadScope::ResultOnly);
     assert_eq!(auto.delay_sec, 3);
 }
 
+/// 저장소의 `settings.json`에 사용자 값을 얹어 `Settings`로 읽는다.
+fn settings_with(user: Value) -> Settings {
+    let packaged = include_str!("../../../../../settings.json");
+    let defaults = serde_json::from_str(packaged).unwrap();
+    serde_json::from_value(merge_settings_layers(defaults, json!({}), user)).unwrap()
+}
+
 #[test]
-fn normalize_settings_repairs_invalid_auto_upload_values() {
-    let mut settings = json!({
-        "varchive": {
-            "auto_upload": {"enabled": "yes", "scope": "everywhere", "delay_sec": 10}
-        }
-    });
+fn a_wrong_value_does_not_take_the_others_with_it() {
+    let good = || {
+        json!({
+            "recommend": {"target_rate": 97.0},
+            "sync_filter": {"mode_4b": false},
+            "varchive": {"user_map": {"1": {"v_id": "me"}}},
+        })
+    };
+    for wrong in [
+        json!({"overlay": {"lite_mode": "yes"}}),
+        json!({"overlay": {"always_visible": 1}}),
+        json!({"overlay": {"position": {"x": "5"}}}),
+        json!({"overlay": {"scale": {"x": 1}}}),
+        json!({"overlay": 5}),
+        json!({"varchive": {"auto_upload": {"scope": "everywhere", "enabled": "yes"}}}),
+        json!({"varchive": {"user_map": {"2": 5}}}),
+        json!({"ipc": {"port": 99999}}),
+    ] {
+        let mut user = good();
+        super::merge_layer(&mut user, wrong.clone(), "", &|_| true);
+        assert_eq!(settings_with(user), settings_with(good()), "{wrong}");
+    }
+}
 
-    normalize_settings(&mut settings);
+#[test]
+fn a_wrong_value_in_an_account_keeps_the_account() {
+    let user = json!({"varchive": {"user_map": {"1": {"v_id": "me", "account_path": 5}}}});
+    let accounts = settings_with(user).varchive.user_map;
+    assert_eq!(accounts["1"].v_id.as_deref(), Some("me"));
+    assert_eq!(accounts["1"].account_path, None);
+}
 
-    assert_eq!(
-        settings["varchive"]["auto_upload"],
-        json!({"enabled": false, "scope": "result_only", "delay_sec": 3})
-    );
-    // 교정된 값은 Settings 전체 역직렬화를 깨뜨리지 않아야 한다.
-    assert!(serde_json::from_value::<Settings>(settings).is_ok());
+#[test]
+fn old_accounts_are_read() {
+    let user = json!({"varchive": {"user_map": {"1": "me"}}});
+    let accounts = settings_with(user).varchive.user_map;
+    assert_eq!(accounts["1"].v_id.as_deref(), Some("me"));
+    assert_eq!(accounts["1"].account_path.as_deref(), Some(""));
 }
 
 #[test]
@@ -197,4 +221,53 @@ fn test_normalize_settings_keeps_valid_language() {
         normalize_settings(&mut settings);
         assert_eq!(settings["language"], json!(valid));
     }
+}
+
+#[test]
+fn user_settings_with_a_bom_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = SettingsPaths::in_dir(dir.path());
+    fs::write(
+        &paths.settings_user_json,
+        "\u{feff}{\"overlay\":{\"scale\":1.25}}",
+    )
+    .unwrap();
+
+    let merged = load_merged_settings_from_paths(&paths, json!({"overlay":{"scale":1.0}}));
+
+    assert_eq!(merged["overlay"]["scale"], json!(1.25));
+    assert!(paths.settings_user_json.exists());
+}
+
+#[test]
+fn unreadable_user_settings_are_set_aside() {
+    for text in [
+        r#"{"varchive":{"user_map":{"1":{"v_id":"me"}},}}"#,
+        "[]",
+        "",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = SettingsPaths::in_dir(dir.path());
+        fs::write(&paths.settings_user_json, text).unwrap();
+        let defaults = json!({"overlay":{"scale":1.0}});
+
+        assert_eq!(
+            load_merged_settings_from_paths(&paths, defaults.clone()),
+            defaults
+        );
+        save_user_settings_to_path(
+            &paths.settings_user_json,
+            &json!({"overlay":{"scale":1.25}}),
+        )
+        .unwrap();
+
+        let kept = fs::read_to_string(dir.path().join("settings.user.json.bad")).unwrap();
+        assert_eq!(kept, text);
+    }
+}
+
+/// 기본값은 `settings.json`과 `Default` 두 곳에 있다. 둘이 어긋나면 여기서 걸린다.
+#[test]
+fn packaged_settings_match_the_defaults() {
+    assert_eq!(settings_with(json!({})), Settings::default());
 }

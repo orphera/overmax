@@ -14,100 +14,58 @@ use linux::find_steam_path;
 #[cfg(target_os = "windows")]
 use windows::find_steam_path;
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct SteamUser {
     pub steam_id: String,
     pub persona_name: String,
     pub account_name: String,
+    /// 최근에 쓴 계정일수록 크다: MostRecent, AutoLogin, Timestamp 순으로 본다.
+    recency: (bool, bool, u64),
 }
 
 pub fn all_login_users() -> Vec<SteamUser> {
-    let mut results = Vec::new();
-    let Some(vdf) = read_loginusers_vdf() else {
-        return results;
-    };
-    let data = parse_vdf(&vdf);
-    let users = match data.get("users") {
-        Some(VdfVal::Obj(m)) => m,
-        _ => return results,
-    };
-    for (steam_id, user_data) in users {
-        let attrs = match user_data {
-            VdfVal::Obj(m) => m,
-            _ => continue,
-        };
-        let persona_name = if let Some(VdfVal::Str(s)) = attrs.get("personaname") {
-            s.clone()
-        } else {
-            String::new()
-        };
-        let account_name = if let Some(VdfVal::Str(s)) = attrs.get("accountname") {
-            s.clone()
-        } else {
-            String::new()
-        };
-        results.push(SteamUser {
-            steam_id: steam_id.clone(),
-            persona_name,
-            account_name,
-        });
-    }
-    results
+    read_loginusers_vdf()
+        .map(|vdf| login_users(&vdf))
+        .unwrap_or_default()
 }
 
 pub fn most_recent_steam_id() -> Option<String> {
-    let vdf = read_loginusers_vdf()?;
-    let data = parse_vdf(&vdf);
-    let users = match data.get("users")? {
-        VdfVal::Obj(m) => m,
-        _ => return None,
+    most_recent(all_login_users())
+}
+
+fn most_recent(users: Vec<SteamUser>) -> Option<String> {
+    users
+        .into_iter()
+        .max_by(|a, b| (a.recency, &a.steam_id).cmp(&(b.recency, &b.steam_id)))
+        .map(|user| user.steam_id)
+}
+
+fn login_users(vdf: &str) -> Vec<SteamUser> {
+    let Some(VdfVal::Obj(users)) = parse_vdf(vdf).remove("users") else {
+        return Vec::new();
     };
-
-    let mut most_recent_id = None;
-    let mut auto_login_id = None;
-    let mut max_timestamp: u64 = 0;
-    let mut max_timestamp_id = None;
-    let mut first_id = None;
-
-    for (steam_id, user_data) in users {
-        if first_id.is_none() {
-            first_id = Some(steam_id.clone());
-        }
-        let attrs = match user_data {
-            VdfVal::Obj(m) => m,
-            _ => continue,
-        };
-
-        if let Some(VdfVal::Str(s)) = attrs.get("mostrecent") {
-            if s == "1" {
-                most_recent_id = Some(steam_id.clone());
-            }
-        }
-
-        if let Some(VdfVal::Str(s)) = attrs.get("autologin") {
-            if s == "1" {
-                auto_login_id = Some(steam_id.clone());
-            }
-        }
-
-        if let Some(VdfVal::Str(s)) = attrs.get("timestamp") {
-            if let Ok(ts) = s.parse::<u64>() {
-                if ts >= max_timestamp {
-                    max_timestamp = ts;
-                    max_timestamp_id = Some(steam_id.clone());
-                }
-            }
-        }
-    }
-
-    if let Some(id) = most_recent_id {
-        Some(id)
-    } else if let Some(id) = auto_login_id {
-        Some(id)
-    } else if max_timestamp > 0 {
-        max_timestamp_id
-    } else {
-        first_id
-    }
+    users
+        .into_iter()
+        .filter_map(|(steam_id, attrs)| {
+            let VdfVal::Obj(attrs) = attrs else {
+                return None;
+            };
+            let text = |key: &str| match attrs.get(key) {
+                Some(VdfVal::Str(s)) => s.as_str(),
+                _ => "",
+            };
+            Some(SteamUser {
+                steam_id,
+                persona_name: text("personaname").to_string(),
+                account_name: text("accountname").to_string(),
+                recency: (
+                    text("mostrecent") == "1",
+                    text("autologin") == "1",
+                    text("timestamp").parse().unwrap_or(0),
+                ),
+            })
+        })
+        .collect()
 }
 
 fn read_loginusers_vdf() -> Option<String> {
@@ -220,36 +178,44 @@ fn take_until_quote(s: &str) -> Option<(String, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_vdf, VdfVal};
+    use super::{login_users, most_recent};
+
+    fn vdf(users: &[(&str, &str)]) -> String {
+        let users: String = users
+            .iter()
+            .map(|(id, attrs)| format!("\t\"{id}\"\n\t{{\n{attrs}\n\t}}\n"))
+            .collect();
+        format!("\"users\"\n{{\n{users}}}\n")
+    }
 
     #[test]
-    fn parse_sample_loginusers() {
-        let sample = r#""users"
-{
-    "76561198000000001"
-    {
-        "AccountName" "test"
-        "MostRecent" "0"
+    fn login_users_are_read() {
+        let text = vdf(&[("1", "\"AccountName\" \"test\"\n\"PersonaName\" \"Tester\"")]);
+        let users = login_users(&text);
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].steam_id, "1");
+        assert_eq!(users[0].account_name, "test");
+        assert_eq!(users[0].persona_name, "Tester");
+        assert!(login_users("").is_empty());
     }
-    "76561198000000002"
-    {
-        "AccountName" "main"
-        "MostRecent" "1"
-    }
-}
-"#;
-        let m = parse_vdf(sample);
-        let users = match m.get("users") {
-            Some(VdfVal::Obj(u)) => u,
-            _ => panic!("users"),
-        };
-        let u2 = match users.get("76561198000000002") {
-            Some(VdfVal::Obj(b)) => b,
-            _ => panic!("user2"),
-        };
-        assert!(matches!(
-            u2.get("mostrecent"),
-            Some(VdfVal::Str(s)) if s == "1"
-        ));
+
+    #[test]
+    fn the_most_recent_account_is_always_the_same_one() {
+        let old = "\"Timestamp\" \"10\"";
+        let new = "\"Timestamp\" \"20\"";
+        let auto = "\"AutoLogin\" \"1\"";
+        let recent = "\"MostRecent\" \"1\"";
+        for (users, expected) in [
+            (vec![("1", recent), ("2", auto), ("3", new)], Some("1")),
+            (vec![("1", old), ("2", auto), ("3", new)], Some("2")),
+            (vec![("1", old), ("2", new)], Some("2")),
+            (vec![("1", ""), ("2", "")], Some("2")),
+            (vec![], None),
+        ] {
+            // 표의 순서는 읽을 때마다 다르므로 여러 번 확인한다.
+            for _ in 0..20 {
+                assert_eq!(most_recent(login_users(&vdf(&users))).as_deref(), expected);
+            }
+        }
     }
 }

@@ -3,56 +3,27 @@ use std::path::Path;
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 use winreg::RegKey;
 
-fn has_loginusers_vdf(path: &Path) -> bool {
-    path.join("config").join("loginusers.vdf").exists()
-}
-
+/// Steam이 적어 둔 위치가 먼저다. 정해진 폴더에는 옮기기 전의 옛 설치가 남아 있을 수 있다.
 pub(super) fn find_steam_path() -> Option<String> {
-    for path in [r"C:\Program Files (x86)\Steam", r"C:\Program Files\Steam"] {
-        let p = Path::new(path);
-        if has_loginusers_vdf(p) {
-            return Some(path.to_string());
-        }
-    }
-
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    if let Ok(key) = hkcu.open_subkey(r"Software\Valve\Steam") {
-        if let Ok(steam_path) = key.get_value::<String, _>("SteamPath") {
-            let trimmed = steam_path
-                .trim()
-                .trim_end_matches('/')
-                .trim_end_matches('\\');
-            let p = Path::new(trimmed);
-            if !trimmed.is_empty() && has_loginusers_vdf(p) {
-                return Some(trimmed.to_string());
-            }
-        }
-    }
-
-    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-    for subkey in [r"Software\Valve\Steam", r"Software\Wow6432Node\Valve\Steam"] {
-        if let Ok(key) = hklm.open_subkey(subkey) {
-            for val_name in ["SteamPath", "InstallPath"] {
-                if let Ok(steam_path) = key.get_value::<String, _>(val_name) {
-                    let trimmed = steam_path
-                        .trim()
-                        .trim_end_matches('/')
-                        .trim_end_matches('\\');
-                    let p = Path::new(trimmed);
-                    if !trimmed.is_empty() && has_loginusers_vdf(p) {
-                        return Some(trimmed.to_string());
-                    }
-                }
-            }
-        }
-    }
-
-    let proc_path = find_steam_from_processes()?;
-    if has_loginusers_vdf(Path::new(&proc_path)) {
-        Some(proc_path)
-    } else {
-        None
-    }
+    let registry = [
+        (HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+        (HKEY_LOCAL_MACHINE, r"Software\Valve\Steam", "InstallPath"),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"Software\Wow6432Node\Valve\Steam",
+            "InstallPath",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(root, key, value)| {
+        let key = RegKey::predef(root).open_subkey(key).ok()?;
+        key.get_value::<String, _>(value).ok()
+    });
+    let fixed = [r"C:\Program Files (x86)\Steam", r"C:\Program Files\Steam"].map(String::from);
+    registry
+        .chain(fixed)
+        .chain(std::iter::once_with(find_steam_from_processes).flatten())
+        .find(|path| Path::new(path).join("config/loginusers.vdf").exists())
 }
 
 fn find_steam_from_processes() -> Option<String> {

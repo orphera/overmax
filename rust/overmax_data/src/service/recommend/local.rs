@@ -7,8 +7,8 @@ use crate::community::client::VArchiveDB;
 use crate::service::record_manager::RecordManager;
 
 use super::types::{
-    CandidateSearchParams, LocalRecommendFooter, RawCandidate, RecommendBundle, RecommendContext,
-    RecommendationSource, SourceStatus, StrategyFooterParams, StrategySortParams,
+    CandidateSearchParams, LocalRecommendFooter, RawCandidate, RecommendContext, RecommendEntry,
+    StrategyFooterParams, StrategySortParams,
 };
 
 pub struct LocalFloorRecommender {
@@ -116,17 +116,15 @@ impl LocalFloorRecommender {
     pub fn get_owned_dlc_set(&self) -> HashSet<String> {
         let mut owned: HashSet<String> = ["r", "rv", "p1", "p2", "gg"].map(String::from).into();
 
-        if self.rdb.is_ready() {
-            let recorded_ids = self.rdb.get_all_recorded_song_ids();
-            for song in &self.vdb.songs {
-                if recorded_ids.contains(&song.song_id) {
-                    let dlc_norm = song
-                        .dlc_code
-                        .to_lowercase()
-                        .replace(char::is_whitespace, "");
-                    if !dlc_norm.is_empty() {
-                        owned.insert(dlc_norm);
-                    }
+        let recorded_ids = self.rdb.get_all_recorded_song_ids();
+        for song in &self.vdb.songs {
+            if recorded_ids.contains(&song.song_id) {
+                let dlc_norm = song
+                    .dlc_code
+                    .to_lowercase()
+                    .replace(char::is_whitespace, "");
+                if !dlc_norm.is_empty() {
+                    owned.insert(dlc_norm);
                 }
             }
         }
@@ -216,10 +214,6 @@ impl LocalFloorRecommender {
     }
 
     fn merge_record_rates(&self, candidates: &mut [RawCandidate<'_>]) {
-        if !self.rdb.is_ready() {
-            return;
-        }
-
         let mut unique_ids = Vec::new();
         for c in candidates.iter() {
             if !unique_ids.contains(&c.song_id) {
@@ -242,46 +236,13 @@ impl LocalFloorRecommender {
         }
     }
 
-    pub fn recommend(&self, ctx: &RecommendContext) -> RecommendBundle {
-        <Self as RecommendationSource>::recommend(self, ctx)
-    }
-}
-
-impl RecommendationSource for LocalFloorRecommender {
-    fn source_id(&self) -> &str {
-        "local_floor"
-    }
-
-    fn source_label(&self) -> &str {
-        "유사 구간"
-    }
-
-    fn recommend(&self, ctx: &RecommendContext) -> RecommendBundle {
-        let current_song = match self.vdb.search_by_id(ctx.song_id) {
-            Some(s) => s,
-            None => {
-                return RecommendBundle {
-                    source_id: self.source_id().to_string(),
-                    source_label: self.source_label().to_string(),
-                    entries: Vec::new(),
-                    status: SourceStatus::Ok,
-                }
-            }
-        };
-
-        let current_pattern =
-            current_song.patterns[ctx.button_mode as usize][ctx.difficulty as usize].as_ref();
-
-        let p = match current_pattern {
-            Some(p) => p,
-            None => {
-                return RecommendBundle {
-                    source_id: self.source_id().to_string(),
-                    source_label: self.source_label().to_string(),
-                    entries: Vec::new(),
-                    status: SourceStatus::Ok,
-                }
-            }
+    pub fn recommend(&self, ctx: &RecommendContext) -> Vec<RecommendEntry> {
+        let Some(p) = self
+            .vdb
+            .search_by_id(ctx.song_id)
+            .and_then(|song| song.get_pattern(ctx.button_mode, ctx.difficulty))
+        else {
+            return Vec::new();
         };
 
         let ref_floor = Self::parse_floor_value(p.floor_name.as_ref());
@@ -336,13 +297,6 @@ impl RecommendationSource for LocalFloorRecommender {
             now_unix,
         });
 
-        let final_entries = candidates.into_iter().map(|c| c.into_entry()).collect();
-
-        RecommendBundle {
-            source_id: self.source_id().to_string(),
-            source_label: self.source_label().to_string(),
-            entries: final_entries,
-            status: SourceStatus::Ok,
-        }
+        candidates.into_iter().map(|c| c.into_entry()).collect()
     }
 }

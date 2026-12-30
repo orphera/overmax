@@ -11,64 +11,14 @@ use crate::service::recommend::scoring::{
     SessionPlayInfo, SessionTrend, SessionTrendState, SkillProfile,
 };
 use crate::service::recommend::{
-    CompositeRecommender, LocalFloorRecommender, ProviderCacheReader, RecommendContext,
-    RecommendReasonKind, RecommendStrategy, SourceStatus, VaryDim,
+    LocalFloorRecommender, ProviderCacheReader, RecommendContext, RecommendReasonKind,
+    RecommendResult, RecommendStrategy, Recommender, VaryDim,
 };
 use crate::service::record_manager::RecordManager;
 
-#[test]
-fn test_provider_cache_reader_fallback_when_file_missing() {
-    let temp_dir = std::env::temp_dir().join("overmax_test_cache_reader_missing");
-    let reader = ProviderCacheReader::new(
-        "test_provider",
-        "Test Provider",
-        &temp_dir,
-        vec![VaryDim::Mode],
-        Duration::from_secs(3600),
-    );
-
-    let ctx = RecommendContext {
-        song_id: 1,
-        button_mode: Mode::B4,
-        difficulty: Difficulty::NM,
-        floor_range: 0.0,
-        max_results: 6,
-        same_mode_only: true,
-        v_id: None,
-        strategy: RecommendStrategy::Smart,
-        target_rate: 99.0,
-    };
-
-    let bundle = reader.recommend(&ctx);
-    assert_eq!(bundle.status, SourceStatus::Error);
-    assert!(bundle.entries.is_empty());
-}
-
-#[test]
-fn test_provider_cache_reader_valid_json() {
-    let temp_dir = std::env::temp_dir().join("overmax_test_cache_reader_valid");
-    let _ = std::fs::create_dir_all(&temp_dir);
-    let cache_file = temp_dir.join("B4.json");
-
-    let json_content = r#"{
-        "protocol": "overmax-recommend/1",
-        "entries": [
-            { "song_id": 101, "mode": "4B", "diff": "SC", "score": 98.5, "reason": "14.2" },
-            { "song_id": 102, "mode": "4B", "diff": "HD", "score": 95.0 }
-        ]
-    }"#;
-    std::fs::write(&cache_file, json_content).unwrap();
-
-    let reader = ProviderCacheReader::new(
-        "test_provider",
-        "Test Provider",
-        &temp_dir,
-        vec![VaryDim::Mode],
-        Duration::from_secs(3600),
-    );
-
-    let ctx = RecommendContext {
-        song_id: 1,
+fn ctx(song_id: i32) -> RecommendContext {
+    RecommendContext {
+        song_id,
         button_mode: Mode::B4,
         difficulty: Difficulty::SC,
         floor_range: 0.0,
@@ -77,102 +27,69 @@ fn test_provider_cache_reader_valid_json() {
         v_id: None,
         strategy: RecommendStrategy::Smart,
         target_rate: 99.0,
-    };
-
-    let bundle = reader.recommend(&ctx);
-    assert_eq!(bundle.status, SourceStatus::Ok);
-    assert_eq!(bundle.entries.len(), 2);
-    assert_eq!(bundle.entries[0].song_id, 101);
-    assert_eq!(bundle.entries[0].floor_name.as_deref(), Some("14.2"));
-    assert_eq!(bundle.entries[0].score, Some(98.5));
-    assert_eq!(bundle.entries[1].song_id, 102);
-
-    let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }
 
-#[test]
-fn test_composite_recommender_with_varchive_db_preserves_provider() {
-    let temp_dir = std::env::temp_dir().join("overmax_test_composite_preserve");
-    let _ = std::fs::create_dir_all(&temp_dir);
-    let cache_file = temp_dir.join("B4.json");
-
-    let json_content = r#"{
-        "protocol": "overmax-recommend/1",
-        "entries": [
-            { "song_id": 101, "mode": "4B", "diff": "SC", "score": 98.5 }
-        ]
-    }"#;
-    std::fs::write(&cache_file, json_content).unwrap();
-
-    let reader = ProviderCacheReader::new(
-        "test_provider",
-        "Test Provider",
-        &temp_dir,
-        vec![VaryDim::Mode],
-        Duration::from_secs(3600),
-    );
-
+/// 4B SC가 모두 같은 층인 곡들.
+fn same_floor_songs(songs: &[(i32, &str)]) -> Arc<VArchiveDB> {
+    let songs = songs.iter().map(|(id, name)| {
+        serde_json::json!({
+            "name": name,
+            "title": id.to_string(),
+            "composer": "Artist",
+            "dlcCode": "RV",
+            "patterns": { "4B": { "SC": { "level": 14, "floorName": "14.2" } } }
+        })
+    });
     let mut vdb = VArchiveDB::new();
-    let song_json = serde_json::json!({
-        "name": "Song 101",
-        "title": "101",
-        "composer": "Artist",
-        "patterns": {
-            "4B": {
-                "SC": {
-                    "level": 14,
-                    "floorName": "14.2"
-                }
-            }
-        }
-    });
-    vdb.songs = vec![serde_json::from_value(song_json).unwrap()];
-
-    let db_path = temp_dir.join("record.db");
-    let db = crate::store::record_db::RecordDB::new(&db_path, None);
-    let rdb = Arc::new(RecordManager::new(Arc::new(db)));
-
-    let composite = CompositeRecommender::new(Arc::new(vdb), rdb).with_provider(reader);
-
-    let mut vdb2 = VArchiveDB::new();
-    let song_json2 = serde_json::json!({
-        "name": "Song 101 Updated",
-        "title": "101",
-        "composer": "Artist",
-        "patterns": {
-            "4B": {
-                "SC": {
-                    "level": 14,
-                    "floorName": "14.2"
-                }
-            }
-        }
-    });
-    vdb2.songs = vec![serde_json::from_value(song_json2).unwrap()];
-
-    let updated_composite = composite.with_varchive_db(Arc::new(vdb2));
-
-    let ctx = RecommendContext {
-        song_id: 101,
-        button_mode: Mode::B4,
-        difficulty: Difficulty::SC,
-        floor_range: 0.0,
-        max_results: 6,
-        same_mode_only: true,
-        v_id: None,
-        strategy: RecommendStrategy::Smart,
-        target_rate: 99.0,
-    };
-
-    let panel = updated_composite.recommend_panel(&ctx);
-    assert_eq!(panel.bundles.len(), 2);
-    assert_eq!(panel.bundles[0].source_id, "test_provider");
-    assert_eq!(panel.bundles[0].entries[0].song_name, "Song 101 Updated");
-    assert_eq!(panel.bundles[1].source_id, "local_floor");
-
-    let _ = std::fs::remove_dir_all(&temp_dir);
+    vdb.songs = songs.map(|s| serde_json::from_value(s).unwrap()).collect();
+    Arc::new(vdb)
 }
 
+fn no_records(dir: &std::path::Path) -> Arc<RecordManager> {
+    let db = crate::store::record_db::RecordDB::new(dir.join("record.db"), None);
+    Arc::new(RecordManager::new(Arc::new(db)))
+}
+
+#[test]
+fn external_recommendations_replace_the_local_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let songs = [(1, "One"), (101, "Song 101"), (102, "Song 102")];
+    let recommender = Recommender::new(same_floor_songs(&songs), no_records(dir.path()));
+    let with_provider = |ttl| {
+        let reader = ProviderCacheReader::new(dir.path(), vec![VaryDim::Mode], ttl);
+        recommender.clone().with_provider(reader)
+    };
+    let names = |result: RecommendResult| -> Vec<String> {
+        result.entries.into_iter().map(|e| e.song_name).collect()
+    };
+    let local = names(recommender.recommend(&ctx(1)));
+    assert_eq!(local, ["Song 101", "Song 102"]);
+    let provided = with_provider(Duration::from_secs(3600));
+    assert_eq!(
+        names(provided.recommend(&ctx(1))),
+        local,
+        "받은 파일이 없다"
+    );
+
+    let received = r#"{
+        "protocol": "overmax-recommend/1",
+        "entries": [
+            { "song_id": 1, "mode": "4B", "diff": "HD" },
+            { "song_id": 999, "mode": "4B", "diff": "SC", "score": 99.0 },
+            { "song_id": 102, "mode": "4B", "diff": "SC", "score": 98.5, "reason": "인기곡" }
+        ]
+    }"#;
+    std::fs::write(dir.path().join("B4.json"), received).unwrap();
+    let result = provided.recommend(&ctx(1));
+    assert_eq!(result.entries[0].score, Some(98.5));
+    assert_eq!(result.entries[0].floor_name.as_deref(), Some("인기곡"));
+    assert_eq!(result.total_count, 3, "평균은 로컬에서 구한다");
+    assert_eq!(names(result), ["Song 102", "One"], "모르는 곡은 빠진다");
+
+    let updated = provided.with_varchive_db(same_floor_songs(&[(1, "One"), (102, "New name")]));
+    assert_eq!(names(updated.recommend(&ctx(1))), ["New name", "One"]);
+}
 #[test]
 fn test_smart_recommend_false_sorts_by_classic_rate_and_omits_reason() {
     let mut vdb = VArchiveDB::new();
@@ -247,15 +164,15 @@ fn test_smart_recommend_false_sorts_by_classic_rate_and_omits_reason() {
         target_rate: 99.0,
     };
 
-    let bundle = recommender.recommend(&ctx);
-    assert_eq!(bundle.entries.len(), 2);
-    assert_eq!(bundle.entries[0].song_id, 2);
-    assert_eq!(bundle.entries[0].rate, Some(95.0));
-    assert_eq!(bundle.entries[0].reason, None);
+    let entries = recommender.recommend(&ctx);
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].song_id, 2);
+    assert_eq!(entries[0].rate, Some(95.0));
+    assert_eq!(entries[0].reason, None);
 
-    assert_eq!(bundle.entries[1].song_id, 3);
-    assert_eq!(bundle.entries[1].rate, Some(99.0));
-    assert_eq!(bundle.entries[1].reason, None);
+    assert_eq!(entries[1].song_id, 3);
+    assert_eq!(entries[1].rate, Some(99.0));
+    assert_eq!(entries[1].reason, None);
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
@@ -263,12 +180,8 @@ fn test_smart_recommend_false_sorts_by_classic_rate_and_omits_reason() {
 #[test]
 fn an_unknown_song_has_no_average() {
     let dir = tempfile::tempdir().unwrap();
-    let db = crate::store::record_db::RecordDB::new(dir.path().join("record.db"), None);
-    let recommender = CompositeRecommender::new(
-        Arc::new(VArchiveDB::new()),
-        Arc::new(RecordManager::new(Arc::new(db))),
-    );
-    let result = recommender.recommend(1, Mode::B4, Difficulty::SC, 0.0, 6, true);
+    let recommender = Recommender::new(same_floor_songs(&[]), no_records(dir.path()));
+    let result = recommender.recommend(&ctx(1));
     assert_eq!(result.avg_rate, -1.0);
 }
 
@@ -1086,8 +999,7 @@ fn test_candidate_ranking_integration_multi_signal_hierarchy() {
         target_rate: 99.0,
     };
 
-    let bundle = recommender.recommend(&ctx);
-    let entries = bundle.entries;
+    let entries = recommender.recommend(&ctx);
 
     assert_eq!(
         entries.len(),
@@ -1282,8 +1194,8 @@ fn test_8b_end_of_moonlight_scenario_gating_and_footer() {
         strategy: RecommendStrategy::Smart,
         target_rate: 99.0,
     };
-    let bundle_high = recommender.recommend(&ctx_high);
-    for entry in &bundle_high.entries {
+    let high = recommender.recommend(&ctx_high);
+    for entry in &high {
         if let Some(reason) = &entry.reason {
             assert_ne!(
                 reason.kind,

@@ -53,10 +53,12 @@ pub fn recommend_for_state(
                 }
             });
         }
-        let composite = recommender.clone().with_provider(reader);
-        return composite.recommend_panel(&rec_ctx).as_legacy_result();
+        return recommender
+            .clone()
+            .with_provider(reader)
+            .recommend(&rec_ctx);
     }
-    recommender.recommend_panel(&rec_ctx).as_legacy_result()
+    recommender.recommend(&rec_ctx)
 }
 
 /// 이보다 짧은 `ttl_sec`은 이 값으로 친다. 0이면 받자마자 낡은 것이 되어 보여 줄 수 없다.
@@ -64,7 +66,6 @@ const MIN_TTL_SEC: u64 = 10;
 
 struct Provider {
     url: String,
-    name: String,
     cache_dir: PathBuf,
 }
 
@@ -74,20 +75,16 @@ impl Provider {
         if !settings.enabled || url.is_empty() {
             return None;
         }
-        let name = settings.name.as_deref().filter(|name| !name.is_empty());
         // 주소마다 폴더를 나눈다. 서버를 바꿨을 때 앞 서버의 추천이 나오면 안 된다.
         let folder = url.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
         Some(Self {
             url: url.to_string(),
-            name: name.unwrap_or("external_provider").to_string(),
             cache_dir: root.join("cache").join("recommend_provider").join(folder),
         })
     }
 
     fn reader(&self, manifest: &ProviderManifest) -> ProviderCacheReader {
         ProviderCacheReader::new(
-            &self.name,
-            &self.name,
             &self.cache_dir,
             manifest.vary.clone(),
             Duration::from_secs(manifest.ttl_sec.max(MIN_TTL_SEC)),

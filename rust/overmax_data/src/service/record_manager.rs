@@ -103,10 +103,6 @@ impl RecordManager {
         Ok(false)
     }
 
-    pub fn is_ready(&self) -> bool {
-        self.record_db.is_ready
-    }
-
     /// 로컬 기록과 V-Archive 기록 가운데 더 좋은 것.
     pub fn get_rate_map(&self, song_ids: &[i32]) -> HashMap<RecordKey, RecordValue> {
         let mut result = self.record_db.get_rate_map(song_ids);
@@ -317,7 +313,7 @@ mod tests {
     #[test]
     fn test_recommendation_caching_and_stats() {
         use crate::community::client::VArchiveDB;
-        use crate::service::recommend::Recommender;
+        use crate::service::recommend::{RecommendContext, RecommendStrategy, Recommender};
 
         let mut vdb = VArchiveDB::new();
         let song1_json = serde_json::json!({
@@ -381,14 +377,17 @@ mod tests {
 
         let recommender = Recommender::new(Arc::new(vdb), record_manager);
 
-        let result = recommender.recommend(
-            1,
-            overmax_core::Mode::B4,
-            overmax_core::Difficulty::MX,
-            0.1,
-            10,
-            true,
-        );
+        let result = recommender.recommend(&RecommendContext {
+            song_id: 1,
+            button_mode: Mode::B4,
+            difficulty: Difficulty::MX,
+            floor_range: 0.0,
+            max_results: 6,
+            same_mode_only: true,
+            v_id: None,
+            strategy: RecommendStrategy::Smart,
+            target_rate: 99.0,
+        });
 
         assert_eq!(result.entries.len(), 1);
         assert_eq!(result.entries[0].song_id, 2);

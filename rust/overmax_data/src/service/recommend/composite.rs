@@ -5,41 +5,29 @@ use std::time::Duration;
 use overmax_core::{Difficulty, Mode};
 
 use crate::community::client::VArchiveDB;
-use crate::gateway::recommend_provider::parse_recommendations;
+use crate::gateway::recommend_provider::{parse_recommendations, ProviderEntry};
 use crate::service::record_manager::RecordManager;
 
 use super::local::LocalFloorRecommender;
-use super::types::{
-    RecommendBundle, RecommendContext, RecommendEntry, RecommendPanel, RecommendResult,
-    RecommendStrategy, RecommendationSource, SourceStatus, VaryDim,
-};
+use super::types::{RecommendContext, RecommendEntry, RecommendResult, VaryDim};
 
+/// 외부 서버에서 받아 둔 추천 파일.
 pub struct ProviderCacheReader {
-    pub source_id: String,
-    pub source_label: String,
-    pub cache_dir: PathBuf,
-    pub vary: Vec<VaryDim>,
-    pub ttl: Duration,
+    cache_dir: PathBuf,
+    vary: Vec<VaryDim>,
+    ttl: Duration,
 }
 
 impl ProviderCacheReader {
-    pub fn new(
-        source_id: impl Into<String>,
-        source_label: impl Into<String>,
-        cache_dir: impl Into<PathBuf>,
-        vary: Vec<VaryDim>,
-        ttl: Duration,
-    ) -> Self {
+    pub fn new(cache_dir: impl Into<PathBuf>, vary: Vec<VaryDim>, ttl: Duration) -> Self {
         Self {
-            source_id: source_id.into(),
-            source_label: source_label.into(),
             cache_dir: cache_dir.into(),
             vary,
             ttl,
         }
     }
 
-    pub fn cache_key(&self, ctx: &RecommendContext) -> String {
+    fn cache_key(&self, ctx: &RecommendContext) -> String {
         if self.vary.is_empty() {
             return "global".to_string();
         }
@@ -66,8 +54,15 @@ impl ProviderCacheReader {
         file_age(&self.cache_path(ctx)).is_some_and(|age| age <= self.ttl)
     }
 
-    pub fn recommend(&self, ctx: &RecommendContext) -> RecommendBundle {
-        <Self as RecommendationSource>::recommend(self, ctx)
+    /// 보여 줄 수 있는 추천. 파일이 없거나 시간이 지났으면 비어 있다.
+    fn read(&self, ctx: &RecommendContext) -> Vec<ProviderEntry> {
+        if !self.is_fresh(ctx) {
+            return Vec::new();
+        }
+        std::fs::read_to_string(self.cache_path(ctx))
+            .ok()
+            .and_then(|body| parse_recommendations(&body).ok())
+            .unwrap_or_default()
     }
 }
 
@@ -86,72 +81,13 @@ fn file_age(path: &Path) -> Option<Duration> {
     )
 }
 
-impl RecommendationSource for ProviderCacheReader {
-    fn source_id(&self) -> &str {
-        &self.source_id
-    }
-
-    fn source_label(&self) -> &str {
-        &self.source_label
-    }
-
-    fn recommend(&self, ctx: &RecommendContext) -> RecommendBundle {
-        let received = std::fs::read_to_string(self.cache_path(ctx))
-            .ok()
-            .and_then(|body| parse_recommendations(&body).ok())
-            .unwrap_or_default();
-        if received.is_empty() {
-            return RecommendBundle {
-                source_id: self.source_id.clone(),
-                source_label: self.source_label.clone(),
-                entries: Vec::new(),
-                status: SourceStatus::Error,
-            };
-        }
-        let mut entries = Vec::new();
-        for pe in received {
-            let Some(mode) = Mode::from_str(&pe.mode) else {
-                continue;
-            };
-            let Some(diff) = Difficulty::from_str(&pe.diff) else {
-                continue;
-            };
-            entries.push(RecommendEntry {
-                song_id: pe.song_id,
-                song_name: String::new(),
-                composer: String::new(),
-                button_mode: mode,
-                difficulty: diff,
-                level: None,
-                floor: None,
-                floor_name: pe.reason,
-                rate: None,
-                is_max_combo: false,
-                score: pe.score,
-                reason: None,
-            });
-        }
-
-        RecommendBundle {
-            source_id: self.source_id.clone(),
-            source_label: self.source_label.clone(),
-            entries,
-            status: if self.is_fresh(ctx) {
-                SourceStatus::Ok
-            } else {
-                SourceStatus::Stale
-            },
-        }
-    }
-}
-
 #[derive(Clone)]
-pub struct CompositeRecommender {
+pub struct Recommender {
     local: Arc<LocalFloorRecommender>,
     provider: Option<Arc<ProviderCacheReader>>,
 }
 
-impl CompositeRecommender {
+impl Recommender {
     pub fn new(vdb: Arc<VArchiveDB>, rdb: Arc<RecordManager>) -> Self {
         Self {
             local: Arc::new(LocalFloorRecommender::new(vdb, rdb)),
@@ -164,119 +100,70 @@ impl CompositeRecommender {
         self
     }
 
-    /// Re-binds the recommender with a newly updated VArchiveDB while preserving
-    /// existing providers and record manager references.
-    pub fn with_varchive_db(&self, new_vdb: Arc<VArchiveDB>) -> Self {
+    /// 곡 목록만 바꾼다.
+    pub fn with_varchive_db(&self, vdb: Arc<VArchiveDB>) -> Self {
         Self {
-            local: Arc::new(LocalFloorRecommender::new(new_vdb, self.local.rdb.clone())),
+            local: Arc::new(LocalFloorRecommender::new(vdb, self.local.rdb.clone())),
             provider: self.provider.clone(),
         }
     }
 
-    pub fn recommend_panel(&self, ctx: &RecommendContext) -> RecommendPanel {
-        let local_bundle = self.local.recommend(ctx);
-        let local_footer = self.local.floor_summary(ctx);
-
-        let provider_bundle = self.provider.as_ref().map(|p| {
-            let mut b = p.recommend(ctx);
-            self.enrich_bundle(&mut b);
-            b
-        });
-
-        let bundles = match provider_bundle {
-            Some(b) if b.status == SourceStatus::Ok && !b.entries.is_empty() => {
-                vec![b, local_bundle]
-            }
-            _ => vec![local_bundle],
-        };
-
-        RecommendPanel {
-            bundles,
-            local_footer: Some(local_footer),
+    /// 외부 추천이 있으면 그것을, 없으면 같은 층의 추천을 준다. 평균과 권장 레벨은 언제나 로컬에서 구한다.
+    pub fn recommend(&self, ctx: &RecommendContext) -> RecommendResult {
+        let mut entries = self.external_entries(ctx);
+        if entries.is_empty() {
+            entries = self.local.recommend(ctx);
+        }
+        let footer = self.local.floor_summary(ctx);
+        RecommendResult {
+            entries,
+            avg_rate: footer.avg_rate,
+            has_record_count: footer.has_record_count,
+            total_count: footer.total_count,
+            recommended_level: footer.recommended_level,
         }
     }
 
-    fn enrich_bundle(&self, bundle: &mut RecommendBundle) {
-        let vdb = &self.local.vdb;
-        let rdb = &self.local.rdb;
+    /// 받아 둔 추천에 곡과 기록을 붙인다. 곡 목록에 없는 곡은 뺀다.
+    fn external_entries(&self, ctx: &RecommendContext) -> Vec<RecommendEntry> {
+        let Some(provider) = &self.provider else {
+            return Vec::new();
+        };
+        let received = provider.read(ctx);
+        let song_ids: Vec<i32> = received.iter().map(|e| e.song_id).collect();
+        let records = self.local.rdb.get_rate_map(&song_ids);
 
-        let mut enriched_entries = Vec::new();
-        let mut unique_ids = Vec::new();
-
-        for entry in &bundle.entries {
-            let Some(song) = vdb.search_by_id(entry.song_id) else {
-                continue;
-            };
-
-            let pattern =
-                song.patterns[entry.button_mode as usize][entry.difficulty as usize].as_ref();
-            let level = pattern.and_then(|p| p.level);
-            let floor_val = pattern
-                .and_then(|p| LocalFloorRecommender::parse_floor_value(p.floor_name.as_ref()));
-
-            if !unique_ids.contains(&entry.song_id) {
-                unique_ids.push(entry.song_id);
-            }
-
-            enriched_entries.push(RecommendEntry {
-                song_id: entry.song_id,
-                song_name: song.name.to_string(),
-                composer: song.composer.to_string(),
-                button_mode: entry.button_mode,
-                difficulty: entry.difficulty,
-                level,
-                floor: floor_val,
-                floor_name: entry.floor_name.clone(),
-                rate: None,
-                is_max_combo: false,
-                score: entry.score,
-                reason: None,
-            });
-        }
-
-        if rdb.is_ready() && !unique_ids.is_empty() {
-            let rate_map = rdb.get_rate_map(&unique_ids);
-            for entry in &mut enriched_entries {
-                if let Some(&(rate, is_max_combo)) =
-                    rate_map.get(&(entry.song_id, entry.button_mode, entry.difficulty))
-                {
-                    entry.rate = Some(rate as f64);
-                    entry.is_max_combo = is_max_combo;
-                }
-            }
-        }
-
-        enriched_entries.sort_by(|a, b| {
+        let mut entries: Vec<RecommendEntry> = received
+            .into_iter()
+            .filter_map(|e| {
+                let mode = Mode::from_str(&e.mode)?;
+                let diff = Difficulty::from_str(&e.diff)?;
+                let song = self.local.vdb.search_by_id(e.song_id)?;
+                let pattern = song.get_pattern(mode, diff);
+                let record = records.get(&(e.song_id, mode, diff));
+                Some(RecommendEntry {
+                    song_id: e.song_id,
+                    song_name: song.name.to_string(),
+                    composer: song.composer.to_string(),
+                    button_mode: mode,
+                    difficulty: diff,
+                    level: pattern.and_then(|p| p.level),
+                    floor: pattern.and_then(|p| {
+                        LocalFloorRecommender::parse_floor_value(p.floor_name.as_ref())
+                    }),
+                    floor_name: e.reason,
+                    rate: record.map(|(rate, _)| f64::from(*rate)),
+                    is_max_combo: record.is_some_and(|(_, is_max_combo)| *is_max_combo),
+                    score: e.score,
+                    reason: None,
+                })
+            })
+            .collect();
+        entries.sort_by(|a, b| {
             b.score
                 .partial_cmp(&a.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-
-        bundle.entries = enriched_entries;
-    }
-
-    pub fn recommend(
-        &self,
-        song_id: i32,
-        button_mode: Mode,
-        difficulty: Difficulty,
-        floor_range: f64,
-        max_results: usize,
-        same_mode_only: bool,
-    ) -> RecommendResult {
-        let ctx = RecommendContext {
-            song_id,
-            button_mode,
-            difficulty,
-            floor_range,
-            max_results,
-            same_mode_only,
-            v_id: None,
-            strategy: RecommendStrategy::Smart,
-            target_rate: 99.0,
-        };
-        self.recommend_panel(&ctx).as_legacy_result()
+        entries
     }
 }
-
-pub type Recommender = CompositeRecommender;

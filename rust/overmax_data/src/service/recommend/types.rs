@@ -133,21 +133,6 @@ pub enum VaryDim {
     VId,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SourceStatus {
-    Ok,
-    Stale,
-    Error,
-}
-
-#[derive(Debug, Clone)]
-pub struct RecommendBundle {
-    pub source_id: String,
-    pub source_label: String,
-    pub entries: Vec<RecommendEntry>,
-    pub status: SourceStatus,
-}
-
 #[derive(Clone, Debug)]
 pub struct LocalRecommendFooter {
     pub avg_rate: f64,
@@ -165,36 +150,6 @@ impl LocalRecommendFooter {
             recommended_level: None,
         }
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct RecommendPanel {
-    pub bundles: Vec<RecommendBundle>,
-    pub local_footer: Option<LocalRecommendFooter>,
-}
-
-impl RecommendPanel {
-    pub fn as_legacy_result(&self) -> RecommendResult {
-        let entries = self
-            .bundles
-            .first()
-            .map(|b| b.entries.clone())
-            .unwrap_or_default();
-        let footer = &self.local_footer;
-        RecommendResult {
-            entries,
-            avg_rate: footer.as_ref().map(|f| f.avg_rate).unwrap_or(-1.0),
-            has_record_count: footer.as_ref().map(|f| f.has_record_count).unwrap_or(0),
-            total_count: footer.as_ref().map(|f| f.total_count).unwrap_or(0),
-            recommended_level: footer.as_ref().and_then(|f| f.recommended_level.clone()),
-        }
-    }
-}
-
-pub trait RecommendationSource: Send + Sync {
-    fn source_id(&self) -> &str;
-    fn source_label(&self) -> &str;
-    fn recommend(&self, ctx: &RecommendContext) -> RecommendBundle;
 }
 
 pub(crate) struct CandidateSearchParams {

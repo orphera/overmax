@@ -7,11 +7,10 @@ pub mod types;
 #[cfg(test)]
 mod tests;
 
-pub use composite::{CompositeRecommender, ProviderCacheReader, Recommender};
+pub use composite::{ProviderCacheReader, Recommender};
 pub use local::LocalFloorRecommender;
 pub use scoring::{calculate_performance_rating, SessionPlayInfo, SessionTrend, SessionTrendState};
 pub use types::{
-    LocalRecommendFooter, RecommendBundle, RecommendContext, RecommendEntry, RecommendPanel,
-    RecommendReason, RecommendReasonKind, RecommendResult, RecommendStrategy, RecommendationSource,
-    SourceStatus, VaryDim,
+    RecommendContext, RecommendEntry, RecommendReason, RecommendReasonKind, RecommendResult,
+    RecommendStrategy, VaryDim,
 };

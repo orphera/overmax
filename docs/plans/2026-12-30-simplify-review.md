@@ -1,6 +1,6 @@
 # 단순화 코드 리뷰 (2026-12-30)
 
-상태: **진행 중**. 모듈 1, 2, 3을 고쳤다. 모듈 3은 CI에서 Linux 테스트를 통과한 뒤에 합친다.
+상태: **진행 중**. 모듈 1, 2, 3을 고쳤다. 세 모듈 모두 CI를 통과했다.
 
 코드를 모듈별로 하나씩 읽고, 특수 처리를 줄일 곳을 찾는다. 한 번에 한 모듈만 본다: 리뷰 → 고칠 것 결정 → 고침 → 다음 모듈.
 
@@ -28,7 +28,7 @@
 | --- | --- | --- | ---: | --- |
 | 1 | 바탕 | `overmax_cv`, `overmax_frame`, `overmax_core` | 2,973 | **고침** (3절) |
 | 2 | 캡처 공용·Windows | `overmax_capture`의 `windows/`와 공용 파일 | 2,524 | **고침** (4절) |
-| 3 | 캡처 Linux | `overmax_capture`의 `linux/` | 5,807 | **고침** (5절), CI 전 |
+| 3 | 캡처 Linux | `overmax_capture`의 `linux/` | 5,807 | **고침** (5절) |
 | 4 | 판독기 | `overmax_detect`의 `templates/`, `play_state/`, `hysteresis` | 3,627 | |
 | 5 | 감지 파이프라인 | `overmax_detect`의 나머지 (아틀라스, 씬, ROI, 텔레메트리) | 5,127 | |
 | 6 | 데이터: 설정과 저장 | `overmax_data`의 `config/`, `store/` | 4,820 | |
@@ -455,8 +455,8 @@
 ### 확인한 것과 확인하지 못한 것
 
 - Linux용 타입 검사와 clippy: `overmax_capture`, `overmax_engine`, 앱이 통과했다(portal 기능 제외).
-- `portal`은 PipeWire만 가짜로 바꿔 타입 검사와 테스트를 했다. **수신부(`receiver.rs`)와 `pixels.rs`, 예제(`portal_capture_probe.rs`)는 컴파일하지 못했다.** CI에서 확인한다.
-- 캡처 엔진은 X 서버가 필요 없는 테스트만 돌렸다. 실제 캡처(`xcomposite_shm_lifecycle`)와 창 추적(`x11_ewmh_snapshot_lifecycle`)은 CI에서 확인한다.
+- `portal`은 PipeWire만 가짜로 바꿔 타입 검사와 테스트를 했다. 수신부(`receiver.rs`)와 `pixels.rs`는 이 PC에서 컴파일하지 못했고, CI에서 빌드와 테스트를 통과했다.
+- 캡처 엔진은 X 서버가 필요 없는 테스트만 돌렸다. 실제 X 서버를 쓰는 셋(`xcomposite_shm_lifecycle`, `x11_ewmh_snapshot_lifecycle`, `unavailable_capture_backend_is_deferred_to_set_target`)은 CI에서 통과했다(2026-12-30, 커밋 `6f4af67`).
 - 실제 Sway, Hyprland, niri, PipeWire에서의 동작은 확인하지 못했다.
 
 ### 고치는 순서

@@ -100,11 +100,10 @@ where
 async fn capture(
     connection: &Connection,
     commands: pipewire::channel::Receiver<StreamCommand>,
-    stop_stream: pipewire::channel::Sender<StreamCommand>,
+    stop_stream: &pipewire::channel::Sender<StreamCommand>,
     shared: Arc<Mutex<Mailbox>>,
     demand: Arc<AtomicBool>,
     max_fps: u32,
-    stop: &mut watch::Receiver<bool>,
 ) -> Result<(), String> {
     let portal = proxy(connection, PATH, "org.freedesktop.portal.ScreenCast").await?;
     let version: u32 = portal
@@ -191,19 +190,17 @@ async fn capture(
     let (target, fd) = tokio::select! {
         result = setup => result?,
         _ = closed.next() => return Err("Portal session closed during selection".into()),
-        _ = stop.changed() => return Ok(()),
     };
     let mut receiver = tokio::task::spawn_blocking(move || {
         receiver::run(fd.into(), target, commands, shared, demand, max_fps)
     });
-    let outcome = tokio::select! {
+    tokio::select! {
         result = &mut receiver => return result.map_err(|e| e.to_string())?,
-        _ = closed.next() => Err("Portal session closed".into()),
-        _ = stop.changed() => Ok(()),
-    };
+        _ = closed.next() => {}
+    }
     let _ = stop_stream.send(StreamCommand::Stop);
     let _ = receiver.await;
-    outcome
+    Err("Portal session closed".into())
 }
 
 pub(super) async fn run(
@@ -214,24 +211,28 @@ pub(super) async fn run(
     demand: Arc<AtomicBool>,
     max_fps: u32,
 ) -> Result<(), String> {
-    if *stop.borrow() {
-        return Ok(());
-    }
+    // Only this function watches for the stop signal, so it works at every step, even
+    // before a session handle has been returned.
+    let stopped = stop.changed();
+    tokio::pin!(stopped);
     let connection = tokio::select! {
-        result = tokio::time::timeout(Duration::from_secs(10), Connection::session()) => result.map_err(|_| "Portal bus connection timed out")?.map_err(|e| e.to_string())?,
-        _ = stop.changed() => return Ok(()),
+        biased;
+        _ = &mut stopped => return Ok(()),
+        result = tokio::time::timeout(Duration::from_secs(10), Connection::session()) => {
+            result.map_err(|_| "Portal bus connection timed out")?.map_err(|e| e.to_string())?
+        }
     };
-    // Cancellation must work even before a session handle has been returned.
-    // This connection belongs only to this capture. Closing it also terminates
-    // outstanding Portal requests and sessions owned by its unique bus name.
-    let mut setup_stop = stop.clone();
     let result = tokio::select! {
-        result = capture(&connection, commands, stop_stream.clone(), shared, demand, max_fps, &mut stop) => result,
-        _ = setup_stop.changed() => {
+        biased;
+        _ = &mut stopped => {
             let _ = stop_stream.send(StreamCommand::Stop);
             Ok(())
         }
+        result = capture(&connection, commands, &stop_stream, shared, demand, max_fps) => result,
     };
+    // This connection belongs only to this capture. Closing it also terminates
+    // outstanding Portal requests and sessions owned by its unique bus name. The
+    // receiver thread ends on the stop command; dropping the runtime waits for it.
     let _ = tokio::time::timeout(Duration::from_secs(2), connection.close()).await;
     result
 }
@@ -239,6 +240,18 @@ pub(super) async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stop_wins_before_the_bus_connection() {
+        let (stop, stop_rx) = watch::channel(false);
+        stop.send(true).unwrap();
+        let (commands, commands_rx) = pipewire::channel::channel();
+        let shared = Arc::new(Mutex::new(Mailbox::new()));
+        let demand = Arc::new(AtomicBool::new(true));
+        let ended = run(stop_rx, commands_rx, commands, shared, demand, 30).await;
+        assert_eq!(ended, Ok(()));
+    }
+
     #[test]
     fn validates_window_count_and_prefers_serial_without_inferring_identity() {
         let window = || HashMap::from([("source_type".into(), OwnedValue::from(2u32))]);

@@ -55,22 +55,17 @@ pub struct StartupCacheManager {
 }
 
 impl StartupCacheManager {
+    /// 언제나 뒤에서 받는다. 받은 것은 `poll_updates`로 넘어간다.
     pub fn init(paths: &AppPaths, settings: &Settings, log_tx: Sender<String>) -> Self {
         let paths = paths.clone();
         let settings = settings.clone();
         let (tx, rx) = mpsc::channel();
-        let mut log = move |msg| {
-            let _ = log_tx.send(msg);
-        };
-
-        if !has_all_required_caches(&paths) {
-            refresh_startup_caches(&paths, &settings, &mut log);
-        } else {
-            std::thread::spawn(move || {
-                let _ = tx.send(refresh_startup_caches(&paths, &settings, &mut log));
-            });
-        }
-
+        std::thread::spawn(move || {
+            let mut log = |msg| {
+                let _ = log_tx.send(msg);
+            };
+            let _ = tx.send(refresh_startup_caches(&paths, &settings, &mut log));
+        });
         Self { rx }
     }
     pub fn poll_updates(
@@ -89,20 +84,6 @@ impl StartupCacheManager {
         }
         polled
     }
-}
-
-fn has_all_required_caches(paths: &AppPaths) -> bool {
-    is_valid_file(&paths.songs_json())
-        && is_valid_file(&paths.dlcs_json())
-        && is_valid_file(&paths.pattern_meta_json())
-        && is_valid_file(&paths.image_index_db())
-}
-
-fn is_valid_file(path: &Path) -> bool {
-    path.exists()
-        && std::fs::metadata(path)
-            .map(|m| m.len() > 0)
-            .unwrap_or(false)
 }
 
 /// 받은 것을 읽을 수 있을 때만 파일을 바꾼다. 실패하면 옛 파일과 옛 시각이 남아

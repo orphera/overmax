@@ -75,16 +75,17 @@ impl CaptureFailure {
 }
 
 impl AdaptiveCaptureEngine {
-    pub fn new() -> Result<Self, String> {
+    #[allow(clippy::new_without_default)] // connects to the X server
+    pub fn new() -> Self {
         let (conn, failure) = match initialize() {
             Ok(conn) => (Some(conn), None),
             Err(error) => (None, Some(CaptureFailure::Permanent(error))),
         };
-        Ok(Self {
+        Self {
             conn,
             binding: None,
             failure,
-        })
+        }
     }
 
     fn record(&mut self, result: Result<(), CaptureFailure>) -> Result<(), String> {
@@ -99,11 +100,9 @@ impl AdaptiveCaptureEngine {
             }
         }
     }
-}
 
-impl CaptureEngine for AdaptiveCaptureEngine {
     /// A target that cannot be captured yet is not an error; `capture_bgra_inplace` says why.
-    fn set_target(&mut self, target: Option<WindowSnapshot>) -> Result<(), String> {
+    pub fn set_target(&mut self, target: Option<WindowSnapshot>) -> Result<(), String> {
         if let Some(conn) = &self.conn {
             let result = snapshot_window(target)
                 .map_err(CaptureFailure::Permanent)
@@ -116,6 +115,16 @@ impl CaptureEngine for AdaptiveCaptureEngine {
         }
     }
 
+    pub fn error_action(&self) -> CaptureErrorAction {
+        match &self.failure {
+            Some(CaptureFailure::Permanent(_)) => CaptureErrorAction::Stop,
+            Some(CaptureFailure::Reconnect(_)) => CaptureErrorAction::Reconnect,
+            Some(CaptureFailure::Transient(_)) | None => CaptureErrorAction::Retry,
+        }
+    }
+}
+
+impl CaptureEngine for AdaptiveCaptureEngine {
     fn capture_bgra_inplace(
         &mut self,
         _rect: WindowRect,
@@ -128,14 +137,6 @@ impl CaptureEngine for AdaptiveCaptureEngine {
             }
             (_, _, Some(failure)) => Err(failure.reason().to_string()),
             _ => Err("capture target is not bound".to_string()),
-        }
-    }
-
-    fn error_action(&self) -> CaptureErrorAction {
-        match &self.failure {
-            Some(CaptureFailure::Permanent(_)) => CaptureErrorAction::Stop,
-            Some(CaptureFailure::Reconnect(_)) => CaptureErrorAction::Reconnect,
-            Some(CaptureFailure::Transient(_)) | None => CaptureErrorAction::Retry,
         }
     }
 }

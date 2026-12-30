@@ -34,6 +34,7 @@ impl std::str::FromStr for PreferredCaptureEngine {
 /// How long to stay on GDI after DXGI failed, so it is not rebuilt on every frame.
 const DXGI_RETRY_INTERVAL: Duration = Duration::from_secs(3);
 
+#[derive(Default)]
 pub struct AdaptiveCaptureEngine {
     gdi: GdiCaptureEngine,
     dxgi: Option<DxgiCaptureEngine>,
@@ -46,17 +47,38 @@ pub struct AdaptiveCaptureEngine {
 }
 
 impl AdaptiveCaptureEngine {
-    /// Never fails on Windows. The Linux engine of the same name can.
-    pub fn new() -> Result<Self, String> {
-        Ok(Self {
-            gdi: GdiCaptureEngine::default(),
-            dxgi: None,
-            dxgi_failure: None,
-            preferred_engine: PreferredCaptureEngine::Gdi,
-            enable_gpu_atlas: false,
-            atlas_layout: None,
-            hdr_sdr_white_level: None,
-        })
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set_preferred_engine(&mut self, preferred: PreferredCaptureEngine) {
+        self.preferred_engine = preferred;
+    }
+
+    pub fn set_enable_gpu_atlas(&mut self, enable: bool) {
+        self.enable_gpu_atlas = enable;
+        self.update_atlas();
+    }
+
+    /// GPU 아틀라스 모드에서 화면의 어떤 사각형을 아틀라스 어디에 복사할지 정한다.
+    /// `None`(기본)이면 아틀라스 모드를 켜도 전체 프레임으로 캡처한다.
+    pub fn set_atlas_layout(&mut self, layout: Option<AtlasLayout>) {
+        self.atlas_layout = layout;
+        self.update_atlas();
+    }
+
+    pub fn set_hdr_sdr_white_level(&mut self, level: Option<f32>) {
+        self.hdr_sdr_white_level = level;
+        if let Some(dxgi) = &mut self.dxgi {
+            dxgi.set_hdr_sdr_white_level(level);
+        }
+    }
+
+    /// DXGI를 써야 하는데 못 써서 GDI로 읽고 있으면 그 이유.
+    pub fn dxgi_failure(&self) -> Option<&str> {
+        self.dxgi_failure
+            .as_ref()
+            .map(|(_, reason)| reason.as_str())
     }
 
     fn wants_dxgi(&self) -> bool {
@@ -101,33 +123,6 @@ fn is_multi_monitor() -> bool {
 }
 
 impl CaptureEngine for AdaptiveCaptureEngine {
-    fn set_preferred_engine(&mut self, preferred: PreferredCaptureEngine) {
-        self.preferred_engine = preferred;
-    }
-
-    fn set_enable_gpu_atlas(&mut self, enable: bool) {
-        self.enable_gpu_atlas = enable;
-        self.update_atlas();
-    }
-
-    fn set_atlas_layout(&mut self, layout: Option<AtlasLayout>) {
-        self.atlas_layout = layout;
-        self.update_atlas();
-    }
-
-    fn set_hdr_sdr_white_level(&mut self, level: Option<f32>) {
-        self.hdr_sdr_white_level = level;
-        if let Some(dxgi) = &mut self.dxgi {
-            dxgi.set_hdr_sdr_white_level(level);
-        }
-    }
-
-    fn dxgi_failure(&self) -> Option<&str> {
-        self.dxgi_failure
-            .as_ref()
-            .map(|(_, reason)| reason.as_str())
-    }
-
     fn capture_bgra_inplace(
         &mut self,
         rect: WindowRect,

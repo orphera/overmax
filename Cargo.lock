@@ -3029,23 +3029,20 @@ dependencies = [
  "overmax-core",
  "overmax-frame",
  "overmax_cv",
+ "tempfile",
 ]
 
 [[package]]
 name = "overmax-engine"
 version = "0.4.3"
 dependencies = [
- "image",
  "overmax-capture",
  "overmax-core",
  "overmax-data",
  "overmax-detect",
  "overmax-frame",
- "overmax_cv",
  "serde_json",
  "windows",
- "windows-future",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

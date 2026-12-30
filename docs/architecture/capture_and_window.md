@@ -6,7 +6,7 @@
 
 ## 1. 서브시스템 개요 및 제약 조건
 
-화면 캡처 및 윈도우 추적 모듈은 `rust/overmax_engine/src/capture/`에 위치하며 다음 제약을 만족하도록 설계되었다.
+화면 캡처 및 윈도우 추적 모듈은 `rust/overmax_capture/`에 위치하며 다음 제약을 만족하도록 설계되었다.
 
 1. **Zero Process Injection**: 대상 게임 프로세스의 메모리에 접근하지 않고 OS가 제공하는 캡처 API와 윈도우 관리 API만 사용한다.
 2. **최소 CPU/GPU 오버헤드**: 게임 플레이 중 프레임 드랍을 유발하지 않도록 적응형 폴링과 효율적인 캡처 백엔드를 선택한다.
@@ -33,12 +33,12 @@
   - 고성능, 초저지연 (0~2ms)             - 호환성 우수 (4~8ms)
 ```
 
-### 1) DXGI Desktop Duplication (`rust/overmax_engine/src/capture/capture_engine/dxgi.rs`)
+### 1) DXGI Desktop Duplication (`rust/overmax_capture/src/windows/capture/dxgi.rs`)
 * DirectX 11 Desktop Duplication API(`IDXGIOutputDuplication`)를 활용하여 GPU 프레임버퍼에서 직접 화면을 캡처한다.
 * 전체화면(Borderless/Exclusive) 환경에서 CPU 부하 없이 고속(1~2ms 이내)으로 프레임을 획득한다.
 * 다중 모니터 환경에서는 게임 창의 중심 좌표를 계산하여 해당 창이 위치한 활성 DXGI 디스플레이(`IDXGIOutput1`)를 동적으로 탐색하고, 전체 데스크톱 좌표계를 로컬 모니터 기준 오프셋으로 변환하여 크롭한다.
 
-### 2) Win32 GDI 캡처 (`rust/overmax_engine/src/capture/capture_engine/gdi.rs`)
+### 2) Win32 GDI 캡처 (`rust/overmax_capture/src/windows/capture/gdi.rs`)
 * Win32 `BitBlt` 및 `GetDIBits`를 사용하여 게임 윈도우의 클라이언트 DC(Device Context)로부터 픽셀 데이터를 가져온다.
 * 창모드 구동 시 다른 창에 가려지지 않은 영역을 안정적으로 캡처하며, 다양한 GPU/모니터 구성에서 높은 호환성을 제공한다.
 
@@ -48,7 +48,7 @@
   * 창모드 환경 또는 다중 모니터 특정 구성: **GDI 백엔드** 자동 전환.
 * DXGI 캡처 중 장치 분실(`DXGI_ERROR_DEVICE_REMOVED`, 모니터 해상도 변경 등)이 발생하면 즉시 GDI로 폴백하고 3초간 DXGI 재시도를 지연(쿨다운)하여 불필요한 시스템 콜 낭비를 차단한다.
 
-### 4) Linux XComposite / MIT-SHM (`rust/overmax_engine/src/capture/capture_engine/linux.rs`)
+### 4) Linux XComposite / MIT-SHM (`rust/overmax_capture/src/linux/capture_engine/mod.rs`)
 * Linux X11/XWayland 환경에서는 XComposite 확장을 통해 대상 게임 창의 Pixmap을 획득하고, XShm(MIT-SHM) 공유 메모리를 활용해 오버헤드 없이 BGRA 프레임을 캡처한다.
 * XWayland가 map/resize 이벤트 없이 backing pixmap을 내부적으로 교체할 때 이전 핸들이 멈춘 프레임(Frozen Frame)을 반환하는 문제를 차단하기 위해, 매 캡처마다 named pixmap 핸들을 안전하게 재획득하여 수명주기를 관리한다.
 
@@ -76,27 +76,21 @@
 
 ---
 
-## 4. 윈도우 추적 및 동적 스케줄링 (`WindowTracker`)
+## 4. 윈도우 추적 (`WindowTracker`, 감지 워커)
 
-게임 실행 상태와 창의 움직임에 따라 시스템 자원 소모를 최소화하기 위해 3단계 동적 폴링 주기를 적용한다.
+감지 워커가 한 바퀴 돌 때마다 게임 창을 찾는다. 조회는 14µs이고 한 바퀴는 짧아도 120ms(기본값)라서, 따로 간격을 두지 않는다. Linux는 X11 서버를 오가야 해서 300ms마다 묻는다.
 
-```
-[ 게임 창 미발견 ] ──(1000ms 주기)──► [ 대기 상태 (CPU 0%) ]
-       │
-[ 게임 창 발견 (정지 상태) ] ──(300ms 주기)──► [ 일반 디텍션 틱 ]
-       │
-[ 창 드래그 / 이동 감지 ] ──(16ms / 60FPS)──► [ 실시간 오버레이 스냅 추적 ]
-```
+창이 달라지면 읽던 것을 이렇게 다룬다. 두 OS와 Wayland Portal이 같은 규칙을 쓴다.
 
-1. **대기 주기 (1000ms)**:
-   게임 프로세스(`DJMAX RESPECT V`)가 실행되지 않았거나 창 핸들을 찾지 못한 경우, 1초에 한 번만 `FindWindowW`를 호출하여 CPU 사용량을 0%로 유지한다.
-2. **정지 주기 (300ms)**:
-   창이 정지된 상태에서는 300ms 간격으로 위치 변화 여부만 검사하여 불필요한 Win32 API 호출을 줄인다.
-3. **추적 주기 (16ms)**:
-   사용자가 창모드 상태에서 게임 창을 드래그하여 이동하는 중에는 60FPS(16ms) 주기로 즉시 전환하여 오버레이 창이 이질감 없이 게임 창 모서리에 밀착되도록 추적한다.
+| 일 | 읽던 화면 | 이미 알린 결과 |
+| --- | --- | --- |
+| 포커스를 잃음, 최소화, 창 크기 바뀜, 캡처 실패 | 잊는다 (`suspend`) | **기억한다** |
+| 다른 창 (게임을 다시 켬) | 잊는다 (`reset`) | 잊는다 |
+
+- 창을 옮기기만 한 것은 끊긴 것이 아니다.
+- 최소화했다가 되돌린 창은 같은 게임이다. Steam 계정을 다시 읽거나 텔레메트리 로그를 새로 시작하지 않는다.
 
 ---
-
 ## 5. 오버레이 Z-Order 및 창 스냅
 
 1. **DWM 최상위 Z-Order 유지**:

@@ -19,6 +19,7 @@ overmax-frame = { path = "../overmax_frame" }
 overmax_cv = { path = "../overmax_cv" }
 
 [dev-dependencies]
+tempfile = "3"
 image = { version = "0.25.10", default-features = false, features = ["png", "ico", "jpeg"] }
 
 [features]

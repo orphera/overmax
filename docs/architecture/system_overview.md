@@ -63,10 +63,10 @@ Overmax는 UI 렌더링 지연과 게임 내 프레임 드랍을 방지하기 �
 * 오버레이(투명 윈도우), V-Archive 동기화 창, 설정 다이얼로그의 렌더링 루프를 처리한다.
 * 동기 I/O나 무거운 이미지 연산을 일체 수행하지 않으며, 디텍션 워커와 I/O 워커로부터 전달받은 채널 메시지만 비동기로 소비한다.
 
-### 2) Detection Worker Thread (`rust/overmax_engine/src/detector/detection_worker.rs`)
-* 게임 창 활성화 상태와 씬 상태에 따라 가변 주기(16ms ~ 1000ms)로 루프를 수행하는 전용 워커 스레드.
+### 2) Detection Worker Thread (`rust/overmax_engine/src/detection_worker/mod.rs`)
+* 게임 창 활성화 상태와 씬 상태에 따라 가변 주기(기본값으로 120ms ~ 1초)로 루프를 수행하는 전용 워커 스레드.
 * 화면 캡처 → 씬 감지 → ROI 매칭 → `PlayContext` 검증 → SQLite DB 기록 순으로 실행된다.
-* 매 틱마다 산출된 `DetectionOutput`(게임 세션 상태, 윈도우 물리 좌표 `game_rect`/`window_snapshot`, 자켓 매칭 결과, 캡처 오류 등)을 `std::sync::mpsc::Sender<DetectionOutput>`을 통해 메인 UI 스레드로 전송하고 `request_repaint()` 콜백을 트리거한다.
+* 매 틱마다 산출된 `DetectionOutput`(게임 세션 상태, 윈도우 물리 좌표 `game_rect`/`window_snapshot`, 자켓 매칭 결과, 캡처 오류 등)을 `std::sync::mpsc::Sender<DetectionOutput>`을 통해 메인 UI 스레드로 전송하고, 화면에 보이는 것이 바뀌었거나 이벤트가 있을 때만 `request_repaint()` 콜백을 부른다.
 
 ### 3) Background I/O Pool
 * 네트워크 호출 및 디스크 I/O가 메인 렌더 루프를 블로킹하지 않도록 `std::thread::spawn`을 통해 비동기 작업 단위로 격리 실행된다.

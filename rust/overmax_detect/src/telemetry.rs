@@ -210,7 +210,12 @@ impl RuntimeTelemetry {
         }
     }
 
+    /// Keeps the log of the session before this one as `telemetry.prev.log`.
     pub fn start_session(&self) {
+        let _ = std::fs::rename(
+            &self.log_path,
+            self.log_path.with_file_name("telemetry.prev.log"),
+        );
         let line = {
             let Ok(mut state) = self.state.lock() else {
                 return;
@@ -420,7 +425,7 @@ impl RuntimeTelemetry {
         self.append_line(&line);
     }
 
-    fn append_line(&self, line: &str) {
+    pub fn append_line(&self, line: &str) {
         use std::fs::OpenOptions;
         use std::io::Write;
         if let Some(parent) = self.log_path.parent() {
@@ -502,6 +507,7 @@ fn format_output_environment(output: &OutputEnvironment) -> String {
     )
 }
 
+/// Korean time, whatever the time zone of the computer.
 pub fn current_timestamp_str() -> String {
     let now = std::time::SystemTime::now();
     let duration = now
@@ -516,7 +522,7 @@ pub fn current_timestamp_str() -> String {
     let minutes = (time_in_day % 3600) / 60;
     let seconds = time_in_day % 60;
 
-    format!("{hours:02}:{minutes:02}:{seconds:02}.{millis:03}")
+    format!("{hours:02}:{minutes:02}:{seconds:02}.{millis:03}+09:00")
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -729,6 +735,23 @@ mod tests {
         assert_eq!(state.last_presented_generation, 2);
         assert_eq!(state.snapshots_presented, 1);
         assert_eq!(percentile_95(&[10, 20, 30, 40, 50]), 50);
+    }
+
+    #[test]
+    fn each_session_keeps_the_log_of_the_one_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let telemetry = RuntimeTelemetry::new(dir.path(), "test");
+        let read = |name: &str| {
+            std::fs::read_to_string(dir.path().join("cache").join(name)).unwrap_or_default()
+        };
+        for line in ["first game", "second game"] {
+            telemetry.start_session();
+            telemetry.append_line(line);
+        }
+
+        assert!(read("telemetry.prev.log").contains("first game"));
+        assert!(read("telemetry.log").contains("second game"));
+        assert!(!read("telemetry.log").contains("first game"));
     }
 
     #[test]

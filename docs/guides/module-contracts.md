@@ -55,7 +55,7 @@ overmax_tools      개발 도구 (DJMAX 판독기·ROI로 스크린샷 크롭, �
 | `overmax_detect` | `ATLAS_WIDTH`/`ATLAS_HEIGHT`, `atlas_layout_for_side`, `build_virtual_atlas`, `build_virtual_atlas_for_side` | 같은 표에서 캡처·가상 아틀라스에 넘길 `AtlasLayout`을 만든다 |
 | `overmax_detect` | `detect_static_scene`, `detect_freestyle_result_colorbar_match`, `detect_button_mode`, `detect_difficulty`, `detect_max_combo`, `MIN_VALID_RATE`, `templates::*` | 단일 프레임 판독 함수 (도구·테스트용) |
 | `overmax_detect` | `RuntimeTelemetry`, `PipelineStatsCollector`, `PipelineTelemetrySnapshot`, `DetectionDeliveryTelemetry`, `TimingAggregator`, `format_duration_us`, `current_timestamp_str` | 감지·전달 텔레메트리 |
-| `overmax_capture` | `CaptureEngine`, `CaptureErrorAction`, `AdaptiveCaptureEngine`, `PreferredCaptureEngine` (Windows), `hdr_pipeline` (Windows) | 화면 캡처 엔진 |
+| `overmax_capture` | `CaptureEngine` (캡처만 하는 트레이트), `AdaptiveCaptureEngine`, `PreferredCaptureEngine` (Windows), `hdr_pipeline` (Windows), `CaptureErrorAction` (Linux) | 화면 캡처 엔진. 한 OS에만 있는 설정과 오류 처리는 그 OS의 `AdaptiveCaptureEngine` 함수다 |
 | `overmax_capture` | `WindowTracker`, `FocusState`, `PresentationObservation`, `SharedPresentationObservation`, `restore_foreground_by_title`, `encode_wide`·`find_hwnd_by_title` (Windows) | 게임 창 추적 |
 | `overmax_capture` (Linux) | `spawn_game_geometry_source`, `SharedGameGeometry`, `GameGeometry` | 컴포지터 좌표의 게임 창 위치 소스 (§3.2) |
 | `overmax_capture` (Linux, `portal-capture`) | `PortalCapture`, `PortalStatus`, `PortalConnection`, `PortalControl`, `ConnectionStatus`, `Confirmation`, `ResetScope` | XDG Desktop Portal 캡처 |

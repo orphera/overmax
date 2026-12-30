@@ -1,4 +1,6 @@
-pub use overmax_frame::{WindowRect, WindowSnapshot};
+pub use overmax_frame::WindowRect;
+#[cfg(target_os = "linux")]
+pub use overmax_frame::WindowSnapshot;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FocusState {

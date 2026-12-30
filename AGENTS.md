@@ -211,10 +211,10 @@
 
 ## 주요 진입점
 - 메인 앱: `rust/overmax_app/src/main.rs`
-- 디텍션 파이프라인: `rust/overmax_engine/src/detector/detection_pipeline.rs`
-- 디텍션 워커: `rust/overmax_engine/src/detector/detection_worker.rs`
-- PlayState 감지: `rust/overmax_engine/src/detector/play_state.rs`
-- 템플릿 매칭 엔진: `rust/overmax_engine/src/detector/templates/`
+- 디텍션 파이프라인: `rust/overmax_detect/src/detection_pipeline/mod.rs`
+- 디텍션 워커: `rust/overmax_engine/src/detection_worker/mod.rs`
+- PlayState 감지: `rust/overmax_detect/src/play_state/mod.rs`
+- 템플릿 매칭 엔진: `rust/overmax_detect/src/templates/`
 - CV 코어: `rust/overmax_cv/src/lib.rs`
 
 ## 설정 파일

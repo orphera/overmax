@@ -6,25 +6,14 @@ use overmax_detect::{JacketHit, JacketIndex};
 use overmax_frame::ImageRegion;
 
 pub struct ImageIndexJacket {
-    db: ImageIndexDb,
+    ready: bool,
     matcher: JacketMatcher,
-}
-
-impl ImageIndexJacket {
-    pub fn new(db: ImageIndexDb) -> Self {
-        let matcher = db.matcher();
-        Self { db, matcher }
-    }
-
-    pub fn db_mut(&mut self) -> &mut ImageIndexDb {
-        &mut self.db
-    }
 }
 
 impl JacketIndex for ImageIndexJacket {
     #[inline]
     fn is_ready(&self) -> bool {
-        self.db.is_ready()
+        self.ready
     }
 
     #[inline]
@@ -41,6 +30,9 @@ impl JacketIndex for ImageIndexJacket {
 
 impl From<ImageIndexDb> for ImageIndexJacket {
     fn from(db: ImageIndexDb) -> Self {
-        Self::new(db)
+        Self {
+            ready: db.is_ready(),
+            matcher: db.matcher(),
+        }
     }
 }

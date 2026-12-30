@@ -144,6 +144,33 @@ fn test_normalize_settings() {
 }
 
 #[test]
+fn capture_intervals_stay_in_range() {
+    for (active, background, idle, expected) in [
+        (json!(0), json!(0), json!(0), (16, 100, 0.5)),
+        (json!(-5), json!(1e300), json!(1e300), (16, 5000, 10.0)),
+        (json!(33.5), json!(250), json!(2), (33, 250, 2.0)),
+        (json!(120), json!(500), json!(0.5), (120, 500, 0.5)),
+    ] {
+        let mut settings = json!({"screen_capture": {
+            "active_sleep_ms": active,
+            "background_sleep_ms": background,
+            "idle_sleep_sec": idle,
+        }});
+        normalize_settings(&mut settings);
+        let read = serde_json::from_value::<Settings>(settings).unwrap();
+        let capture = read.screen_capture;
+        assert_eq!(
+            (
+                capture.active_sleep_ms,
+                capture.background_sleep_ms,
+                capture.idle_sleep_sec
+            ),
+            expected
+        );
+    }
+}
+
+#[test]
 fn auto_upload_defaults_off_result_only_three_seconds() {
     let settings: Settings = serde_json::from_value(json!({"varchive": {}})).unwrap();
     let auto = settings.varchive.auto_upload;

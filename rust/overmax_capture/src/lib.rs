@@ -12,7 +12,7 @@
 //!   `portal-capture` feature로 XDG Desktop Portal(PipeWire) 캡처, `spawn_game_geometry_source`로
 //!   Wayland 컴포지터(Hyprland/niri/sway) 기준 창 위치를 얻는다.
 //!
-//! 공통 인터페이스는 [`CaptureEngine`] 트레이트다.
+//! 공통 인터페이스는 [`CaptureEngine`] 트레이트다. OS마다 다른 설정은 각 엔진의 함수다.
 //!
 //! # GPU 아틀라스 모드
 //! Windows의 `set_enable_gpu_atlas(true)`와 `set_atlas_layout(Some(..))`를 함께 주면 화면 전체
@@ -25,7 +25,7 @@
 //! use overmax_capture::{AdaptiveCaptureEngine, CaptureEngine, WindowTracker};
 //!
 //! let tracker = WindowTracker::new("My Game Window");
-//! let mut engine = AdaptiveCaptureEngine::new()?;
+//! let mut engine = AdaptiveCaptureEngine::new();
 //! if let Some(rect) = tracker.game_rect() {
 //!     let frame = engine.capture_bgra(rect)?;
 //!     println!("{}x{} BGRA, {} bytes", frame.width, frame.height, frame.bgra.len());
@@ -45,7 +45,9 @@ mod window_tracker;
 #[cfg(target_os = "windows")]
 mod windows;
 
-pub use capture_engine::{CaptureEngine, CaptureErrorAction};
+pub use capture_engine::CaptureEngine;
+#[cfg(target_os = "linux")]
+pub use capture_engine::CaptureErrorAction;
 pub use window_tracker::{FocusState, PresentationObservation, SharedPresentationObservation};
 
 #[cfg(all(target_os = "linux", feature = "portal-capture"))]

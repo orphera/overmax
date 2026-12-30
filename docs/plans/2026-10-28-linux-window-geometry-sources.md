@@ -47,11 +47,11 @@ Wayland는 설계상 일반 클라이언트에게 다른 창의 전역 좌표를
 
 ## 3. `GameGeometrySource` 계약
 
-위치: `overmax_engine::capture::window_tracker` (Linux 전용).
+위치: `overmax_capture`의 `linux/geometry_source.rs`. 지금의 트레이트 모양은 [모듈 계약 §3.2](../guides/module-contracts.md#32-gamegeometrysource-linux)에 있다.
 
 1. **X11 창 ID 비의존**: 창은 제목(또는 app_id)으로 찾는다. Proton native Wayland 드라이버로 게임이 XWayland를 벗어나도 계약이 유지되어야 한다.
-2. **푸시 방식**: 소스는 자기 스레드에서 IPC 이벤트를 구독하고 공유 슬롯(`SharedGameGeometry`)에 쓴다. 오버레이는 읽기만 한다. 폴링은 인게임 성능 제약상 지양.
-3. **반환값**: 전역 논리 좌표의 게임 rect + 출력 이름(`wl_output` name) + generation. 출력 기준 변환은 오버레이가 기존 출력 geometry로 수행한다.
+2. **푸시 방식**: 소스는 자기 스레드에서 IPC 이벤트를 구독하고 공유 슬롯(`SharedGameGeometry`)에 쓴다. 오버레이는 읽기만 한다. 떠 있는 창을 끌 때 이벤트를 보내지 않는 컴포지터가 있어(Hyprland, Sway) 1초마다 한 번은 다시 묻는다. 그보다 잦은 폴링은 인게임 성능 제약상 지양.
+3. **반환값**: 전역 논리 좌표의 게임 rect + 출력 이름(`wl_output` name). 출력 기준 변환은 오버레이가 기존 출력 geometry로 수행한다.
 4. **fail-closed**: 다음 경우 소스는 슬롯을 `None`으로 비운다 — 추적 상실, 같은 제목 창 복수 매칭, 게임 창이 보이지 않는 workspace에 있음, IPC 연결 끊김. 오버레이는 값이 없거나 출력 이름이 현재 대상 출력과 다르면 기존 수동 배치를 유지한다.
 5. **선택**: `HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK`, `NIRI_SOCKET` 중 하나만 설정되어 있으면 해당 소스를 자동 선택한다. 둘 이상 설정되거나 모두 없으면 소스 없음(`None`만 유지)으로 fail-closed한다. Hyprland·Sway는 IPC fixture 테스트 완료, Niri는 문서 기반 adapter/fixture 완료이며 세 컴포지터 모두 실환경 검증 전이다.
 

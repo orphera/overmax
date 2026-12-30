@@ -7,8 +7,10 @@ use crate::window_tracker::WindowRect;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 mod hyprland;
+mod ipc;
 mod niri;
 mod sway;
 
@@ -40,16 +42,20 @@ pub struct GameGeometry {
 pub type SharedGameGeometry = Arc<Mutex<Option<GameGeometry>>>;
 pub type GeometryChangedCallback = Arc<dyn Fn() + Send + Sync>;
 
-trait GameGeometrySource: Send {
-    /// Starts publishing geometry for `title`; call `on_change` after a changed value is
-    /// published and the slot lock has been released.
-    fn start(
-        self: Box<Self>,
-        title: &str,
-        sink: SharedGameGeometry,
-        on_change: GeometryChangedCallback,
-    ) -> Result<(), String>;
+/// An open connection to one compositor. To support another compositor, implement this and
+/// add it to `Compositor`, `detect` and `spawn_game_geometry_source`.
+trait GameGeometrySource {
+    /// Waits for one event, at most `REQUERY_INTERVAL`. True when the position may have
+    /// changed or nothing arrived in time.
+    fn wait_for_change(&mut self) -> Result<bool, String>;
+
+    /// Asks where the window titled `title` is. `None` when it is missing, hidden or
+    /// ambiguous. An error drops the connection.
+    fn game_geometry(&mut self, title: &str) -> Result<Option<GameGeometry>, String>;
 }
+
+const REQUERY_INTERVAL: Duration = Duration::from_secs(1);
+const RECONNECT_DELAY: Duration = Duration::from_secs(3);
 
 /// The compositor of this session and where its IPC listens.
 #[derive(Debug, Eq, PartialEq)]
@@ -90,16 +96,60 @@ pub fn spawn_game_geometry_source(
     on_change: GeometryChangedCallback,
 ) -> (SharedGameGeometry, Result<(), String>) {
     let sink: SharedGameGeometry = Arc::new(Mutex::new(None));
-    let started = detect(|name| std::env::var_os(name)).and_then(|compositor| {
-        let source: Box<dyn GameGeometrySource> = match compositor {
-            None => return Ok(()),
-            Some(Compositor::Hyprland(dir)) => Box::new(hyprland::HyprlandGeometrySource::new(dir)),
-            Some(Compositor::Sway(socket)) => Box::new(sway::SwayGeometrySource::new(socket)),
-            Some(Compositor::Niri(socket)) => Box::new(niri::NiriGeometrySource::new(socket)),
-        };
-        source.start(title, sink.clone(), on_change)
+    let title = title.to_string();
+    let publish = {
+        let sink = sink.clone();
+        move |geometry| publish_geometry(&sink, geometry, &on_change)
+    };
+    let started = detect(|name| std::env::var_os(name)).and_then(|compositor| match compositor {
+        None => Ok(()),
+        Some(Compositor::Hyprland(dir)) => {
+            spawn_source(move || hyprland::Hyprland::connect(&dir), title, publish)
+        }
+        Some(Compositor::Sway(socket)) => {
+            spawn_source(move || sway::Sway::connect(&socket), title, publish)
+        }
+        Some(Compositor::Niri(socket)) => {
+            spawn_source(move || niri::Niri::connect(&socket), title, publish)
+        }
     });
     (sink, started)
+}
+
+/// Follows the window for as long as the app runs. A lost connection clears the position
+/// and is retried.
+fn spawn_source<S: GameGeometrySource>(
+    connect: impl Fn() -> Result<S, String> + Send + 'static,
+    title: String,
+    publish: impl Fn(Option<GameGeometry>) + Send + 'static,
+) -> Result<(), String> {
+    let run = move || loop {
+        let ended = connect().and_then(|mut source| follow(&mut source, &title, &publish));
+        if let Err(error) = ended {
+            eprintln!("[GeometrySource] {error}");
+        }
+        publish(None);
+        std::thread::sleep(RECONNECT_DELAY);
+    };
+    std::thread::Builder::new()
+        .name("overmax-geometry".to_string())
+        .spawn(run)
+        .map(|_| ())
+        .map_err(|error| format!("start geometry source: {error}"))
+}
+
+/// Publishes the position now, after every relevant event, and at least once per
+/// `REQUERY_INTERVAL`: compositors send no event while a floating window is dragged.
+fn follow(
+    source: &mut impl GameGeometrySource,
+    title: &str,
+    publish: impl Fn(Option<GameGeometry>),
+) -> Result<(), String> {
+    loop {
+        publish(source.game_geometry(title)?);
+        let asked = Instant::now();
+        while !source.wait_for_change()? && asked.elapsed() < REQUERY_INTERVAL {}
+    }
 }
 
 #[cfg(test)]
@@ -133,6 +183,24 @@ mod tests {
         );
         assert!(detect(&["SWAYSOCK", "NIRI_SOCKET"]).is_err());
         assert!(detect(&["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "XDG_RUNTIME_DIR"]).is_err());
+    }
+
+    #[test]
+    fn position_is_asked_again_only_after_a_relevant_event() {
+        struct Scripted(std::vec::IntoIter<bool>, usize);
+        impl GameGeometrySource for Scripted {
+            fn wait_for_change(&mut self) -> Result<bool, String> {
+                self.0.next().ok_or_else(|| "closed".to_string())
+            }
+            fn game_geometry(&mut self, _title: &str) -> Result<Option<GameGeometry>, String> {
+                self.1 += 1;
+                Ok(None)
+            }
+        }
+        let mut source = Scripted(vec![false, true, false, false, true].into_iter(), 0);
+        let ended = follow(&mut source, "game", |_| {});
+        assert_eq!(ended, Err("closed".to_string()));
+        assert_eq!(source.1, 3);
     }
 
     #[test]

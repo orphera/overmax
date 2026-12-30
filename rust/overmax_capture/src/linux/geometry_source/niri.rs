@@ -1,51 +1,47 @@
-use super::{publish_geometry, GameGeometry, GameGeometrySource, SharedGameGeometry};
+use super::ipc::{line_len, request_json, MessageStream};
+use super::{GameGeometry, GameGeometrySource};
 use crate::window_tracker::WindowRect;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
 
-const MAX_REPLY_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_EVENT_BYTES: u64 = 1024 * 1024;
-const SOCKET_TIMEOUT: Duration = Duration::from_secs(3);
-const METADATA_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
-const RECONNECT_DELAY: Duration = Duration::from_secs(3);
-
-pub(super) struct NiriGeometrySource {
+pub(super) struct Niri {
     socket: PathBuf,
+    events: MessageStream,
+    state: StreamState,
 }
 
-impl NiriGeometrySource {
-    pub(super) fn new(socket: PathBuf) -> Self {
-        Self { socket }
+impl Niri {
+    pub(super) fn connect(socket: &Path) -> Result<Self, String> {
+        let mut events = MessageStream::connect(socket, line_len)?;
+        let reply = parse_line(&events.request(b"\"EventStream\"\n")?)?;
+        if reply.get("Ok").and_then(Value::as_str) != Some("Handled") {
+            return Err("Niri did not accept the event stream request".to_string());
+        }
+        Ok(Self {
+            socket: socket.to_path_buf(),
+            events,
+            state: StreamState::default(),
+        })
     }
 }
 
-impl GameGeometrySource for NiriGeometrySource {
-    fn start(
-        self: Box<Self>,
-        title: &str,
-        sink: SharedGameGeometry,
-        on_change: super::GeometryChangedCallback,
-    ) -> Result<(), String> {
-        let title = title.to_string();
-        let socket = self.socket;
-        std::thread::Builder::new()
-            .name("overmax-niri-geometry".to_string())
-            .spawn(move || loop {
-                if let Err(error) = run_connection(&socket, &title, &sink, &on_change) {
-                    eprintln!("[GeometrySource:Niri] {error}");
-                    publish_geometry(&sink, None, &on_change);
-                    std::thread::sleep(RECONNECT_DELAY);
-                }
-            })
-            .map_err(|error| format!("start Niri geometry source: {error}"))?;
-        Ok(())
+impl GameGeometrySource for Niri {
+    fn wait_for_change(&mut self) -> Result<bool, String> {
+        match self.events.next_event()? {
+            Some(line) => self.state.apply_event(&parse_line(&line)?),
+            None => Ok(true),
+        }
     }
+
+    fn game_geometry(&mut self, title: &str) -> Result<Option<GameGeometry>, String> {
+        let outputs = parse_outputs(&request_json(&self.socket, b"\"Outputs\"\n")?)?;
+        Ok(self.state.resolve_update(title, &outputs))
+    }
+}
+
+fn parse_line(line: &[u8]) -> Result<Value, String> {
+    serde_json::from_slice(line).map_err(|error| format!("invalid Niri message: {error}"))
 }
 
 struct LastGeometry {
@@ -232,140 +228,15 @@ fn indexed_objects(values: Option<&Value>, kind: &str) -> Result<HashMap<u64, Va
     Ok(indexed)
 }
 
-fn run_connection(
-    socket: &Path,
-    title: &str,
-    sink: &SharedGameGeometry,
-    on_change: &Arc<dyn Fn() + Send + Sync>,
-) -> Result<(), String> {
-    let mut stream = UnixStream::connect(socket)
-        .map_err(|error| format!("connect Niri socket {}: {error}", socket.display()))?;
-    stream
-        .set_read_timeout(Some(METADATA_REFRESH_INTERVAL))
-        .map_err(|error| error.to_string())?;
-    stream
-        .set_write_timeout(Some(SOCKET_TIMEOUT))
-        .map_err(|error| error.to_string())?;
-    stream
-        .write_all(b"\"EventStream\"\n")
-        .map_err(|error| format!("send Niri event stream request: {error}"))?;
-
-    let mut events = BufReader::new(stream);
-    let mut line = Vec::new();
-    if read_line_limited(&mut events, &mut line, MAX_EVENT_BYTES)
-        .map_err(|error| format!("read Niri event stream reply: {error}"))?
-        == 0
-    {
-        return Err("Niri event stream closed before its reply".to_string());
-    }
-    let reply: Value = serde_json::from_slice(&line)
-        .map_err(|error| format!("invalid Niri event stream reply: {error}"))?;
-    if reply.get("Ok").and_then(Value::as_str) != Some("Handled") {
-        return Err("Niri did not accept the event stream request".to_string());
-    }
-
-    let mut state = StreamState::default();
-    let mut last_metadata_refresh = Instant::now();
-    line.clear();
-    loop {
-        match read_line_limited(&mut events, &mut line, MAX_EVENT_BYTES) {
-            Ok(0) => return Err("Niri event stream closed".to_string()),
-            Ok(_) => {
-                let event: Value = serde_json::from_slice(&line)
-                    .map_err(|error| format!("invalid Niri event JSON: {error}"))?;
-                let state_changed = state.apply_event(&event)?;
-                if state_changed || last_metadata_refresh.elapsed() >= METADATA_REFRESH_INTERVAL {
-                    refresh_geometry(socket, title, &mut state, sink, on_change)?;
-                    last_metadata_refresh = Instant::now();
-                }
-                line.clear();
-            }
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                ) =>
-            {
-                refresh_geometry(socket, title, &mut state, sink, on_change)?;
-                last_metadata_refresh = Instant::now();
-            }
-            Err(error) => return Err(format!("read Niri event stream: {error}")),
-        }
-    }
-}
-
-fn refresh_geometry(
-    socket: &Path,
-    title: &str,
-    state: &mut StreamState,
-    sink: &SharedGameGeometry,
-    on_change: &Arc<dyn Fn() + Send + Sync>,
-) -> Result<(), String> {
-    let outputs = query_compositor_metadata(socket)?;
-    let geometry = state.resolve_update(title, &outputs);
-    publish_geometry(sink, geometry, on_change);
-    Ok(())
-}
-
-fn query_compositor_metadata(socket: &Path) -> Result<HashMap<String, Value>, String> {
-    let outputs = request(socket, b"\"Outputs\"\n")?;
-    let outputs = outputs
+fn parse_outputs(reply: &Value) -> Result<HashMap<String, Value>, String> {
+    Ok(reply
         .get("Ok")
         .and_then(|reply| reply.get("Outputs"))
         .and_then(Value::as_object)
         .ok_or_else(|| "Niri Outputs reply has an unexpected shape".to_string())?
         .iter()
         .map(|(name, output)| (name.clone(), output.clone()))
-        .collect();
-
-    Ok(outputs)
-}
-
-fn request(socket: &Path, request: &[u8]) -> Result<Value, String> {
-    let mut stream = UnixStream::connect(socket)
-        .map_err(|error| format!("connect Niri socket {}: {error}", socket.display()))?;
-    stream
-        .set_read_timeout(Some(SOCKET_TIMEOUT))
-        .map_err(|error| error.to_string())?;
-    stream
-        .set_write_timeout(Some(SOCKET_TIMEOUT))
-        .map_err(|error| error.to_string())?;
-    stream
-        .write_all(request)
-        .and_then(|()| stream.shutdown(Shutdown::Write))
-        .map_err(|error| format!("send Niri IPC request: {error}"))?;
-
-    let mut response = Vec::new();
-    stream
-        .take(MAX_REPLY_BYTES + 1)
-        .read_to_end(&mut response)
-        .map_err(|error| format!("read Niri IPC response: {error}"))?;
-    if response.len() as u64 > MAX_REPLY_BYTES {
-        return Err("Niri IPC response exceeded 4 MiB".to_string());
-    }
-    serde_json::from_slice(&response).map_err(|error| format!("invalid Niri IPC JSON: {error}"))
-}
-
-fn read_line_limited<R: Read>(
-    reader: &mut BufReader<R>,
-    line: &mut Vec<u8>,
-    limit: u64,
-) -> io::Result<usize> {
-    let buffered = line.len() as u64;
-    if buffered > limit {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("Niri event exceeded {limit} bytes"),
-        ));
-    }
-    let bytes = reader.take(limit - buffered + 1).read_until(b'\n', line)?;
-    if line.len() as u64 > limit {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("Niri event exceeded {limit} bytes"),
-        ));
-    }
-    Ok(bytes)
+        .collect())
 }
 
 fn resolve_geometry(
@@ -474,12 +345,9 @@ fn round_i32(value: f64) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{read_line_limited, resolve_geometry, StreamState, MAX_EVENT_BYTES};
+    use super::{parse_outputs, resolve_geometry, GameGeometry, StreamState};
     use serde_json::Value;
     use std::collections::HashMap;
-    use std::io::{BufReader, Write};
-    use std::os::unix::net::UnixStream;
-    use std::time::Duration;
 
     const WINDOW: &str = r#"{
         "id":42,
@@ -515,39 +383,9 @@ mod tests {
         (state, HashMap::from([("DP-1".to_string(), output)]))
     }
 
-    // Exercise the same metadata refresh and publication path as the IPC worker.
-    fn refresh_fixture(
-        state: &mut StreamState,
-        outputs: &HashMap<String, Value>,
-        sink: &super::SharedGameGeometry,
-    ) {
-        use std::os::unix::net::UnixListener;
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT_SOCKET: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "overmax-niri-test-{}-{}.sock",
-            std::process::id(),
-            NEXT_SOCKET.fetch_add(1, Ordering::Relaxed)
-        ));
-        let listener = UnixListener::bind(&path).unwrap();
+    fn resolve(state: &mut StreamState, outputs: &HashMap<String, Value>) -> Option<GameGeometry> {
         let reply = serde_json::json!({"Ok":{"Outputs":outputs}});
-        let server = std::thread::spawn(move || {
-            use std::io::BufRead;
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = String::new();
-            BufReader::new(stream.try_clone().unwrap())
-                .read_line(&mut request)
-                .unwrap();
-            assert_eq!(request.trim(), "\"Outputs\"");
-            // Close the listener before replying: any additional Layers query fails,
-            // rather than leaving the fixture waiting for a second connection.
-            drop(listener);
-            writeln!(stream, "{reply}").unwrap();
-        });
-        let on_change: super::super::GeometryChangedCallback = std::sync::Arc::new(|| {});
-        super::refresh_geometry(&path, "DJMAX RESPECT V", state, sink, &on_change).unwrap();
-        server.join().unwrap();
-        std::fs::remove_file(path).unwrap();
+        state.resolve_update("DJMAX RESPECT V", &parse_outputs(&reply).unwrap())
     }
 
     fn begin_drag(state: &mut StreamState) {
@@ -562,24 +400,20 @@ mod tests {
     }
 
     #[test]
-    fn retains_published_geometry_during_drag_and_updates_on_drop() {
+    fn retains_geometry_during_drag_and_updates_on_drop() {
         let (mut state, outputs) = fixture();
-        let sink = std::sync::Arc::new(std::sync::Mutex::new(None));
-        refresh_fixture(&mut state, &outputs, &sink);
-        let before = sink.lock().unwrap().clone().unwrap();
+        let before = resolve(&mut state, &outputs).unwrap();
         // niri 26.04 emits this before withdrawing the dragged window's workspace/layout.
         state
             .apply_event(&serde_json::json!({
                 "WorkspaceActiveWindowChanged":{"workspace_id":7,"active_window_id":99}
             }))
             .unwrap();
-        refresh_fixture(&mut state, &outputs, &sink);
-        assert_eq!(*sink.lock().unwrap(), Some(before.clone()));
+        assert_eq!(resolve(&mut state, &outputs), Some(before.clone()));
         begin_drag(&mut state);
         for _ in 0..2 {
-            refresh_fixture(&mut state, &outputs, &sink);
             assert_eq!(
-                *sink.lock().unwrap(),
+                resolve(&mut state, &outputs),
                 Some(before.clone()),
                 "drag must retain the published position instead of falling back to (40, 40)"
             );
@@ -589,13 +423,11 @@ mod tests {
                 "WorkspaceActiveWindowChanged":{"workspace_id":7,"active_window_id":42}
             }))
             .unwrap();
-        refresh_fixture(&mut state, &outputs, &sink);
-        assert_eq!(*sink.lock().unwrap(), Some(before.clone()));
+        assert_eq!(resolve(&mut state, &outputs), Some(before));
         let window = state.windows.get_mut(&42).unwrap();
         window["workspace_id"] = Value::from(7);
         window["layout"]["tile_pos_in_workspace_view"] = serde_json::json!([500.0, 200.0]);
-        refresh_fixture(&mut state, &outputs, &sink);
-        let after = sink.lock().unwrap().clone().unwrap();
+        let after = resolve(&mut state, &outputs).unwrap();
         assert_eq!(after.rect.left, -1418);
         assert_eq!(after.rect.top, 201);
     }
@@ -604,9 +436,7 @@ mod tests {
     fn drag_without_previous_valid_geometry_stays_unavailable() {
         let (mut state, outputs) = fixture();
         begin_drag(&mut state);
-        let sink = std::sync::Arc::new(std::sync::Mutex::new(None));
-        refresh_fixture(&mut state, &outputs, &sink);
-        assert!(sink.lock().unwrap().is_none());
+        assert!(resolve(&mut state, &outputs).is_none());
     }
 
     #[test]
@@ -628,8 +458,7 @@ mod tests {
             "close_reopen",
         ] {
             let (mut state, mut outputs) = fixture();
-            let sink = std::sync::Arc::new(std::sync::Mutex::new(None));
-            refresh_fixture(&mut state, &outputs, &sink);
+            assert!(resolve(&mut state, &outputs).is_some());
             begin_drag(&mut state);
             match case {
                 "closed" => {
@@ -698,9 +527,8 @@ mod tests {
                 }
                 _ => unreachable!(),
             }
-            refresh_fixture(&mut state, &outputs, &sink);
             assert!(
-                sink.lock().unwrap().is_none(),
+                resolve(&mut state, &outputs).is_none(),
                 "must clear stale geometry: {case}"
             );
             assert!(
@@ -737,16 +565,6 @@ mod tests {
         let (mut state, outputs) = fixture();
         state.workspaces.get_mut(&7).unwrap()["active_window_id"] = Value::from(41);
         assert!(resolve_geometry("DJMAX RESPECT V", &state, &outputs).is_none());
-    }
-
-    #[test]
-    fn publishes_geometry_when_only_outputs_metadata_is_available() {
-        let (mut state, outputs) = fixture();
-        let sink = std::sync::Arc::new(std::sync::Mutex::new(None));
-        refresh_fixture(&mut state, &outputs, &sink);
-        let geometry = sink.lock().unwrap().clone().unwrap();
-        assert_eq!(geometry.rect.left, -1578);
-        assert_eq!(geometry.rect.top, 102);
     }
 
     #[test]
@@ -822,27 +640,5 @@ mod tests {
         let closed: Value = serde_json::from_str(r#"{"WindowClosed":{"id":42}}"#).unwrap();
         assert!(state.apply_event(&closed).unwrap());
         assert!(!state.windows.contains_key(&42));
-    }
-
-    #[test]
-    fn partial_event_line_survives_idle_read_timeout() {
-        let (mut writer, reader) = UnixStream::pair().unwrap();
-        reader
-            .set_read_timeout(Some(Duration::from_millis(20)))
-            .unwrap();
-        let mut reader = BufReader::new(reader);
-        let mut line = Vec::new();
-
-        writer.write_all(b"{\"TouchpadToggled\":").unwrap();
-        let error = read_line_limited(&mut reader, &mut line, MAX_EVENT_BYTES).unwrap_err();
-        assert!(matches!(
-            error.kind(),
-            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-        ));
-        assert_eq!(line, b"{\"TouchpadToggled\":");
-
-        writer.write_all(b"{\"on\":true}}\n").unwrap();
-        assert!(read_line_limited(&mut reader, &mut line, MAX_EVENT_BYTES).unwrap() > 0);
-        assert_eq!(line, b"{\"TouchpadToggled\":{\"on\":true}}\n");
     }
 }

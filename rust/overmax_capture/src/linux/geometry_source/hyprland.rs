@@ -1,142 +1,34 @@
-use super::{publish_geometry, GameGeometry, GameGeometrySource, SharedGameGeometry};
+use super::ipc::{line_len, request_json, MessageStream};
+use super::{GameGeometry, GameGeometrySource};
 use crate::window_tracker::WindowRect;
-use std::io::{Read, Write};
-use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
 
-const MAX_REPLY_BYTES: u64 = 4 * 1024 * 1024;
-const SOCKET_TIMEOUT: Duration = Duration::from_secs(3);
-const POLL_INTERVAL: Duration = Duration::from_secs(1);
-const RECONNECT_DELAY: Duration = Duration::from_secs(3);
-
-pub(super) struct HyprlandGeometrySource {
-    command_socket: PathBuf,
-    event_socket: PathBuf,
+pub(super) struct Hyprland {
+    commands: PathBuf,
+    events: MessageStream,
 }
 
-impl HyprlandGeometrySource {
-    pub(super) fn new(instance_dir: PathBuf) -> Self {
-        Self {
-            command_socket: instance_dir.join(".socket.sock"),
-            event_socket: instance_dir.join(".socket2.sock"),
-        }
+impl Hyprland {
+    pub(super) fn connect(instance_dir: &Path) -> Result<Self, String> {
+        Ok(Self {
+            commands: instance_dir.join(".socket.sock"),
+            events: MessageStream::connect(&instance_dir.join(".socket2.sock"), line_len)?,
+        })
     }
 }
 
-impl GameGeometrySource for HyprlandGeometrySource {
-    fn start(
-        self: Box<Self>,
-        title: &str,
-        sink: SharedGameGeometry,
-        on_change: super::GeometryChangedCallback,
-    ) -> Result<(), String> {
-        let title = title.to_string();
-        let command_socket = self.command_socket;
-        let event_socket = self.event_socket;
-        std::thread::Builder::new()
-            .name("overmax-hyprland-geometry".to_string())
-            .spawn(move || loop {
-                if let Err(error) =
-                    run_connection(&command_socket, &event_socket, &title, &sink, &on_change)
-                {
-                    eprintln!("[GeometrySource:Hyprland] {error}");
-                    publish_geometry(&sink, None, &on_change);
-                    std::thread::sleep(RECONNECT_DELAY);
-                }
-            })
-            .map_err(|error| format!("start Hyprland geometry source: {error}"))?;
-        Ok(())
+impl GameGeometrySource for Hyprland {
+    fn wait_for_change(&mut self) -> Result<bool, String> {
+        let event = self.events.next_event()?;
+        Ok(event.is_none_or(|line| relevant_event(&line)))
+    }
+
+    fn game_geometry(&mut self, title: &str) -> Result<Option<GameGeometry>, String> {
+        let clients = request_json(&self.commands, b"j/clients")?;
+        let monitors = request_json(&self.commands, b"j/monitors")?;
+        parse_geometry(title, &clients, &monitors)
     }
 }
-
-fn run_connection(
-    command_socket: &PathBuf,
-    event_socket: &PathBuf,
-    title: &str,
-    sink: &SharedGameGeometry,
-    on_change: &Arc<dyn Fn() + Send + Sync>,
-) -> Result<(), String> {
-    let event_stream = UnixStream::connect(event_socket)
-        .map_err(|error| format!("connect event socket {}: {error}", event_socket.display()))?;
-    // socket2 has no event for floating move/resize, so also poll on an idle timeout.
-    event_stream
-        .set_read_timeout(Some(POLL_INTERVAL))
-        .map_err(|error| error.to_string())?;
-    let mut event_stream = std::io::BufReader::new(event_stream);
-    refresh_geometry(command_socket, title, sink, on_change)?;
-    let mut last_refresh = Instant::now();
-
-    // Bytes, not text: another window's title may hold invalid UTF-8.
-    let mut line = Vec::new();
-    loop {
-        let refresh = match std::io::BufRead::read_until(&mut event_stream, b'\n', &mut line) {
-            Ok(0) => return Err("event socket closed".to_string()),
-            Ok(_) => {
-                let relevant = relevant_event(&line);
-                line.clear();
-                relevant || last_refresh.elapsed() >= POLL_INTERVAL
-            }
-            // A partial line stays in `line` and is completed by the next read.
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-                ) =>
-            {
-                true
-            }
-            Err(error) => return Err(format!("read event socket: {error}")),
-        };
-        if refresh {
-            refresh_geometry(command_socket, title, sink, on_change)?;
-            last_refresh = Instant::now();
-        }
-    }
-}
-
-fn refresh_geometry(
-    command_socket: &PathBuf,
-    title: &str,
-    sink: &SharedGameGeometry,
-    on_change: &Arc<dyn Fn() + Send + Sync>,
-) -> Result<(), String> {
-    let clients = command_reply(command_socket, b"j/clients")?;
-    let monitors = command_reply(command_socket, b"j/monitors")?;
-    let geometry = parse_geometry(title, &clients, &monitors)?;
-    publish_geometry(sink, geometry, on_change);
-    Ok(())
-}
-
-fn command_reply(socket_path: &PathBuf, command: &[u8]) -> Result<serde_json::Value, String> {
-    let mut stream = UnixStream::connect(socket_path)
-        .map_err(|error| format!("connect command socket {}: {error}", socket_path.display()))?;
-    stream
-        .set_read_timeout(Some(SOCKET_TIMEOUT))
-        .map_err(|error| error.to_string())?;
-    stream
-        .set_write_timeout(Some(SOCKET_TIMEOUT))
-        .map_err(|error| error.to_string())?;
-    stream
-        .write_all(command)
-        .map_err(|error| format!("send command: {error}"))?;
-    stream
-        .shutdown(Shutdown::Write)
-        .map_err(|error| format!("finish command: {error}"))?;
-
-    let mut response = Vec::new();
-    stream
-        .take(MAX_REPLY_BYTES + 1)
-        .read_to_end(&mut response)
-        .map_err(|error| format!("read command response: {error}"))?;
-    if response.len() as u64 > MAX_REPLY_BYTES {
-        return Err("command response exceeded 4 MiB".to_string());
-    }
-    serde_json::from_slice(&response).map_err(|error| format!("invalid command JSON: {error}"))
-}
-
 /// Hyprland sends most events twice, as `name` and `namev2`; the first is enough.
 fn relevant_event(line: &[u8]) -> bool {
     let name = line.split(|byte| *byte == b'>').next();

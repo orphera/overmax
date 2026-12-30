@@ -83,19 +83,19 @@ pub trait RuntimeObserver: Send {
 ### 3.2 `GameGeometrySource` (Linux)
 
 ```rust
-pub trait GameGeometrySource: Send {
-    fn name(&self) -> &'static str;
-    fn start(self: Box<Self>, title: &str, sink: SharedGameGeometry) -> Result<(), String>;
+trait GameGeometrySource {
+    fn wait_for_change(&mut self) -> Result<bool, String>;
+    fn game_geometry(&mut self, title: &str) -> Result<Option<GameGeometry>, String>;
 }
 ```
 
 - 계약 전문은 [위치 소스 문서 §3](../plans/2026-10-28-linux-window-geometry-sources.md#3-gamegeometrysource-계약). 요약:
   1. 창은 제목(또는 app_id)으로 찾는다. X11 창 ID에 의존하지 않는다.
-  2. `start`는 자기 스레드를 띄우고 즉시 반환한다. IPC 이벤트를 구독해 `sink`에 쓴다 (폴링 지양).
+  2. 구현은 연결 하나다. `wait_for_change`는 이벤트 하나를 최대 1초 기다리고, `game_geometry`는 지금 위치를 묻는다. 스레드, 다시 묻기(이벤트마다, 그리고 1초마다), 재연결, 알림은 공통 코드(`follow`, `spawn_source`)가 맡는다. 소켓 읽기는 `geometry_source/ipc.rs`를 쓴다.
   3. `GameGeometry`의 `rect`는 컴포지터 **전역 논리 좌표**, `output`은 `wl_output` 이름이다.
-  4. 추적 상실·복수 매칭·보이지 않는 workspace·IPC 끊김이면 `sink`를 `None`으로 비운다 (fail-closed).
+  4. 추적 상실·복수 매칭·보이지 않는 workspace·IPC 끊김이면 `None`을 돌려준다. 연결이 끊기면 오류를 돌려주고, 공통 코드가 값을 비운다 (fail-closed).
 - 등록: `geometry_source.rs`의 `Compositor`와 `detect()`에 환경 변수를 추가하고, `spawn_game_geometry_source()`에서 연결한다. 감지되지 않으면 아무것도 시작하지 않는다. 트레이트는 크레이트 안에서만 쓴다.
-- 오버레이는 창 모드이고 `output`이 현재 대상 출력과 같을 때만 값을 쓴다. 위치 갱신 시 오버레이를 깨우는 경로는 TASKS 12.3에서 추가 예정이다.
+- 오버레이는 창 모드이고 `output`이 현재 대상 출력과 같을 때만 값을 쓴다. 위치가 바뀌면 오버레이를 깨운다.
 
 ### 3.3 `JacketIndex`
 

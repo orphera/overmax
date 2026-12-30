@@ -226,7 +226,6 @@ fn test_verified_play_event_emits_once_per_result_session() {
 
     // 선곡 화면으로 복귀 -> 래치 자동 리셋
     rois.set_scene(SceneType::Freestyle);
-    detector.clear_detected_cache();
     let (state_select, event_select) = detector.detect(&frame, &rois, Some(10), 2.0);
     assert!(event_select.is_none());
     assert!(!state_select.scene.is_result());

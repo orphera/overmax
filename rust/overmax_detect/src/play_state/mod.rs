@@ -100,14 +100,6 @@ impl<Key: PartialEq + Clone, Checksum: PartialEq + Copy, Value: Clone>
         self.last_checksum = checksum;
         self.last_detect_ts = now;
     }
-
-    /// 캐시 완전 초기화
-    pub fn clear(&mut self) {
-        self.current_key = None;
-        self.last_checksum = None;
-        self.last_value = None;
-        self.last_detect_ts = 0.0;
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -369,33 +361,19 @@ impl PlayStateDetector {
     }
 
     pub fn reset(&mut self) {
-        self.clear_observations();
-        // 결과창 진입 시 복구용 래치(result_mode_diff)는 reset 시에도 보존합니다.
-        self.last_emitted_event = None;
+        *self = Self::new(self.history_size);
     }
 
     /// A gap in observations is not evidence of another completed play.
     /// Retain only event deduplication, never visual evidence or a stable context.
     pub fn suspend(&mut self) {
-        self.clear_observations();
-        self.result_mode_diff.clear();
-        self.last_emitted_event = self
+        let was_result = self.was_result;
+        let completed = self
             .last_emitted_event
             .filter(|event| event.is_result_screen);
-    }
-
-    fn clear_observations(&mut self) {
-        self.history.clear();
-        self.mode_diff_cache.clear();
-        self.rate_cache.clear();
-        self.result_rate_window.clear();
-    }
-
-    pub fn clear_detected_cache(&mut self) {
-        self.result_mode_diff.clear();
-        self.last_emitted_event = None;
-        self.rate_cache.clear();
-        self.result_rate_window.clear();
+        self.reset();
+        self.was_result = was_result;
+        self.last_emitted_event = completed;
     }
 
     #[cfg(test)]
@@ -460,10 +438,10 @@ impl PlayStateDetector {
     ) -> (GameSessionState, Option<VerifiedPlayEvent>) {
         let scene = rois.current_scene();
 
-        // 결과창 → 선곡 복귀 전환 시점에만 결과창 캐시/이벤트 래치를 비운다.
+        // 결과창을 벗어나는 시점에만 비운다.
         // (선곡 화면 프레임마다 비우면 이벤트가 매 프레임 재방출되고 rate 캐시가 무력화된다)
         if self.was_result && !scene.is_result() {
-            self.clear_detected_cache();
+            self.reset();
         }
         self.was_result = scene.is_result();
         self.rate_unread = false;

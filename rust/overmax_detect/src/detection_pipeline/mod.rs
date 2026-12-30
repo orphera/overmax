@@ -144,7 +144,6 @@ impl<J: JacketIndex> DetectionPipeline<J> {
     pub fn reset(&mut self) {
         self.reset_tracking();
         self.play_state.reset();
-        self.play_state.clear_detected_cache();
     }
 
     /// Invalidate every visual observation while retaining completion deduplication

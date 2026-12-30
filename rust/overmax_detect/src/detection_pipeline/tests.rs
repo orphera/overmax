@@ -666,7 +666,6 @@ fn test_scratch_images() {
         }
         if final_scene == SceneType::Freestyle
             || final_scene == SceneType::OpenMatch
-            || final_scene == SceneType::LadderMatch
         {
             for diff in overmax_core::Difficulty::ALL {
                 roi_names.push(format!("diff_panel_{}", diff.as_str()));

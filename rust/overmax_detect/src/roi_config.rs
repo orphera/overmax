@@ -83,11 +83,6 @@ impl Default for GlobalRoiConfig {
             },
         ];
 
-        // LadderMatch ROI shares same config as OpenMatch
-        if let Some(open_match_config) = scenes.get(&SceneType::OpenMatch).cloned() {
-            scenes.insert(SceneType::LadderMatch, open_match_config);
-        }
-
         // Online ROI (Lobby menu, empty ROI config)
         scenes.insert(
             SceneType::Online,

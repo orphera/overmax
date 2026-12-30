@@ -213,7 +213,7 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 3. **기록 수집 및 V-Archive 자동 연동**:
    - 선곡창/결과창 안정 확정 기록의 V-Archive 자동 업로드 구현 완료 (TASKS 7.1). 결과창 MAX COMBO 표시 지연 대비 3초 대기 적정성 실측 남음.
 4. **감지 씬(Scene) 다양화**:
-   - FREESTYLE 및 ONLINE 대기방 외에도 래더 매칭 씬이나 결과 화면 등 감지 가능 범위를 추가 확장 (`SceneType::LadderMatch` 등).
+   - FREESTYLE 및 ONLINE 대기방 외에도 결과 화면 등 감지 가능 범위를 추가 확장. 래더매치는 하지 않는다.
 
 ---
 

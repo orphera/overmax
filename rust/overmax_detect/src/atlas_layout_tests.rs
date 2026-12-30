@@ -203,7 +203,6 @@ fn test_virtual_atlas_diff_panel_pixel_perfect_identity() {
     for scene in [
         SceneType::Freestyle,
         SceneType::OpenMatch,
-        SceneType::LadderMatch,
         SceneType::ResultFreestyle,
     ] {
         for diff in Difficulty::ALL {

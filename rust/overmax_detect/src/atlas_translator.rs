@@ -297,61 +297,61 @@ impl AtlasTranslator {
                 y2: 167,
             }),
             // [OpenMatch]
-            (SceneType::OpenMatch | SceneType::LadderMatch, b"jacket") => Some(RoiRect {
+            (SceneType::OpenMatch, b"jacket") => Some(RoiRect {
                 x1: 409,
                 y1: 154,
                 x2: 469,
                 y2: 214,
             }),
-            (SceneType::OpenMatch | SceneType::LadderMatch, b"max_combo_badge") => Some(RoiRect {
+            (SceneType::OpenMatch, b"max_combo_badge") => Some(RoiRect {
                 x1: 473,
                 y1: 96,
                 x2: 509,
                 y2: 132,
             }),
-            (SceneType::OpenMatch | SceneType::LadderMatch, b"diff_panel_NM") => Some(RoiRect {
+            (SceneType::OpenMatch, b"diff_panel_NM") => Some(RoiRect {
                 x1: 75,
                 y1: 364,
                 x2: 191,
                 y2: 395,
             }),
-            (SceneType::OpenMatch | SceneType::LadderMatch, b"diff_panel_HD") => Some(RoiRect {
+            (SceneType::OpenMatch, b"diff_panel_HD") => Some(RoiRect {
                 x1: 75,
                 y1: 395,
                 x2: 191,
                 y2: 426,
             }),
-            (SceneType::OpenMatch | SceneType::LadderMatch, b"diff_panel_MX") => Some(RoiRect {
+            (SceneType::OpenMatch, b"diff_panel_MX") => Some(RoiRect {
                 x1: 97,
                 y1: 240,
                 x2: 213,
                 y2: 271,
             }),
-            (SceneType::OpenMatch | SceneType::LadderMatch, b"diff_panel_SC") => Some(RoiRect {
+            (SceneType::OpenMatch, b"diff_panel_SC") => Some(RoiRect {
                 x1: 213,
                 y1: 240,
                 x2: 329,
                 y2: 271,
             }),
-            (SceneType::OpenMatch | SceneType::LadderMatch, b"diff_panel") => Some(RoiRect {
+            (SceneType::OpenMatch, b"diff_panel") => Some(RoiRect {
                 x1: 75,
                 y1: 364,
                 x2: 191,
                 y2: 395,
             }),
-            (SceneType::OpenMatch | SceneType::LadderMatch, b"score") => Some(RoiRect {
+            (SceneType::OpenMatch, b"score") => Some(RoiRect {
                 x1: 301,
                 y1: 378,
                 x2: 407,
                 y2: 398,
             }),
-            (SceneType::OpenMatch | SceneType::LadderMatch, b"rate") => Some(RoiRect {
+            (SceneType::OpenMatch, b"rate") => Some(RoiRect {
                 x1: 407,
                 y1: 394,
                 x2: 510,
                 y2: 414,
             }),
-            (SceneType::OpenMatch | SceneType::LadderMatch, b"btn_mode") => Some(RoiRect {
+            (SceneType::OpenMatch, b"btn_mode") => Some(RoiRect {
                 x1: 0,
                 y1: 506,
                 x2: 5,
@@ -368,25 +368,25 @@ impl AtlasTranslator {
         scene: SceneType,
     ) -> Option<RoiRect> {
         match (scene, diff) {
-            (SceneType::OpenMatch | SceneType::LadderMatch, Difficulty::NM) => Some(RoiRect {
+            (SceneType::OpenMatch, Difficulty::NM) => Some(RoiRect {
                 x1: 75,
                 y1: 364,
                 x2: 191,
                 y2: 395,
             }),
-            (SceneType::OpenMatch | SceneType::LadderMatch, Difficulty::HD) => Some(RoiRect {
+            (SceneType::OpenMatch, Difficulty::HD) => Some(RoiRect {
                 x1: 75,
                 y1: 395,
                 x2: 191,
                 y2: 426,
             }),
-            (SceneType::OpenMatch | SceneType::LadderMatch, Difficulty::MX) => Some(RoiRect {
+            (SceneType::OpenMatch, Difficulty::MX) => Some(RoiRect {
                 x1: 97,
                 y1: 240,
                 x2: 213,
                 y2: 271,
             }),
-            (SceneType::OpenMatch | SceneType::LadderMatch, Difficulty::SC) => Some(RoiRect {
+            (SceneType::OpenMatch, Difficulty::SC) => Some(RoiRect {
                 x1: 213,
                 y1: 240,
                 x2: 329,
@@ -572,7 +572,6 @@ mod tests {
         for scene in [
             SceneType::Freestyle,
             SceneType::OpenMatch,
-            SceneType::LadderMatch,
             SceneType::ResultFreestyle,
         ] {
             for diff in Difficulty::ALL {
@@ -595,32 +594,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_ladder_match_shares_open_match_atlas_coordinates() {
-        for name in [
-            "jacket",
-            "rate",
-            "score",
-            "btn_mode",
-            "max_combo_badge",
-            "diff_panel_NM",
-            "diff_panel_HD",
-            "diff_panel_MX",
-            "diff_panel_SC",
-        ] {
-            let open_match_roi =
-                AtlasTranslator::get_roi_for_scene(name, SceneType::OpenMatch).unwrap();
-            let ladder_match_roi =
-                AtlasTranslator::get_roi_for_scene(name, SceneType::LadderMatch).unwrap();
-
-            assert_eq!(
-                open_match_roi, ladder_match_roi,
-                "LadderMatch ROI mismatch with OpenMatch for {}",
-                name
-            );
-        }
-    }
-
     /// 아틀라스 슬롯이 없는 씬에 ROI 매핑이 생기면 안 된다.
     ///
     /// `get_roi_for_scene`이 `Some`을 반환하는데 `ATLAS_SLOTS`에 대응 슬롯이 없으면,
@@ -629,11 +602,10 @@ mod tests {
     /// 여기서는 매핑 측에서 출발해 모든 씬을 검사한다.
     #[test]
     fn test_no_translator_mapping_without_backing_slot() {
-        // LadderMatch는 OpenMatch와 좌표를 공유하고, diff_panel은 난이도 무지 별칭이다.
+        // diff_panel은 난이도 무지 별칭이다.
         // ResultOpen3/Open2의 jacket은 3씬의 src_rect가 동일해 ResultFreestyle 슬롯을 공유한다.
         // ResultOpen2의 player_panel은 Open3/Open2 합집합으로 확장된 ResultOpen3 슬롯을 공유한다.
         let shared: &[(SceneType, SceneType, &str)] = &[
-            (SceneType::LadderMatch, SceneType::OpenMatch, ""),
             (SceneType::ResultOpen3, SceneType::ResultFreestyle, "jacket"),
             (SceneType::ResultOpen2, SceneType::ResultFreestyle, "jacket"),
             (
@@ -648,12 +620,11 @@ mod tests {
                 .any(|slot| slot.scene == scene && slot.name == name)
         };
         // 공유 씬은 owner 씬의 슬롯으로 해석하고, 난이도 무지 별칭은 같은 씬의
-        // diff_panel_NM 슬롯이 backing이 된다. 두 규칙은 겹칠 수 있다
-        // (예: LadderMatch/diff_panel은 OpenMatch 슬롯도 없고 별칭 resolution만 유효).
+        // diff_panel_NM 슬롯이 backing이 된다.
         let is_backed = |scene: SceneType, name: &str| {
             let owner = shared
                 .iter()
-                .find(|(s, _, only)| *s == scene && (only.is_empty() || *only == name))
+                .find(|(s, _, only)| *s == scene && *only == name)
                 .map(|(_, owner, _)| *owner)
                 .unwrap_or(scene);
             has_slot(owner, name) || (name == "diff_panel" && has_slot(owner, "diff_panel_NM"))
@@ -669,7 +640,6 @@ mod tests {
             SceneType::Freestyle,
             SceneType::Online,
             SceneType::OpenMatch,
-            SceneType::LadderMatch,
             SceneType::ResultFreestyle,
             SceneType::ResultOpen3,
             SceneType::ResultOpen2,

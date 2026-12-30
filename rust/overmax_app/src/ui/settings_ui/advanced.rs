@@ -100,10 +100,22 @@ fn storage_section(ui: &mut egui::Ui, ctx: &SettingsUiContext) {
                 true,
             );
             if clicked {
-                let _ = crate::system::native_helpers::open_folder(data_dir);
+                let _ = open_folder(data_dir);
             }
         },
     );
+}
+
+/// 시스템 파일 탐색기로 폴더를 연다. 없으면 만든다.
+fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
+    let _ = std::fs::create_dir_all(path);
+    let explorer = if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(explorer).arg(path).spawn()?;
+    Ok(())
 }
 
 fn debug_section(ui: &mut egui::Ui, draft: &mut Value, ctx: &SettingsUiContext) {

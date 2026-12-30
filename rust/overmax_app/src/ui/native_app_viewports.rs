@@ -1,10 +1,9 @@
 //! Deferred viewports + `eframe::App` (split from `native_app.rs` for file-size limits).
 
-use eframe::egui::{self, RichText, ViewportBuilder, ViewportCommand};
+use eframe::egui::{self, RichText, ViewportBuilder, ViewportCommand, ViewportId};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use crate::system::native_helpers;
 use crate::ui::debug_ui;
 use crate::ui::dialog_theme::DialogTheme;
 use crate::ui::native_app::NativeApp;
@@ -16,6 +15,22 @@ use crate::ui::upload_history_ui;
 
 pub(crate) fn game_window_title(settings: &overmax_data::Settings) -> &str {
     &settings.window_tracker.window_title
+}
+
+pub(crate) fn vp_debug() -> ViewportId {
+    ViewportId::from_hash_of("overmax_debug_vp")
+}
+
+pub(crate) fn vp_settings() -> ViewportId {
+    ViewportId::from_hash_of("overmax_settings_vp")
+}
+
+pub(crate) fn vp_sync() -> ViewportId {
+    ViewportId::from_hash_of("overmax_sync_vp")
+}
+
+pub(crate) fn vp_upload_history() -> ViewportId {
+    ViewportId::from_hash_of("overmax_upload_history_vp")
 }
 
 static GLOBAL_LOG_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<String>>> =
@@ -63,7 +78,7 @@ impl NativeApp {
         let app_state = self.build_debug_app_state_snapshot();
 
         ctx.show_viewport_deferred(
-            native_helpers::vp_debug(),
+            vp_debug(),
             Self::auxiliary_viewport(&title, [760.0, 480.0]),
             move |ui, class| {
                 // 디버그 창이 비활성(Inactive) 상태라도 게임 플레이 중 탐지 결과 및 로그가 실시간 모니터링되도록 갱신 요청
@@ -211,7 +226,7 @@ impl NativeApp {
             ipc_bound_port: self.ipc_bound_port.clone(),
         };
         ctx.show_viewport_deferred(
-            native_helpers::vp_settings(),
+            vp_settings(),
             Self::auxiliary_viewport(crate::t!("app-settings-window"), [580.0, 600.0]),
             move |ui, class| {
                 ui.ctx().set_pixels_per_point(1.0);
@@ -318,7 +333,7 @@ impl NativeApp {
         let drag_handed_off = Arc::new(AtomicBool::new(false));
 
         ctx.show_viewport_deferred(
-            native_helpers::vp_upload_history(),
+            vp_upload_history(),
             ViewportBuilder::default()
                 .with_title(&title)
                 .with_inner_size(upload_history_ui::WINDOW_SIZE.map(|v| v * scale))
@@ -367,7 +382,7 @@ impl NativeApp {
         let filter = app_settings.sync_filter;
 
         ctx.show_viewport_deferred(
-            native_helpers::vp_sync(),
+            vp_sync(),
             Self::auxiliary_viewport(crate::t!("sync-varchive-sync"), [600.0, 720.0]),
             move |ui, class| {
                 ui.ctx().set_pixels_per_point(1.0);

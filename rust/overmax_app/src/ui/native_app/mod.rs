@@ -53,14 +53,12 @@ pub fn run_native_app() -> eframe::Result<()> {
     let settings = SharedSettings::load(paths.clone());
     crate::ui::i18n::set_locale_from_settings(&overmax_core::lock_or_recover(&settings.merged));
     let app_settings = settings.get_merged();
+    // 바꾼 뒤에 물으면 Linux는 지워진 옛 파일의 경로를 돌려준다.
+    let exe = std::env::current_exe();
     if updater::install_update(&app_settings.app_update) {
         drop(_single);
-        if let Ok(exe) = std::env::current_exe() {
-            if let Err(e) = std::process::Command::new(exe).spawn() {
-                eprintln!("[AppUpdater] 재시작 실패: {}", e);
-            }
-        } else {
-            eprintln!("[AppUpdater] 실행 경로를 찾을 수 없습니다.");
+        if let Err(e) = exe.and_then(|exe| std::process::Command::new(exe).spawn()) {
+            eprintln!("[AppUpdater] 재시작 실패: {e}");
         }
         std::process::exit(0);
     }

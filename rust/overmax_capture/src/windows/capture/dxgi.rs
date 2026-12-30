@@ -42,9 +42,6 @@ pub struct DxgiCaptureEngine {
     active_sdr_white_level: f32,
 }
 
-unsafe impl Send for DxgiCaptureEngine {}
-unsafe impl Sync for DxgiCaptureEngine {}
-
 unsafe fn create_device_and_adapter(
 ) -> Result<(ID3D11Device, ID3D11DeviceContext, IDXGIAdapter), String> {
     // 1. 실제 디스플레이 출력이 연결된 하드웨어 어댑터를 우선 탐색 (듀얼 GPU 환경: iGPU vs 외장 그래픽 충돌 방지)

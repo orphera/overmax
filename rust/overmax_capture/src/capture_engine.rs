@@ -10,7 +10,7 @@ pub enum CaptureErrorAction {
     Stop,
 }
 
-pub trait CaptureEngine: Send + Sync {
+pub trait CaptureEngine {
     fn set_target(&mut self, _target: Option<WindowSnapshot>) -> Result<(), String> {
         Ok(())
     }

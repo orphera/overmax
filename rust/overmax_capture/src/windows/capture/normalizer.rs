@@ -26,9 +26,6 @@ pub struct D3d11Normalizer {
     viewport: D3D11_VIEWPORT,
 }
 
-unsafe impl Send for D3d11Normalizer {}
-unsafe impl Sync for D3d11Normalizer {}
-
 /// Calculates normalized UV coordinates [u_min, v_min, u_scale, v_scale]
 /// for sampling the active 16:9 game area from the captured desktop texture.
 pub fn calculate_uv_rect(

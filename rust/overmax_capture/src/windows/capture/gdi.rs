@@ -23,9 +23,6 @@ struct ScreenBitmap {
     height: i32,
 }
 
-unsafe impl Send for ScreenBitmap {}
-unsafe impl Sync for ScreenBitmap {}
-
 impl ScreenBitmap {
     fn new(width: i32, height: i32) -> Result<Self, String> {
         // Dropping a half-made value on an early return releases what exists so far:

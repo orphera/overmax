@@ -320,351 +320,183 @@ pub fn segment_characters(binary: &[u8], width: usize, height: usize) -> Vec<(us
     segments
 }
 
+/// 글자는 32행 캔버스에 놓고 비교한다. 글꼴 템플릿은 가운데 24행에 글자 몸통이 있고
+/// 위아래 4행은 비어 있다.
+const CANVAS_H: usize = 32;
+const BODY_TOP: usize = 4;
+const BODY_H: usize = 24;
+
+/// 캔버스에 놓인 글자. `width`는 비율에 맞춘 폭이고 최대 32다.
+struct Glyph {
+    canvas: [u8; CANVAS_H * 32],
+    width: usize,
+}
+
+impl Glyph {
+    /// 글자 칸(`char_w` x `char_h`)에서 `ink` 이상인 픽셀을 글자로 보고 캔버스에 놓는다.
+    /// `fit_body`이면 글자 몸통의 높이를 템플릿에 맞춘다. 글자가 없으면 `None`.
+    fn place(
+        cell: &[u8],
+        char_w: usize,
+        char_h: usize,
+        ink: u8,
+        background: u8,
+        fit_body: bool,
+    ) -> Option<Self> {
+        let has_ink = |y: &usize| cell[y * char_w..][..char_w].iter().any(|&v| v >= ink);
+        let top = (0..char_h).find(has_ink)?;
+        let bottom = (0..char_h).rfind(has_ink)?;
+        let body_h = bottom - top + 1;
+
+        // 원본의 (시작 행, 행 수)를 캔버스의 (시작 행, 행 수)로 옮긴다.
+        let ((src_y, src_h), (dst_y, dst_h)) = if fit_body && body_h >= 10 {
+            // 숫자: ROI의 여백과 상관없이 몸통끼리 비교한다.
+            ((top, body_h), (BODY_TOP, BODY_H))
+        } else {
+            // 소수점처럼 작은 기호: 칸 안의 높이가 곧 뜻이므로 칸 전체를 그대로 옮긴다.
+            ((0, char_h), (0, CANVAS_H))
+        };
+        let width = (char_w as f32 * dst_h as f32 / src_h as f32).round() as usize;
+        let width = width.clamp(1, 32);
+
+        let mut canvas = [background; CANVAS_H * 32];
+        for y in 0..dst_h {
+            let src = &cell[(src_y + y * src_h / dst_h) * char_w..][..char_w];
+            let dst = &mut canvas[(dst_y + y) * width..][..width];
+            for (x, pixel) in dst.iter_mut().enumerate() {
+                *pixel = src[x * char_w / width];
+            }
+        }
+        Some(Self { canvas, width })
+    }
+
+    fn pixels(&self) -> &[u8] {
+        &self.canvas[..CANVAS_H * self.width]
+    }
+
+    /// 폭이 비슷한 템플릿 중 점수가 가장 높은 것을 고른다. `min_score`보다 낮으면 `None`.
+    fn best_match(
+        &self,
+        templates: &[CvTemplate],
+        min_score: f32,
+        score: impl Fn(&CvTemplate) -> f32,
+    ) -> Option<(char, f32)> {
+        let mut best = None;
+        let mut best_score = 0.0f32;
+        for t in templates {
+            if t.width.abs_diff(self.width) > 6
+                || t.width == 0
+                || t.height == 0
+                || t.mask.len() < t.width * t.height
+            {
+                continue;
+            }
+            let score = score(t);
+            if score > best_score {
+                best_score = score;
+                best = Some((t.char_val, score));
+            }
+        }
+        best.filter(|_| best_score >= min_score)
+    }
+}
+
+impl CvTemplate<'_> {
+    /// 폭을 `width`로 맞춰 캔버스의 `y`행 자리를 읽은 전경 여부.
+    fn row(&self, y: usize, width: usize) -> impl Iterator<Item = bool> + '_ {
+        let row = &self.mask[(y * self.height / CANVAS_H) * self.width..][..self.width];
+        (0..width).map(move |x| row[x * self.width / width] > 0)
+    }
+}
+
+/// 템플릿들이 위아래를 비운 글꼴 템플릿인지 확인한다.
+fn is_padded_font(templates: &[CvTemplate]) -> bool {
+    templates.first().is_some_and(|t| {
+        t.height == 32
+            && t.mask.len() >= t.width * 32
+            && t.mask[..t.width].iter().all(|&p| p == 0)
+            && t.mask[31 * t.width..32 * t.width].iter().all(|&p| p == 0)
+    })
+}
+
+/// 이진화한 글자 칸을 템플릿과 비교한다. 점수는 전경 여부가 같은 픽셀의 비율이다.
 pub fn match_character(
     char_bin: &[u8],
     char_w: usize,
     char_h: usize,
     templates: &[CvTemplate],
 ) -> Option<(char, f32)> {
-    if char_w == 0 || char_h == 0 || templates.is_empty() || char_bin.len() < char_w * char_h {
-        return None;
-    }
+    let cell = char_bin.get(..char_w * char_h)?;
+    let fit_body = char_h != 32 && is_padded_font(templates);
+    let glyph = Glyph::place(cell, char_w, char_h, 1, 0, fit_body)?;
+    let total = glyph.pixels().len() as f32;
 
-    // 1. 켜진 픽셀(foreground > 0)의 세로 범위 [y_min, y_max] 검출
-    let mut y_min = char_h;
-    let mut y_max = 0;
-    for y in 0..char_h {
-        let row = y * char_w;
-        for x in 0..char_w {
-            if char_bin[row + x] > 0 {
-                if y < y_min {
-                    y_min = y;
-                }
-                if y > y_max {
-                    y_max = y;
-                }
+    glyph.best_match(templates, 0.65, |t| {
+        let mut same = 0usize;
+        for (y, row) in glyph.pixels().chunks_exact(glyph.width).enumerate() {
+            for (&pixel, ink) in row.iter().zip(t.row(y, glyph.width)) {
+                same += usize::from((pixel > 0) == ink);
             }
         }
-    }
-
-    if y_min > y_max {
-        return None;
-    }
-    let tight_h = y_max - y_min + 1;
-
-    // 2. 템플릿들이 상하 패딩(각 4px)을 가진 폰트 템플릿인지 확인
-    // (DIGIT_TEMPLATES는 32px 캔버스에서 상단 3~4줄과 하단 4~5줄이 0으로 패딩되어 있음)
-    let is_padded_font_template = templates.first().is_some_and(|t| {
-        t.height == 32
-            && t.mask.len() >= t.width * 32
-            && t.mask[..t.width].iter().all(|&p| p == 0)
-            && t.mask[31 * t.width..32 * t.width].iter().all(|&p| p == 0)
-    });
-
-    let target_h = 32usize;
-    let mut resized_bin_bits = [0u32; 32];
-    let target_w;
-
-    if char_h == 32 {
-        // 이미 32px 표준 크기인 경우 (1:1 매핑)
-        target_w = char_w.clamp(1, 32);
-        for (dy, row_bits) in resized_bin_bits.iter_mut().enumerate() {
-            let sy_clamped = dy.min(char_h - 1);
-            let mut bits = 0u32;
-            for dx in 0..target_w {
-                let sx = (dx * char_w) / target_w;
-                let sx_clamped = sx.min(char_w - 1);
-                if char_bin[sy_clamped * char_w + sx_clamped] > 0 {
-                    bits |= 1 << dx;
-                }
-            }
-            *row_bits = bits;
-        }
-    } else if is_padded_font_template && tight_h >= 10 {
-        // [세로 방향 정규화 (Vertical Normalization)]
-        // ROI 크기나 상하 여백에 무관하게, 순수 글자 본체(tight_h)를 템플릿의 본체 높이(24px)에 맞추고
-        // 상단 4px 및 하단 4px 여백을 부여하여 32px 캔버스 중앙에 정렬합니다.
-        // 종횡비 또한 순수 글자 높이(tight_h) 기준으로 복원되어 ROI 여백에 의한 가로 압축 왜곡을 방지합니다.
-        target_w = ((char_w as f32 * 24.0 / tight_h as f32).round() as usize).clamp(1, 32);
-
-        for (glyph_dy, row_bits) in resized_bin_bits[4..28].iter_mut().enumerate() {
-            let sy = y_min + (glyph_dy * tight_h) / 24;
-            let sy_clamped = sy.min(y_max);
-            let mut bits = 0u32;
-            for dx in 0..target_w {
-                let sx = (dx * char_w) / target_w;
-                let sx_clamped = sx.min(char_w - 1);
-                if char_bin[sy_clamped * char_w + sx_clamped] > 0 {
-                    bits |= 1 << dx;
-                }
-            }
-            *row_bits = bits;
-        }
-        // dy in 0..4 및 dy in 28..32는 0으로 유지 (상하 4px 패딩)
-    } else {
-        // 점(.) 등 극단적으로 작은 기호(tight_h < 10) 또는 패딩 없는 일반 이미지/테스트 케이스:
-        // 전체 높이 char_h 기준으로 선형 스케일링하여 원래의 상대적 수직 위치를 보존합니다.
-        target_w =
-            ((char_w as f32 * target_h as f32 / char_h as f32).round() as usize).clamp(1, 32);
-        for (dy, row_bits) in resized_bin_bits.iter_mut().enumerate() {
-            let sy = (dy * char_h) / target_h;
-            let sy_clamped = sy.min(char_h - 1);
-            let mut bits = 0u32;
-            for dx in 0..target_w {
-                let sx = (dx * char_w) / target_w;
-                let sx_clamped = sx.min(char_w - 1);
-                if char_bin[sy_clamped * char_w + sx_clamped] > 0 {
-                    bits |= 1 << dx;
-                }
-            }
-            *row_bits = bits;
-        }
-    }
-
-    let mut best_char = None;
-    let mut best_score = 0.0f32;
-
-    for t in templates {
-        // 폭이 너무 크게 차이나는 템플릿 배제 (오인식 억제 필터)
-        let diff_w = (t.width as isize - target_w as isize).abs();
-        if diff_w > 6 || t.width == 0 || t.height == 0 || t.mask.len() < t.width * t.height {
-            continue;
-        }
-
-        // 템플릿의 가로 폭을 세그먼트 가로 폭(target_w)으로 실시간 샘플링하며 비트 XOR 해밍 거리 누적
-        let mut diff_pixels = 0usize;
-        for (dy, &bin_row_bits) in resized_bin_bits.iter().enumerate() {
-            let sy = (dy * t.height) / target_h;
-            let sy_clamped = sy.min(t.height - 1);
-            let mut t_row_bits = 0u32;
-            for dx in 0..target_w {
-                let sx = (dx * t.width) / target_w;
-                let sx_clamped = sx.min(t.width - 1);
-                if t.mask[sy_clamped * t.width + sx_clamped] > 0 {
-                    t_row_bits |= 1 << dx;
-                }
-            }
-            diff_pixels += (bin_row_bits ^ t_row_bits).count_ones() as usize;
-        }
-
-        let total_pixels = target_w * target_h;
-        let match_rate = (total_pixels - diff_pixels) as f32 / total_pixels as f32;
-
-        if match_rate > best_score {
-            best_score = match_rate;
-            best_char = Some(t.char_val);
-        }
-    }
-
-    // 최소 매칭 한계선인 65% 이상일 때만 정상 분류 값으로 통과
-    if best_score >= 0.65 {
-        best_char.map(|c| (c, best_score))
-    } else {
-        None
-    }
+        same as f32 / total
+    })
 }
 
-/// 8비트 그레이스케일 휘도(Luma)를 직접 활용하는 소프트 템플릿 매칭 함수입니다.
+/// 이진화하지 않은 휘도로 글자 칸을 템플릿과 비교한다. 점수는 ZNCC(정규화 상관계수)다.
 ///
-/// 하드 이진화(0 또는 255) 대신 원본 Luma 값을 [0, 255]로 동적 스트레칭한 후,
-/// 템플릿 마스크와의 L1 거리(SAD, Sum of Absolute Differences)를 계산합니다.
-/// 이를 통해 다운샘플링/블러로 인해 옅어진 외곽선이나 안티앨리어싱된 획(예: '8'의 좌측 세로획 및 허리선)의
-/// 아날로그 신호를 온전히 보존하여 '3'이나 '0'으로의 오인식을 원천 차단합니다.
-/// 또한 세로 방향 정규화(Vertical Tight Crop & Alignment)를 결합하여 수직 오프셋 오차를 완벽히 상쇄합니다.
+/// 획이 흐려져 옅어져도 밝기의 비율이 남으므로 '8'의 허리선이나 왼쪽 획이 약해진 글자를
+/// '0'이나 '3'으로 읽지 않는다.
 pub fn match_character_soft(
     char_luma: &[u8],
     char_w: usize,
     char_h: usize,
     templates: &[CvTemplate],
 ) -> Option<(char, f32)> {
-    if char_w == 0 || char_h == 0 || templates.is_empty() || char_luma.len() < char_w * char_h {
-        return None;
-    }
-
-    // 1. 세그먼트 내 Min / Max Luma 및 대비(Contrast) 산출
-    let mut min_luma = 255u8;
-    let mut max_luma = 0u8;
-    for &l in &char_luma[..char_w * char_h] {
-        if l < min_luma {
-            min_luma = l;
-        }
-        if l > max_luma {
-            max_luma = l;
-        }
-    }
-    let contrast = max_luma.saturating_sub(min_luma);
+    let cell = char_luma.get(..char_w * char_h)?;
+    let min = *cell.iter().min()?;
+    let contrast = cell.iter().max()? - min;
     if contrast < 15 {
-        return None; // 글자와 배경 구분이 불가능한 평탄한 영역
+        return None; // 글자와 배경을 구분할 수 없는 평탄한 영역
     }
 
-    // 2. 글자 본체(foreground) 픽셀의 세로 범위 [y_min, y_max] 검출
-    let tight_thresh = min_luma + (contrast as f32 * 0.35).round() as u8;
-    let mut y_min = char_h;
-    let mut y_max = 0;
-    for y in 0..char_h {
-        let row = y * char_w;
-        for x in 0..char_w {
-            if char_luma[row + x] >= tight_thresh {
-                if y < y_min {
-                    y_min = y;
-                }
-                if y > y_max {
-                    y_max = y;
-                }
-            }
-        }
+    let ink = min + (contrast as f32 * 0.35).round() as u8;
+    let fit_body = char_h != 32 && is_padded_font(templates);
+    let glyph = Glyph::place(cell, char_w, char_h, ink, min, fit_body)?;
+
+    // 칸의 가장 어두운 곳을 0, 가장 밝은 곳을 255로 편다.
+    let scale = 255.0 / contrast as f32;
+    let mut luma = [0.0f32; CANVAS_H * 32];
+    let luma = &mut luma[..glyph.pixels().len()];
+    for (value, &pixel) in luma.iter_mut().zip(glyph.pixels()) {
+        *value = ((pixel - min) as f32 * scale).round();
     }
 
-    if y_min > y_max {
+    let inv_n = 1.0 / luma.len() as f32;
+    let mean = luma.iter().sum::<f32>() * inv_n;
+    let var = luma.iter().map(|v| v * v).sum::<f32>() * inv_n - mean * mean;
+    if var <= 1.0 {
         return None;
     }
-    let tight_h = y_max - y_min + 1;
 
-    // 3. 템플릿들이 상하 패딩(각 4px)을 가진 폰트 템플릿인지 확인
-    let is_padded_font_template = templates.first().is_some_and(|t| {
-        t.height == 32
-            && t.mask.len() >= t.width * 32
-            && t.mask[..t.width].iter().all(|&p| p == 0)
-            && t.mask[31 * t.width..32 * t.width].iter().all(|&p| p == 0)
-    });
-
-    let target_h = 32usize;
-    let mut canvas = [0u8; 32 * 32];
-    let inv_contrast = 255.0 / contrast as f32;
-    let target_w;
-
-    if char_h == 32 {
-        // 이미 32px 표준 크기인 경우 (1:1 매핑)
-        target_w = char_w.clamp(1, 32);
-        for dy in 0..target_h {
-            let sy_clamped = dy.min(char_h - 1);
-            let s_row = sy_clamped * char_w;
-            let d_row = dy * target_w;
-            for dx in 0..target_w {
-                let sx = (dx * char_w) / target_w;
-                let sx_clamped = sx.min(char_w - 1);
-                let raw_luma = char_luma[s_row + sx_clamped];
-                let norm =
-                    ((raw_luma.saturating_sub(min_luma) as f32) * inv_contrast).round() as u8;
-                canvas[d_row + dx] = norm;
-            }
-        }
-    } else if is_padded_font_template && tight_h >= 10 {
-        // [세로 방향 정규화 (Vertical Normalization)]
-        // ROI 크기나 상하 여백에 무관하게, 순수 글자 본체(tight_h)를 템플릿 본체 높이(24px)에 맞추고
-        // 상단 4px 및 하단 4px 여백을 부여하여 32px 캔버스 중앙에 정렬합니다.
-        // 종횡비 또한 순수 글자 높이(tight_h) 기준으로 복원되어 ROI 여백에 의한 가로 왜곡을 방지합니다.
-        target_w = ((char_w as f32 * 24.0 / tight_h as f32).round() as usize).clamp(1, 32);
-
-        for glyph_dy in 0..24 {
-            let dy = glyph_dy + 4;
-            let sy = y_min + (glyph_dy * tight_h) / 24;
-            let sy_clamped = sy.min(y_max);
-            let s_row = sy_clamped * char_w;
-            let d_row = dy * target_w;
-            for dx in 0..target_w {
-                let sx = (dx * char_w) / target_w;
-                let sx_clamped = sx.min(char_w - 1);
-                let raw_luma = char_luma[s_row + sx_clamped];
-                let norm =
-                    ((raw_luma.saturating_sub(min_luma) as f32) * inv_contrast).round() as u8;
-                canvas[d_row + dx] = norm;
-            }
-        }
-        // dy in 0..4 및 dy in 28..32는 0으로 유지 (상하 4px 패딩)
-    } else {
-        target_w =
-            ((char_w as f32 * target_h as f32 / char_h as f32).round() as usize).clamp(1, 32);
-        for dy in 0..target_h {
-            let sy = (dy * char_h) / target_h;
-            let sy_clamped = sy.min(char_h - 1);
-            let s_row = sy_clamped * char_w;
-            let d_row = dy * target_w;
-            for dx in 0..target_w {
-                let sx = (dx * char_w) / target_w;
-                let sx_clamped = sx.min(char_w - 1);
-                let raw_luma = char_luma[s_row + sx_clamped];
-                let norm =
-                    ((raw_luma.saturating_sub(min_luma) as f32) * inv_contrast).round() as u8;
-                canvas[d_row + dx] = norm;
-            }
-        }
-    }
-
-    // 4. ZNCC (Zero-mean Normalized Cross-Correlation) 매칭
-    // 다운스케일링 블러나 안티앨리어싱으로 인한 획의 절대 밝기 희석(예: 8의 좌측 기둥이 80~140으로 감쇠)에
-    // 완벽히 불변(Invariant)하며, '3'과 '8'의 구조적 차이(좌측 기둥의 유무)를 완벽하게 분별합니다.
-    let total_pixels = target_w * target_h;
-    let inv_n = 1.0 / total_pixels as f32;
-    let mut c_sum = 0.0f32;
-    let mut c_sq_sum = 0.0f32;
-    for dy in 0..target_h {
-        let row = dy * target_w;
-        for dx in 0..target_w {
-            let val = canvas[row + dx] as f32;
-            c_sum += val;
-            c_sq_sum += val * val;
-        }
-    }
-    let c_mean = c_sum * inv_n;
-    let c_var = c_sq_sum * inv_n - c_mean * c_mean;
-    if c_var <= 1.0 {
-        return None;
-    }
-    let c_std = c_var.sqrt();
-
-    let mut best_char = None;
-    let mut best_score = 0.0f32;
-
-    for t in templates {
-        let diff_w = (t.width as isize - target_w as isize).abs();
-        if diff_w > 6 || t.width == 0 || t.height == 0 || t.mask.len() < t.width * t.height {
-            continue;
-        }
-
-        let mut t_sum = 0.0f32;
-        let mut dot_prod = 0.0f32;
-        for dy in 0..target_h {
-            let sy = (dy * t.height) / target_h;
-            let sy_clamped = sy.min(t.height - 1);
-            let t_row_offset = sy_clamped * t.width;
-            let c_row_offset = dy * target_w;
-            for dx in 0..target_w {
-                let sx = (dx * t.width) / target_w;
-                let sx_clamped = sx.min(t.width - 1);
-                let is_fg = t.mask[t_row_offset + sx_clamped] > 0;
-                if is_fg {
-                    let c_val = canvas[c_row_offset + dx] as f32;
-                    dot_prod += c_val;
-                    t_sum += 1.0;
+    glyph.best_match(templates, 0.50, |t| {
+        let mut ink_count = 0usize;
+        let mut dot = 0.0f32;
+        for (y, row) in luma.chunks_exact(glyph.width).enumerate() {
+            for (&value, ink) in row.iter().zip(t.row(y, glyph.width)) {
+                if ink {
+                    ink_count += 1;
+                    dot += value;
                 }
             }
         }
-
-        let t_mean = t_sum * inv_n;
+        let t_mean = ink_count as f32 * inv_n;
         let t_var = t_mean * (1.0 - t_mean);
         if t_var <= 1e-5 {
-            continue;
+            return 0.0;
         }
-        let t_std = t_var.sqrt();
-
-        let cov = (dot_prod * inv_n) - (c_mean * t_mean);
-        let zncc = cov / (c_std * t_std);
-
-        if zncc > best_score {
-            best_score = zncc;
-            best_char = Some(t.char_val);
-        }
-    }
-
-    // 최소 매칭 한계선인 50% 이상일 때만 정상 분류 값으로 통과
-    if best_score >= 0.50 {
-        best_char.map(|c| (c, best_score))
-    } else {
-        None
-    }
+        (dot * inv_n - mean * t_mean) / (var.sqrt() * t_var.sqrt())
+    })
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LumaMethod {
     Weighted, // BT.601: ((77 * r + 150 * g + 29 * b + 128) >> 8)

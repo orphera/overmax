@@ -39,7 +39,7 @@ Overmax 디텍션 파이프라인은 DJMAX RESPECT V 인게임 화면을 실시�
 * **버튼 모드**: 선곡창 ROI BGR 평균 색상 대조(<=60) / 결과창 독립 템플릿 매칭(`result_mode.rs`).
 * **난이도**: 선곡창 패널 상대 밝기 / 결과창 독립 템플릿 매칭(`result_diff.rs`).
 * **Max Combo 뱃지**: 사전 정의 대표 뱃지와 해시 거리 대조 (<=20.0).
-* **Rate & Score**: 픽셀 체크섬(`compute_pixel_checksum`) 변화 시에만 200ms 간격 1-Pass 템플릿 매칭(`digit.rs`) 실행. Score 역산값(`Rate = Score / 10,000`) 대조를 통한 교차 검증 및 오차 자동 보정 (불일치 시 Score 우선 판정).
+* **Rate & Score**: 픽셀 체크섬(`compute_pixel_checksum`) 변화 시에만 200ms 간격 1-Pass 템플릿 매칭(`digit.rs`) 실행. Rate는 Score에서 구하고(`Rate = Score / 10,000`), Score를 읽지 못했을 때만 Rate 표시를 읽는다.
 
 ### Stage 4: 원자적 상태 확정 및 DB 저장 (Atomic Commit & Sync)
 * **주요 모듈**: `rust/overmax_engine/src/detector/detection_pipeline.rs`, `rust/overmax_data/src/store/record_db.rs`

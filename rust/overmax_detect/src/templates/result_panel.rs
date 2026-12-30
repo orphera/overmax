@@ -58,7 +58,8 @@ fn dj_power_score_at(frame: &CapturedFrame, roi: Option<overmax_frame::RoiRect>)
         .map(|crop| dj_power_score(&crop))
 }
 
-/// 크롭을 템플릿 격자 칸마다 평균 내어 줄인 뒤 정규화 상호상관을 구한다(해상도 무관).
+/// 크롭을 템플릿 격자 칸마다 평균 내어 줄인 뒤 정규화 상호상관을 구한다.
+/// 템플릿보다 작은 크롭(1080p보다 작은 창)은 글자가 뭉개져 다른 자리와 구별되지 않는다.
 fn dj_power_score(crop: &ImageView<'_>) -> f64 {
     if crop.width < DJ_POWER_WIDTH || crop.height < DJ_POWER_HEIGHT {
         return 0.0;

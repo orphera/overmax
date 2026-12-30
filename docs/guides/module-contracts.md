@@ -47,7 +47,7 @@ overmax_tools      개발 도구 (DJMAX 판독기·ROI로 스크린샷 크롭, �
 | `overmax_runtime::auto_upload` | `AutoUploadScheduler` | 자동 업로드 대기·발사 판단 (시간은 호출자가 주입) |
 | `overmax_data::config` | `varchive_account`, `steam_session`, `settings_writer` | 계정 설정 조회, Steam 로그인 사용자, 설정 디바운스 저장 |
 | `overmax_data::RecordManager` | `try_handle_verified_play`, `try_upsert`, `try_delete` | 저장 실패(`Err`)와 변경 없음(`Ok(false)`)을 구분하는 기록 API |
-| `overmax_frame` | `CapturedFrame`, `ImageView`, `ImageRegion`, `RoiRect`, `RawRoiRect`, `WindowRect`, `WindowSnapshot`, `crop_roi`, `region_mean_bgr`, `compute_pixel_checksum`, `make_thumbnail`, `thumbnail_changed`, `mean_abs_diff`, `AtlasLayout`, `AtlasCopy`, `build_atlas` | 캡처와 감지가 공유하는 프레임·사각형·창 기하 타입, 범용 아틀라스 레이아웃 |
+| `overmax_frame` | `CapturedFrame`, `ImageView`, `ImageRegion`, `RoiRect`, `RawRoiRect`, `WindowRect`, `WindowSnapshot`, `crop_roi`, `region_mean_bgr`, `compute_pixel_checksum`, `make_thumbnail`, `thumbnail_changed`, `mean_abs_diff`, `AtlasLayout`, `AtlasCopy`, `build_atlas`, `fit_centered`, `Fit` | 캡처와 감지가 공유하는 프레임·사각형·창 기하 타입, 범용 아틀라스 레이아웃 |
 | `overmax_groundtruth` | `parse_line`, `parse_jsonl`, `resolve`, `Label`, `LabelKind`, `RoiLabel`, `FrameLabel`, `Reading`, `Observed`, `expected_observation`, `is_correct`, `sha256_hex` | 정답 라벨(JSONL) 파싱, SHA-256으로 로컬 이미지 연결, 판독 결과 비교 |
 | `overmax_tools` | `load_frame` | 스크린샷을 1920x1080 BGRA 프레임으로 읽는 개발 도구용 로더 (`overmax_app::bin_utils`가 다시 내보냄) |
 | `overmax_detect` | `DetectionPipeline<J>`, `DetectionOutput`, `SleepHint`, `JacketMatchStatus`, `JacketIndex`, `JacketHit` | 감지 파이프라인과 자켓 인덱스 경계 (§3.3) |

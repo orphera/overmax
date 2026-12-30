@@ -10,6 +10,7 @@
 //! - [`make_thumbnail`], [`thumbnail_changed`], [`mean_abs_diff`], [`compute_pixel_checksum`]:
 //!   매 프레임 무거운 판독을 건너뛰기 위한 변화 감지
 //! - [`WindowRect`], [`WindowSnapshot`]: 화면 좌표의 창 위치·상태
+//! - [`fit_centered`]: 비율이 다른 창 안에서 게임 화면이 놓인 자리
 //!
 //! # 아틀라스
 //! [`AtlasLayout`], [`AtlasCopy`], [`build_atlas`]: 화면의 여러 사각형을 작은 프레임 한 장에 모으는
@@ -28,12 +29,14 @@
 
 mod atlas;
 mod captured_frame;
+mod fit;
 mod roi_rect;
 mod utils;
 mod window;
 
 pub use atlas::{build_atlas, AtlasCopy, AtlasLayout};
 pub use captured_frame::CapturedFrame;
+pub use fit::{fit_centered, Fit};
 pub use roi_rect::{RawRoiRect, RoiRect};
 pub use utils::{
     compute_pixel_checksum, crop_roi, make_thumbnail, mean_abs_diff, region_mean_bgr,

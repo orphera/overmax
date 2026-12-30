@@ -1,20 +1,16 @@
 use crate::regions::{self, ATLAS_HEIGHT, ATLAS_WIDTH};
 use overmax_core::{Difficulty, PanelSide, SceneType};
-use overmax_frame::CapturedFrame;
-use overmax_frame::ImageView;
 pub use overmax_frame::RoiRect;
+use overmax_frame::{fit_centered, CapturedFrame, Fit, ImageView};
 
-const REF_WIDTH: i32 = 1920;
-const REF_HEIGHT: i32 = 1080;
-const REF_ASPECT: f32 = REF_WIDTH as f32 / REF_HEIGHT as f32;
+/// ROI 표가 쓰는 화면 크기.
+const REF_SIZE: (f32, f32) = (1920.0, 1080.0);
 
 #[derive(Clone, Debug)]
 pub struct RoiManager {
     width: i32,
     height: i32,
-    scale: f32,
-    offset_x: i32,
-    offset_y: i32,
+    fit: Fit,
     current_scene: SceneType,
     panel_side: PanelSide,
 }
@@ -24,9 +20,7 @@ impl RoiManager {
         let mut manager = Self {
             width: 0,
             height: 0,
-            scale: 1.0,
-            offset_x: 0,
-            offset_y: 0,
+            fit: fit_centered(REF_SIZE, REF_SIZE),
             current_scene: SceneType::Unknown,
             panel_side: PanelSide::Left,
         };
@@ -53,11 +47,11 @@ impl RoiManager {
     }
 
     pub fn scale(&self) -> f32 {
-        self.scale
+        self.fit.scale
     }
 
     pub fn offset_y(&self) -> i32 {
-        self.offset_y
+        self.fit.offset_y as i32
     }
 
     /// 받은 화면이 전체 화면이 아니라 아틀라스인지. 크기로 구별한다.
@@ -71,11 +65,12 @@ impl RoiManager {
         }
         self.width = width;
         self.height = height;
-        if self.is_atlas_mode() {
-            (self.scale, self.offset_x, self.offset_y) = (1.0, 0, 0);
+        let window = if self.is_atlas_mode() {
+            REF_SIZE // 아틀라스는 표의 크기 그대로 담는다
         } else {
-            self.calculate_transform();
-        }
+            (width as f32, height as f32)
+        };
+        self.fit = fit_centered(REF_SIZE, window);
     }
 
     /// 지정된 씬의 ROI 영역을 반환합니다.
@@ -126,29 +121,6 @@ impl RoiManager {
         })
     }
 
-    fn calculate_transform(&mut self) {
-        if self.width <= 0 || self.height <= 0 {
-            return;
-        }
-
-        const ASPECT_EPSILON: f32 = 0.005;
-
-        let current_aspect = self.width as f32 / self.height as f32;
-        if (current_aspect - REF_ASPECT).abs() < ASPECT_EPSILON {
-            self.scale = self.width as f32 / REF_WIDTH as f32;
-            self.offset_x = 0;
-            self.offset_y = 0;
-        } else if current_aspect > REF_ASPECT {
-            self.scale = self.height as f32 / REF_HEIGHT as f32;
-            self.offset_x = ((self.width as f32 - REF_WIDTH as f32 * self.scale) / 2.0) as i32;
-            self.offset_y = 0;
-        } else {
-            self.scale = self.width as f32 / REF_WIDTH as f32;
-            self.offset_x = 0;
-            self.offset_y = ((self.height as f32 - REF_HEIGHT as f32 * self.scale) / 2.0) as i32;
-        }
-    }
-
     fn transform_roi(&self, roi: RoiRect) -> RoiRect {
         let (x1, y1) = self.transform_point(roi.x1, roi.y1);
         let (x2, y2) = self.transform_point(roi.x2, roi.y2);
@@ -157,8 +129,8 @@ impl RoiManager {
 
     fn transform_point(&self, x: i32, y: i32) -> (i32, i32) {
         (
-            self.offset_x + (x as f32 * self.scale) as i32,
-            self.offset_y + (y as f32 * self.scale) as i32,
+            (self.fit.offset_x + x as f32 * self.fit.scale) as i32,
+            (self.fit.offset_y + y as f32 * self.fit.scale) as i32,
         )
     }
 }
@@ -193,8 +165,8 @@ mod tests {
     fn handles_near_16_9_windowed_resolutions_with_epsilon() {
         // 3838x2159 is slightly off from 16:9 due to window frame/border (aspect = 1.77767...)
         let manager = RoiManager::new(3838, 2159);
-        assert_eq!(manager.offset_x, 0);
-        assert_eq!(manager.offset_y, 0);
+        assert_eq!(manager.offset_y(), 0);
+        assert_eq!(manager.get_global_roi("gp_left_left").unwrap().x1, 203);
     }
 
     #[test]

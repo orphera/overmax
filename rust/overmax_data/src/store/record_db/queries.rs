@@ -310,7 +310,7 @@ impl RecordDB {
         Ok(map)
     }
 
-    /// Direct SQL LEFT JOIN query to fetch sync candidates directly from SQLite DB.
+    /// 로컬 기록 가운데 V-Archive에 올릴 것 (`needs_upload`).
     pub fn query_sync_candidates(&self, steam_id: &str) -> Vec<RawSyncCandidateRow> {
         let mut list = Vec::new();
         if !self.is_ready || steam_id.is_empty() || steam_id == Self::UNKNOWN_STEAM_ID {
@@ -334,13 +334,7 @@ impl RecordDB {
                AND r.song_id = v.song_id 
                AND r.button_mode = v.button_mode 
                AND r.difficulty = v.difficulty
-             WHERE r.steam_id = ?1
-               AND r.rate > 0
-               AND (
-                   v.song_id IS NULL 
-                   OR (r.rate - v.score) >= 0.01 
-                   OR (r.is_max_combo = 1 AND COALESCE(v.max_combo, 0) = 0)
-               )",
+             WHERE r.steam_id = ?1",
         ) {
             Ok(s) => s,
             Err(_) => return list,
@@ -365,6 +359,11 @@ impl RecordDB {
             let local_mc: i32 = row.get(4).unwrap_or(0);
             let v_score: Option<f64> = row.get(5).ok();
             let v_mc_int: Option<i32> = row.get(6).ok();
+
+            let varchive = v_score.map(|score| (score as f32, v_mc_int.is_some_and(|mc| mc != 0)));
+            if !needs_upload((local_rate as f32, local_mc != 0), varchive) {
+                continue;
+            }
 
             if let (Some(bm), Some(d)) = (Mode::from_str(&bm_str), Difficulty::from_str(&diff_str))
             {

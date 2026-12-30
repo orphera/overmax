@@ -16,6 +16,17 @@ pub struct RawSyncCandidateRow {
     pub varchive_mc: Option<bool>,
 }
 
+/// `local`이 V-Archive에 올릴 만한 기록인지: 없던 기록, 더 높은 Rate, 새 MAX COMBO.
+/// 화면에 보이는 0.01% 단위로 비교한다. 소수를 빼서 비교하면 0.01 차이가 0.00999…가 되기도 한다.
+pub fn needs_upload(local: RecordValue, varchive: Option<RecordValue>) -> bool {
+    let hundredths = |rate: f32| (f64::from(rate) * 100.0).round();
+    let (rate, max_combo) = local;
+    rate > 0.0
+        && varchive.is_none_or(|(v_rate, v_max_combo)| {
+            hundredths(rate) > hundredths(v_rate) || (max_combo && !v_max_combo)
+        })
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VArchiveTop50Summary {
     /// 50위 곡의 레이팅 (50개 미만인 경우 가장 낮은 곡의 레이팅 또는 0.0)

@@ -663,3 +663,48 @@ fn test_song_select_browsing_preserves_records_updated_at() {
         "실제 점수 개선 시에는 updated_at이 갱신되어야 함"
     );
 }
+
+#[test]
+fn a_record_better_by_one_step_needs_upload() {
+    for step in 9000..10000 {
+        let rate = |step: i32| step as f32 / 100.0;
+        let varchive = Some((rate(step), true));
+        assert!(needs_upload((rate(step + 1), false), varchive), "{step}");
+        assert!(!needs_upload((rate(step), true), varchive), "{step}");
+        assert!(!needs_upload((rate(step - 1), true), varchive), "{step}");
+    }
+    assert!(needs_upload((95.0, true), Some((99.0, false))));
+    assert!(needs_upload((95.0, false), None));
+    assert!(!needs_upload((0.0, false), None));
+}
+
+#[test]
+fn sync_candidates_follow_needs_upload() {
+    let steam = "76561198000000001";
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = RecordDB::new(dir.path().join("record.db"), Some(steam));
+    assert!(db.initialize());
+    // (곡, 로컬, V-Archive): 0.01 높음, 같음, 낮음
+    let songs = [(1, 99.02f32, 99.01), (2, 99.02, 99.02), (3, 99.0, 99.02)];
+    let records: Vec<_> = songs
+        .iter()
+        .map(|(id, _, score)| {
+            serde_json::json!({"title": id, "pattern": "SC", "score": score, "maxCombo": false})
+        })
+        .collect();
+    let payload = serde_json::json!({ "records": records });
+    db.merge_varchive_fetched_records(steam, 4, &payload, false)
+        .unwrap();
+    for (id, local, _) in songs {
+        db.upsert(id, Mode::B4, Difficulty::SC, local.into(), false, false);
+    }
+    db.upsert(4, Mode::B4, Difficulty::SC, 90.0, false, false);
+
+    let mut found: Vec<i32> = db
+        .query_sync_candidates(steam)
+        .iter()
+        .map(|row| row.song_id)
+        .collect();
+    found.sort();
+    assert_eq!(found, [1, 4]);
+}

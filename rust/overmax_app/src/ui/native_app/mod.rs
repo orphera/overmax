@@ -239,6 +239,8 @@ pub struct NativeApp {
     pub(crate) detection_rx: Receiver<DetectionOutput>,
     pub(crate) ui_cmd_rx: Receiver<UiCommand>,
     pub(crate) varchive_db: Arc<VArchiveDB>,
+    /// IPC 서버가 보는 곡 목록. `varchive_db`가 바뀌면 함께 바꾼다.
+    ipc_songs: Arc<Mutex<Arc<VArchiveDB>>>,
     pub(crate) sheet_meta: Arc<PatternSheetMeta>,
     pub(crate) startup_cache_manager: cache_update::StartupCacheManager,
     pub(crate) image_index_reload_tx: mpsc::Sender<()>,
@@ -391,8 +393,9 @@ impl NativeApp {
 
         // IPC 서버 매니저 (설정 OFF가 기본 — enabled 시에만 바인딩됨)
         let (ipc_cmd_tx, ipc_cmd_rx) = mpsc::channel();
+        let ipc_songs = Arc::new(Mutex::new(varchive_db.clone()));
         let ipc_data = crate::system::ipc_server::IpcDataSources {
-            varchive_db: varchive_db.clone(),
+            varchive_db: ipc_songs.clone(),
             record_manager: record_manager.clone(),
         };
         let (ipc_publisher, ipc_handle, ipc_bound_port) =
@@ -457,6 +460,7 @@ impl NativeApp {
             sheet_meta,
             startup_cache_manager,
             image_index_reload_tx,
+            ipc_songs,
             recommendations: RecommendResult::empty(),
             pattern_tabs: Vec::new(),
             state_tracker: AppStateTracker::new(),
@@ -557,6 +561,7 @@ impl NativeApp {
     }
 
     fn on_varchive_db_updated(&mut self) {
+        *overmax_core::lock_or_recover(&self.ipc_songs) = self.varchive_db.clone();
         self.recommender = Arc::new(self.recommender.with_varchive_db(self.varchive_db.clone()));
         self.record_manager.refresh();
         self.refresh_overlay_data();

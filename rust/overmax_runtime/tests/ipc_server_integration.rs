@@ -36,7 +36,7 @@ fn test_data_sources() -> IpcDataSources {
     db.initialize();
     let record_db = Arc::new(db);
     IpcDataSources {
-        varchive_db: Arc::new(VArchiveDB::new()),
+        varchive_db: Arc::new(Mutex::new(Arc::new(VArchiveDB::new()))),
         record_manager: Arc::new(RecordManager::new(record_db)),
     }
 }
@@ -109,6 +109,8 @@ fn stable_state(song_id: i32) -> GameSessionState {
 fn ipc_sse_stream_and_rpc_end_to_end() {
     let root = tempfile::tempdir().expect("tempdir");
     let settings = test_settings(TEST_PORT, true);
+    let data = test_data_sources();
+    let songs = data.varchive_db.clone();
 
     let (ipc_cmd_tx, ipc_cmd_rx) = std::sync::mpsc::channel();
     let (publisher, handle, slot) = spawn_ipc_manager(
@@ -116,7 +118,7 @@ fn ipc_sse_stream_and_rpc_end_to_end() {
         settings,
         "test",
         ipc_cmd_tx,
-        test_data_sources(),
+        data,
     );
 
     // ── 바인딩 대기 + endpoint 파일 검증 ──
@@ -458,6 +460,19 @@ fn ipc_sse_stream_and_rpc_end_to_end() {
         resp5.get("error").is_some(),
         "unknown song must return error"
     );
+
+    // 앱이 뒤에서 새 곡 목록을 받으면 서버도 그 목록으로 답한다.
+    let songs_path = root.path().join("songs.json");
+    std::fs::write(
+        &songs_path,
+        r#"[{"title":999999,"name":"New Song","composer":"A","patterns":{}}]"#,
+    )
+    .unwrap();
+    let mut updated = VArchiveDB::new();
+    updated.load_from_file(&songs_path).unwrap();
+    *songs.lock().unwrap() = Arc::new(updated);
+    let resp6 = post_rpc(port, 12, "get_song_info", json!([999999]));
+    assert_eq!(resp6["result"]["title"], "New Song", "{resp6}");
 
     // ── 종료 처리: shutdown 플래그 설정이 오류 없이 완료되는지 확인 ──
     handle.shutdown();

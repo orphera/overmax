@@ -370,8 +370,8 @@ impl Server {
             "get_song_info" => {
                 let song_id = params[0]
                     .as_i64()
-                    .ok_or_else(|| invalid("song_id (number) required"))?
-                    as i32;
+                    .and_then(|id| i32::try_from(id).ok())
+                    .ok_or_else(|| invalid("song_id (number) required"))?;
                 let songs = lock_or_recover(&self.data.varchive_db).clone();
                 let song = songs
                     .search_by_id(song_id)
@@ -428,7 +428,9 @@ impl Server {
                 Ok(json!({ "plays": plays }))
             }
             "set_overlay_visibility" => {
-                let visible = params[0].as_bool().unwrap_or(false);
+                let visible = params[0]
+                    .as_bool()
+                    .ok_or_else(|| invalid("visible (true or false) required"))?;
                 let _ = self
                     .commands
                     .send(IpcCommand::SetOverlayVisibility(visible));

@@ -338,6 +338,20 @@ fn rpc_answers_queries_and_forwards_commands() {
         .unwrap();
     assert!(!visible);
 
+    // 값이 없거나 틀린 명령은 아무 일도 하지 않는다.
+    for params in [
+        Value::Null,
+        json!([]),
+        json!(["yes"]),
+        json!({"visible": true}),
+    ] {
+        let answer = server.rpc("set_overlay_visibility", params);
+        assert_eq!(answer["error"]["code"], -32602, "{answer}");
+    }
+    assert!(server.commands.try_recv().is_err());
+    let answer = server.rpc("get_song_info", json!([4294967303i64]));
+    assert_eq!(answer["error"]["code"], -32602, "{answer}");
+
     // 앱이 뒤에서 새 곡 목록을 받으면 서버도 그 목록으로 답한다.
     assert_eq!(
         server.rpc("get_song_info", json!([7]))["error"]["code"],

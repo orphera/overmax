@@ -133,7 +133,7 @@ Overmax 실행 시 포트 대역(30100~30199) 중 사용 가능한 포트에 자
 * **요청**: `{"jsonrpc": "2.0", "id": 5, "method": "get_recent_plays", "params": ["4B", 10]}`
 
 #### 6) `set_overlay_visibility`
-* **설명**: 인게임 오버레이 창 표시/숨김 토글 제어
+* **설명**: 인게임 오버레이 창 표시/숨김 제어. 값이 `true`나 `false`가 아니면 `-32602` 오류
 * **요청**: `{"jsonrpc": "2.0", "id": 6, "method": "set_overlay_visibility", "params": [false]}`
 
 ---

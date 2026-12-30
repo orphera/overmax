@@ -509,6 +509,7 @@ pub(crate) fn pad_level_to_floor(level: u32) -> f64 {
         _ => f64::from(level) / 11.0,
     }
 }
+
 /// 후보 곡의 각 레인별 점수를 바탕으로 가장 지배적인 추천 사유를 도출한다.
 /// - 실력 분포(GaussianSkill)를 기반으로 도메인 가드를 적용하여 비정상적인 뱃지(고난도 REST 등) 부여를 원천 차단한다.
 pub(crate) fn derive_recommend_reason(
@@ -541,32 +542,26 @@ pub(crate) fn derive_recommend_reason(
     // 2. 세션 모멘텀 플로우 (레인 D) - 실력 분포 도메인 가드 적용
     if flow_score >= REASON_THRESHOLD && flow_score >= retry_score {
         match trend {
-            Some(SessionTrend::Climbing) => {
-                // 내 실력(mu) 이상의 층에만 부여
-                if cand_floor >= skill.mu {
-                    return Some(RecommendReason {
-                        kind: RecommendReasonKind::Climbing,
-                        detail: "세션 상승 모멘텀 상위 난이도 도전".to_string(),
-                        rank: None,
-                    });
-                }
+            // 내 실력(mu) 이상의 층에만 부여
+            Some(SessionTrend::Climbing) if cand_floor >= skill.mu => {
+                return Some(RecommendReason {
+                    kind: RecommendReasonKind::Climbing,
+                    detail: "세션 상승 모멘텀 상위 난이도 도전".to_string(),
+                    rank: None,
+                });
             }
-            Some(SessionTrend::Recovery) => {
-                // Recovery zone (Floor <= mu - 0.8*sigma) 필수 가드!
-                // 고난도(Floor > mu - 0.8*sigma)에는 절대로 REST 뱃지를 달지 않는다!
-                if skill.is_recovery_zone(cand_floor) {
-                    return Some(RecommendReason {
-                        kind: RecommendReasonKind::Recovery,
-                        detail: "세션 회복/손풀기 적정 난이도".to_string(),
-                        rank: None,
-                    });
-                }
-                // 만약 저난도가 아니라면 Recovery 뱃지 대신 아래 Retry로 폴백 시도
+            // Recovery zone (Floor <= mu - 0.8*sigma) 필수 가드!
+            // 고난도(Floor > mu - 0.8*sigma)에는 절대로 REST 뱃지를 달지 않고, 아래 Retry로 넘어간다.
+            Some(SessionTrend::Recovery) if skill.is_recovery_zone(cand_floor) => {
+                return Some(RecommendReason {
+                    kind: RecommendReasonKind::Recovery,
+                    detail: "세션 회복/손풀기 적정 난이도".to_string(),
+                    rank: None,
+                });
             }
             _ => {}
         }
     }
-
     // 3. 방치된 기록 재도전 (레인 B)
     if retry_score >= REASON_THRESHOLD {
         return Some(RecommendReason {

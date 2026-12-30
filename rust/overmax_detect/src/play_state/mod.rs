@@ -29,75 +29,48 @@ impl PartialEq for RateInputChecksums {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ModeDiffChecksums {
-    mode: u64,
-    diff: u64,
-}
-
-/// 화면 ROI 단위의 관측값과 체크섬을 묶어 관리하는 단일 캐시 단위
-#[derive(Clone, Debug, PartialEq)]
-pub struct RoiCache<Key, Checksum, Value> {
-    current_key: Option<Key>,
-    last_checksum: Option<Checksum>,
-    last_value: Option<Value>,
+/// rate 칸의 입력이 바뀌었을 때만 다시 읽기 위한 캐시
+#[derive(Default)]
+struct RateCache {
+    key: Option<RecordKey>,
+    checksums: Option<RateInputChecksums>,
+    record: Option<PatternRecord>,
     last_detect_ts: f64,
-    interval_sec: f64,
 }
 
-impl<Key: PartialEq + Clone, Checksum: PartialEq + Copy, Value: Clone>
-    RoiCache<Key, Checksum, Value>
-{
-    pub fn new(interval_sec: f64) -> Self {
-        Self {
-            current_key: None,
-            last_checksum: None,
-            last_value: None,
-            last_detect_ts: 0.0,
-            interval_sec,
+impl RateCache {
+    /// 패턴이 바뀌면 앞 패턴의 기록을 버린다 (잔류 원천 차단)
+    fn sync_key(&mut self, key: RecordKey) {
+        if self.key != Some(key) {
+            self.key = Some(key);
+            self.record = None;
+            self.checksums = None;
         }
     }
 
-    /// 현재 키(RecordKey 등)가 이전과 다르면 캐시를 즉시 비움 (잔류 원천 차단)
-    pub fn sync_key(&mut self, key: Option<Key>) {
-        if self.current_key != key {
-            self.current_key = key;
-            self.last_value = None;
-            self.last_checksum = None;
-        }
-    }
-
-    /// 체크섬이 변경되었거나 시간 쿨다운이 되었을 때만 계산 수행
-    pub fn get_or_detect<F>(
+    /// 입력이 바뀌었거나 아직 읽지 못했으면, 최소 간격을 두고 다시 읽는다.
+    fn get_or_detect(
         &mut self,
-        checksum: Option<Checksum>,
+        checksums: Option<RateInputChecksums>,
         now: f64,
-        detect_fn: F,
-    ) -> Option<Value>
-    where
-        F: FnOnce() -> Option<Value>,
-    {
-        let checksum_changed = checksum.is_none() || checksum != self.last_checksum;
-        let time_due = now - self.last_detect_ts >= self.interval_sec;
-
-        if (checksum_changed || self.last_value.is_none()) && time_due {
-            self.last_value = detect_fn();
-            self.last_checksum = checksum;
-            self.last_detect_ts = now;
+        detect: impl FnOnce() -> Option<PatternRecord>,
+    ) -> Option<PatternRecord> {
+        let changed = checksums.is_none() || checksums != self.checksums;
+        let due = now - self.last_detect_ts >= RATE_DETECTION_INTERVAL_SEC;
+        if (changed || self.record.is_none()) && due {
+            self.set(detect(), checksums, now);
         }
-
-        self.last_value.clone()
+        self.record
     }
 
-    /// 현재 캐시된 값 조회
-    pub fn get(&self) -> Option<&Value> {
-        self.last_value.as_ref()
-    }
-
-    /// 캐시 수동 설정
-    pub fn set(&mut self, value: Option<Value>, checksum: Option<Checksum>, now: f64) {
-        self.last_value = value;
-        self.last_checksum = checksum;
+    fn set(
+        &mut self,
+        record: Option<PatternRecord>,
+        checksums: Option<RateInputChecksums>,
+        now: f64,
+    ) {
+        self.record = record;
+        self.checksums = checksums;
         self.last_detect_ts = now;
     }
 }
@@ -144,8 +117,7 @@ impl ResultModeDiffLatch {
 pub struct PlayStateDetector {
     history_size: usize,
     history: VecDeque<Option<RawPlayState>>,
-    mode_diff_cache: RoiCache<(), ModeDiffChecksums, (Option<Mode>, Option<Difficulty>, bool)>,
-    rate_cache: RoiCache<RecordKey, RateInputChecksums, PatternRecord>,
+    rate_cache: RateCache,
     result_mode_diff: ResultModeDiffLatch,
     result_rate_window: VecDeque<f32>,
     last_emitted_event: Option<VerifiedPlayEvent>,
@@ -194,8 +166,7 @@ impl PlayStateDetector {
 
         if is_result {
             if now - self.rate_cache.last_detect_ts >= RATE_DETECTION_INTERVAL_SEC {
-                let inputs_changed =
-                    checksums.is_none() || checksums != self.rate_cache.last_checksum;
+                let inputs_changed = checksums.is_none() || checksums != self.rate_cache.checksums;
 
                 if inputs_changed {
                     let detected_score = rois.and_then_roi(frame, "score", templates::detect_score);
@@ -236,12 +207,7 @@ impl PlayStateDetector {
                     }
                 }
             }
-            Some(
-                self.rate_cache
-                    .get()
-                    .copied()
-                    .unwrap_or(PatternRecord::Unplayed),
-            )
+            Some(self.rate_cache.record.unwrap_or(PatternRecord::Unplayed))
         } else {
             self.result_rate_window.clear();
             // 반환 None = 읽기 실패. 캐시에 남지 않아 다음 주기에 다시 판독하며,
@@ -315,43 +281,11 @@ impl PlayStateDetector {
         sorted.get(sorted.len() / 2).copied()
     }
 
-    fn mode_diff_checksums(frame: &CapturedFrame, rois: &RoiManager) -> Option<ModeDiffChecksums> {
-        let mode = rois
-            .get_roi("btn_mode")
-            .and_then(|roi| compute_pixel_checksum(frame, roi))?;
-
-        let mut diff: u64 = 0;
-        for d in Difficulty::ALL {
-            if let Some(roi) = rois.get_diff_panel_roi(d) {
-                if let Some(cs) = compute_pixel_checksum(frame, roi) {
-                    diff = diff.wrapping_add(cs);
-                }
-            }
-        }
-        Some(ModeDiffChecksums { mode, diff })
-    }
-
-    fn process_mode_diff_detection(
-        &mut self,
-        frame: &CapturedFrame,
-        rois: &RoiManager,
-        now: f64,
-    ) -> (Option<Mode>, Option<Difficulty>, bool) {
-        let checksums = Self::mode_diff_checksums(frame, rois);
-        let result = self.mode_diff_cache.get_or_detect(checksums, now, || {
-            let m = detect_button_mode(frame, rois);
-            let (d, conf) = detect_difficulty(frame, rois);
-            Some((m, d, conf))
-        });
-        result.unwrap_or((None, None, false))
-    }
-
     pub fn new(history_size: usize) -> Self {
         Self {
             history_size: history_size.max(1),
             history: VecDeque::new(),
-            mode_diff_cache: RoiCache::new(0.0),
-            rate_cache: RoiCache::new(RATE_DETECTION_INTERVAL_SEC),
+            rate_cache: RateCache::default(),
             result_mode_diff: ResultModeDiffLatch::new(),
             result_rate_window: VecDeque::new(),
             last_emitted_event: None,
@@ -478,8 +412,8 @@ impl PlayStateDetector {
             (m, d, true)
         } else {
             self.result_mode_diff.clear();
-            let (m, d, conf) = self.process_mode_diff_detection(frame, rois, now);
-            (m, d, conf)
+            let (diff, confident) = detect_difficulty(frame, rois);
+            (detect_button_mode(frame, rois), diff, confident)
         };
 
         let sid = song_id?;
@@ -491,7 +425,7 @@ impl PlayStateDetector {
 
         let pattern_key = (sid, m, d);
         if !is_result {
-            self.rate_cache.sync_key(Some(pattern_key));
+            self.rate_cache.sync_key(pattern_key);
         }
 
         debug_println!(

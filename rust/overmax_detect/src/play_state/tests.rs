@@ -46,33 +46,6 @@ fn result_mode_diff_remains_none_without_match() {
 }
 
 #[test]
-fn mode_diff_checksum_cache_only_refreshes_on_input_change() {
-    let mut detector = PlayStateDetector::new(3);
-    let mut frame = blank_frame();
-    paint_rect(&mut frame, 80, 130, 85, 135, Bgr::from_rgb_hex(0x2D4F55)); // 4B
-    paint_rect(&mut frame, 98, 488, 208, 516, Bgr::from_rgb_hex(0xDCDCDC)); // NORMAL diff
-    let mut rois = RoiManager::new(1920, 1080);
-    rois.set_scene(SceneType::Freestyle);
-
-    let (state1, _) = detector.detect(&frame, &rois, Some(1), 1.0);
-    assert_eq!(detector.mode_diff_cache.last_detect_ts, 1.0);
-    assert!(detector.mode_diff_cache.last_checksum.is_some());
-
-    // 동일 프레임에서 시간만 지나도 체크섬이 안 바뀌면 timestamp가 1.0으로 유지됨 (재계산 스킵)
-    let (state2, _) = detector.detect(&frame, &rois, Some(1), 2.0);
-    assert_eq!(detector.mode_diff_cache.last_detect_ts, 1.0);
-    assert_eq!(
-        state1.context.as_ref().map(|c| c.mode),
-        state2.context.as_ref().map(|c| c.mode)
-    );
-
-    // 난이도 카드 하이라이트 변경 -> checksum 변경으로 3.0s 시점에 갱신됨
-    paint_rect(&mut frame, 218, 488, 328, 516, Bgr::from_rgb_hex(0xFFFFFF));
-    let (_state3, _) = detector.detect(&frame, &rois, Some(1), 3.0);
-    assert_eq!(detector.mode_diff_cache.last_detect_ts, 3.0);
-}
-
-#[test]
 fn song_select_emits_event_once_per_pattern() {
     let mut detector = PlayStateDetector::new(3);
     let mut frame = blank_frame();
@@ -349,7 +322,7 @@ fn unplayed_song_after_recorded_song_does_not_retain_previous_rate() {
     let checksums = PlayStateDetector::rate_input_checksums(&frame, &rois);
     detector
         .rate_cache
-        .sync_key(Some((1, super::Mode::B4, super::Difficulty::NM)));
+        .sync_key((1, super::Mode::B4, super::Difficulty::NM));
     detector.rate_cache.set(
         Some(PatternRecord::Played {
             rate: 98.5,
@@ -369,7 +342,7 @@ fn unplayed_song_after_recorded_song_does_not_retain_previous_rate() {
         0.0,
         "이전 곡의 기록(98.5%)이 새 미플레이 곡(0.00%)에 잔류하면 안 됨"
     );
-    assert_eq!(detector.rate_cache.get(), Some(&PatternRecord::Unplayed));
+    assert_eq!(detector.rate_cache.record, Some(PatternRecord::Unplayed));
 }
 
 #[test]
@@ -384,7 +357,7 @@ fn rate_input_change_without_valid_score_clears_cached_rate() {
     // 임의의 이전 rate 캐시와 체크섬 설정
     detector
         .rate_cache
-        .sync_key(Some((1, super::Mode::B4, super::Difficulty::NM)));
+        .sync_key((1, super::Mode::B4, super::Difficulty::NM));
     detector.rate_cache.set(
         Some(PatternRecord::Played {
             rate: 95.0,
@@ -414,7 +387,7 @@ fn rate_input_change_without_valid_score_clears_cached_rate() {
         "유효한 점수가 없는 새로운 입력 감지 시 캐시된 점수가 0.0으로 클리어되어야 함"
     );
     // 0.00% 표시도 없으므로 미플레이로 단정하지 않고 판독 실패로 남긴다
-    assert_eq!(detector.rate_cache.get(), None);
+    assert_eq!(detector.rate_cache.record, None);
     assert!(detector.rate_unread);
 }
 
@@ -470,7 +443,7 @@ fn test_verified_play_event_emits_on_song_select_screen() {
     let checksums = PlayStateDetector::rate_input_checksums(&frame, &rois);
     detector
         .rate_cache
-        .sync_key(Some((100, super::Mode::B4, super::Difficulty::NM)));
+        .sync_key((100, super::Mode::B4, super::Difficulty::NM));
     detector.rate_cache.set(
         Some(PatternRecord::Played {
             rate: 99.63,
@@ -514,7 +487,7 @@ fn test_verified_play_event_emits_on_song_select_screen() {
     // 곡 2로 전환 및 95.0% 주입
     detector
         .rate_cache
-        .sync_key(Some((200, super::Mode::B4, super::Difficulty::NM)));
+        .sync_key((200, super::Mode::B4, super::Difficulty::NM));
     detector.rate_cache.set(
         Some(PatternRecord::Played {
             rate: 95.0,

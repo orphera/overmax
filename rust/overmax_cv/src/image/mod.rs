@@ -654,7 +654,7 @@ pub fn match_character_soft(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LumaMethod {
-    Weighted, // BT.601: ((77 * r + 150 * g + 29 * b) >> 8)
+    Weighted, // BT.601: ((77 * r + 150 * g + 29 * b + 128) >> 8)
     Average,  // (R + G + B) / 3
     MaxRGB,   // max(R, G, B)
 }

@@ -12,7 +12,7 @@ Pure Rust 기반의 경량 컴퓨터 비전 및 이미지 해시/지문(Fingerpr
   - `dHash` (Difference Hash, 9×8)
   - `pHash` (Perceptual Hash, 32×32 2D-DCT 기반)
 - **HOG (Histogram of Oriented Gradients)**:
-  - 자켓 이미지 매칭용 1,764차원 / 3,780차원 HOG Feature 추출
+  - 자켓 이미지 매칭용 1,764차원 HOG Feature 추출
   - Gaussian Block Weighting & L2-Hys Normalization
 - **4×4 Grid RGB Histogram**:
   - 16개 격자 영역별 8-bin R/G/B 색상 분포 추출 (총 384바이트 L1 정규화 벡터)

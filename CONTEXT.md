@@ -91,7 +91,7 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
    ├── ScreenCapture: Windows GDI/DXGI 또는 Linux XComposite + MIT-SHM
    └── DetectionPipeline
         ├── templates: 1-pass 템플릿 매칭 → Rate(이진 템플릿 매칭), Score(ZNCC 소프트 매칭), 모드/난이도 등 판정
-        ├── ImageIndexDb: overmax_cv (HOG + Hash 매칭 -> song_id 탐색)
+        ├── ImageIndexDb: overmax_cv (Hash + 그리드 히스토그램 매칭 -> song_id 탐색)
         └── PlayStateDetector: (버튼 모드, 난이도, 맥스콤보 감지)
 
 [Inbound Transport Subsystem (`overmax_runtime::transport`)]
@@ -126,7 +126,7 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 
 - **Window Tracker 동적 폴링**: DJMAX Respect V 창의 위치 및 포커스를 조회하는 Win32 시스템 콜 오버헤드를 막기 위해 `WindowQueryScheduler`가 주기적으로 호출을 차단합니다. 창 드래그 중인 경우 `16ms`(60FPS), 창이 정지 상태인 경우 `300ms`, 창 미발견 시 `1000ms`로 주기를 자동 변환합니다.
 - **DXGI 재생성 쿨다운**: `AdaptiveCaptureEngine`이 DXGI 캡처에 실패하여 GDI로 폴백할 시, 매 프레임 재생성을 시도하지 않고 최소 **3초**의 쿨다운 간격을 보장하여 CPU 스팸 루프를 차단합니다.
-- **템플릿 매칭 픽셀 체크섬 조기 리턴 (Early Return)**: `PlayStateDetector`가 `rate` 영역을 인식할 때 매 프레임 `crop_roi` 및 썸네일을 힙에 생성하지 않고, 원본 버퍼 상에서 즉각 픽셀 값을 건너뛰어 합산하는 `compute_pixel_checksum`을 호출합니다. 이전 체크섬과 차이가 50 이하이고 캐시 강제 만료 시간(5초)이 지나지 않았다면 템플릿 매칭과 이미지 크롭 호출 자체를 바이패스합니다. 실제 템플릿 매칭 분석은 값이 바뀌었을 때 최소 **200ms** 간격으로만 실행됩니다.
+- **템플릿 매칭 픽셀 체크섬 조기 리턴 (Early Return)**: `PlayStateDetector`가 `rate` 영역을 인식할 때 매 프레임 `crop_roi` 및 썸네일을 힙에 생성하지 않고, 원본 버퍼 상에서 즉각 픽셀 값을 건너뛰어 합산하는 `compute_pixel_checksum`을 호출합니다. 이전 체크섬과 차이가 50 이하이면 템플릿 매칭과 이미지 크롭 호출 자체를 바이패스합니다. 실제 템플릿 매칭 분석은 값이 바뀌었을 때 최소 **200ms** 간격으로만 실행됩니다.
 - **Zero-Copy `ImageView` 기반 ROI 크롭**: 2D 이미지의 Sub-ROI를 자를 때마다 매 프레임 발생하던 불필요한 `Vec` 힙 할당(`malloc`) 및 픽셀 데이터 복사(`memcpy`) 오버헤드를 소거하기 위해 Stride 기반의 Zero-Copy `ImageView` 인터페이스를 도입했습니다. ROI 산술 연산을 $O(1)$로 처리하고, 소유권이 영속적으로 필요한 시점(썸네일/캐싱/저장)에만 명시적으로 `.to_image_region()`을 구하도록 통일하여 CPU 부하와 메모리 핑퐁을 차단했습니다.
 - **분석 루프 Sleep 제어 및 설정 연동**: `DetectionWorker` 분석 스레드는 활성 송셀렉트 시 기본 `120ms` (`active_sleep_ms`), 백그라운드 시 기본 `500ms` (`background_sleep_ms`) 동안 sleep하도록 설정에 연동되어 조율됩니다.
 - **egui 마우스 호버 렌더링 스팸 억제**: 비활성 창 상태에서 십자선 소프트웨어 커서 렌더링을 위해 마우스 호버 시 매 프레임 `request_repaint()`를 스팸하던 문제를 해결하여, 마우스 이동 또는 드래그가 감지된 경우에만 repainting하도록 억제했습니다.
@@ -148,8 +148,8 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 ## 4. 곡 인식 (Song Recognition)
 
 - **재킷 이미지 매칭**: `ImageIndexDb`를 통해 캡처된 재킷 영역과 미리 색인된 곡 재킷의 유사도를 계산.
-- **Rust Native CV**: `overmax_cv`를 통해 1차 u64 해시 Early Exit (Hamming <= 42) + 2차 2x2 분할 그리드 히스토그램 L1 벌점 WTA 방식의 고속 이미지 매칭 연산을 지원합니다. 무거운 HOG 코사인 유사도 매칭을 100% 제거하고 싱글 스레드 순차 최적화를 실현하여 종합 122배(루프 연산 457배) 고속화를 달성했습니다.
-- **하위 호환성 및 데이터 영속화**: 기존 DB 구조 호환성을 위해 2x2 그리드 히스토그램 데이터를 images 테이블의 metadata TEXT 컬럼에 JSON 직렬화하여 적재 및 파싱하며, 히스토그램이 없는 레거시 DB에서도 정상적으로 해시 유사도로 스위칭 동작합니다.
+- **Rust Native CV**: `overmax_cv`를 통해 1차 u64 해시 Early Exit (Hamming <= 42) + 2차 4x4 분할 그리드 히스토그램 L1 벌점 WTA 방식의 고속 이미지 매칭 연산을 지원합니다. 무거운 HOG 코사인 유사도 매칭을 100% 제거하고 싱글 스레드 순차 최적화를 실현하여 종합 122배(루프 연산 457배) 고속화를 달성했습니다.
+- **하위 호환성 및 데이터 영속화**: 기존 DB 구조 호환성을 위해 4x4 그리드 히스토그램 데이터를 images 테이블의 metadata TEXT 컬럼에 JSON 직렬화하여 적재 및 파싱하며, 히스토그램이 없는 레거시 DB에서도 정상적으로 해시 유사도로 스위칭 동작합니다.
 
 ## 5. 원자적 상태 감지 및 안정화 (Atomic Play Context Sync)
 

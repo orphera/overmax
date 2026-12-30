@@ -119,11 +119,10 @@ pub struct PlayStateDetector {
     history: VecDeque<Option<RawPlayState>>,
     rate_cache: RateCache,
     result_mode_diff: ResultModeDiffLatch,
-    result_rate_window: VecDeque<f32>,
     last_emitted_event: Option<VerifiedPlayEvent>,
     /// 직전 프레임이 결과창이었는지 (결과창 → 선곡 복귀 시점 1회 감지용)
     was_result: bool,
-    /// 이번 프레임의 선곡 화면 rate 판독 실패 여부 (안정화 이력 제외용)
+    /// 이번 프레임의 rate 판독 실패 여부 (안정화 이력 제외용)
     rate_unread: bool,
 }
 
@@ -150,68 +149,26 @@ impl PlayStateDetector {
         Some(RateInputChecksums { score, badge })
     }
 
+    /// `None`은 읽기 실패다. 캐시에 남지 않아 다음 주기에 다시 판독하며,
+    /// 호출부는 이 프레임을 안정화 이력에서 제외한다 (기록 삭제 이벤트 방지).
     fn process_rate_detection(
         &mut self,
         frame: &CapturedFrame,
         rois: &RoiManager,
-        is_result: bool,
         now: f64,
     ) -> Option<PatternRecord> {
         let checksums = Self::rate_input_checksums(frame, rois);
-        if is_result {
-            if now - self.rate_cache.last_detect_ts >= RATE_DETECTION_INTERVAL_SEC {
-                let inputs_changed = checksums.is_none() || checksums != self.rate_cache.checksums;
-
-                if inputs_changed {
-                    let detected_rate = match read_rate(frame, rois) {
-                        templates::RateReading::Valid(rate) => Some(rate),
-                        _ => None,
-                    };
-
-                    if let Some(r) = detected_rate {
-                        self.push_result_rate_sample(r);
-                        if let Some(median_r) = self.median_result_rate() {
-                            let is_max_combo = detect_max_combo(frame, rois);
-                            let record = PatternRecord::Played {
-                                rate: median_r,
-                                is_max_combo,
-                            };
-                            self.rate_cache.set(Some(record), checksums, now);
-                        }
-                    }
-                }
-            }
-            Some(self.rate_cache.record.unwrap_or(PatternRecord::Unplayed))
-        } else {
-            self.result_rate_window.clear();
-            // 반환 None = 읽기 실패. 캐시에 남지 않아 다음 주기에 다시 판독하며,
-            // 호출부는 이 프레임을 안정화 이력에서 제외한다 (기록 삭제 이벤트 방지).
-            self.rate_cache.get_or_detect(checksums, now, || {
-                match read_rate(frame, rois) {
-                    templates::RateReading::Valid(rate) => Some(PatternRecord::Played {
-                        rate,
-                        is_max_combo: detect_max_combo(frame, rois),
-                    }),
-                    // 선곡 화면은 기록 없는 패턴을 0.00%로 표시한다. 그 표시를 직접 읽었을 때만
-                    // 미플레이로 확정하고, 그 외(읽기 실패·80% 미만 등)는 판단을 보류한다.
-                    templates::RateReading::Zero => Some(PatternRecord::Unplayed),
-                    templates::RateReading::Unreadable => None,
-                }
+        self.rate_cache
+            .get_or_detect(checksums, now, || match read_rate(frame, rois) {
+                templates::RateReading::Valid(rate) => Some(PatternRecord::Played {
+                    rate,
+                    is_max_combo: detect_max_combo(frame, rois),
+                }),
+                // 선곡 화면은 기록 없는 패턴을 0.00%로 표시한다. 그 표시를 직접 읽었을 때만
+                // 미플레이로 확정하고, 그 외(읽기 실패·80% 미만 등)는 판단을 보류한다.
+                templates::RateReading::Zero => Some(PatternRecord::Unplayed),
+                templates::RateReading::Unreadable => None,
             })
-        }
-    }
-
-    fn push_result_rate_sample(&mut self, r: f32) {
-        self.result_rate_window.push_back(r);
-        if self.result_rate_window.len() > 7 {
-            self.result_rate_window.pop_front();
-        }
-    }
-
-    fn median_result_rate(&self) -> Option<f32> {
-        let mut sorted: Vec<f32> = self.result_rate_window.iter().cloned().collect();
-        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        sorted.get(sorted.len() / 2).copied()
     }
 
     pub fn new(history_size: usize) -> Self {
@@ -220,7 +177,6 @@ impl PlayStateDetector {
             history: VecDeque::new(),
             rate_cache: RateCache::default(),
             result_mode_diff: ResultModeDiffLatch::new(),
-            result_rate_window: VecDeque::new(),
             last_emitted_event: None,
             was_result: false,
             rate_unread: false,
@@ -249,13 +205,21 @@ impl PlayStateDetector {
         self.result_mode_diff.diff.update(Some(Difficulty::NM));
     }
 
-    /// Inject successful CV observations; history and event emission still run normally.
+    /// 이 프레임의 결과창을 읽은 것으로 해 둔다. 이력과 이벤트는 평소대로 처리된다.
     #[cfg(test)]
-    pub(crate) fn seed_result_observation_for_test(&mut self, rate: f32, is_max_combo: bool) {
-        self.seed_detected_cache_for_test();
+    pub(crate) fn seed_result_observation_for_test(
+        &mut self,
+        frame: &CapturedFrame,
+        rois: &RoiManager,
+        (song_id, mode, diff): RecordKey,
+        rate: f32,
+        is_max_combo: bool,
+    ) {
+        self.result_mode_diff.update_if_some(Some(mode), Some(diff));
+        self.rate_cache.sync_key((song_id, mode, diff));
         self.rate_cache.set(
             Some(PatternRecord::Played { rate, is_max_combo }),
-            None,
+            Self::rate_input_checksums(frame, rois),
             0.0,
         );
     }
@@ -356,10 +320,7 @@ impl PlayStateDetector {
             return None;
         }
 
-        let pattern_key = (sid, m, d);
-        if !is_result {
-            self.rate_cache.sync_key(pattern_key);
-        }
+        self.rate_cache.sync_key((sid, m, d));
 
         debug_println!(
             "    [detect] song_id={:?}, mode={:?}, diff={:?}, confident={}",
@@ -370,22 +331,16 @@ impl PlayStateDetector {
         );
 
         // 1-2. 점수 / Rate / MAX COMBO 판독
-        let record = self.process_rate_detection(frame, rois, is_result, now);
+        let record = self.process_rate_detection(frame, rois, now);
         self.rate_unread = record.is_none();
         let record = record.unwrap_or(PatternRecord::Unplayed);
-        let rate = record.rate();
-        let rate_valid = !is_result || rate >= MIN_VALID_RATE;
 
         Some(PlayContext {
             song_id: sid,
             mode: m,
             diff: d,
-            rate: if rate_valid { rate } else { 0.0 },
-            is_max_combo: if rate_valid && rate > 0.0 {
-                record.is_max_combo()
-            } else {
-                false
-            },
+            rate: record.rate(),
+            is_max_combo: record.is_max_combo(),
         })
     }
 

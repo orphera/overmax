@@ -5,9 +5,11 @@ use super::{
 use crate::roi::RoiManager;
 use crate::templates::digit::{FontTemplate, DIGIT_TEMPLATES_RATE, DIGIT_TEMPLATES_SCORE};
 use crate::templates::RateReading;
-use overmax_core::{PatternRecord, SceneType};
+use overmax_core::{PatternRecord, RecordKey, SceneType};
 use overmax_cv::Bgr;
 use overmax_frame::CapturedFrame;
+
+const RESULT_KEY: RecordKey = (10, super::Mode::B4, super::Difficulty::NM);
 
 #[test]
 fn detects_button_mode_from_reference_color() {
@@ -72,22 +74,10 @@ fn song_select_emits_event_once_per_pattern() {
 #[test]
 fn result_exit_resets_event_latch_once() {
     let mut detector = PlayStateDetector::new(1);
-    detector.result_mode_diff.mode.update(Some(super::Mode::B4));
-    detector
-        .result_mode_diff
-        .diff
-        .update(Some(super::Difficulty::NM));
-    detector.rate_cache.set(
-        Some(PatternRecord::Played {
-            rate: 99.5,
-            is_max_combo: false,
-        }),
-        None,
-        0.0,
-    );
     let frame = blank_frame();
     let mut rois = RoiManager::new(1920, 1080);
     rois.set_scene(SceneType::ResultFreestyle);
+    detector.seed_result_observation_for_test(&frame, &rois, RESULT_KEY, 99.5, false);
     assert!(detector.detect(&frame, &rois, Some(10), 1.0).1.is_some());
     assert!(detector.last_emitted_event.is_some());
 
@@ -128,6 +118,26 @@ fn paint_text(
         left += (glyph.width as i32 + 1) * scale;
     }
     assert!(left <= roi.x2, "{text} does not fit");
+}
+
+/// 점수가 올라가다 멈추면 화면은 더 바뀌지 않으므로 마지막 값은 한 번만 읽힌다.
+#[test]
+fn a_score_that_stops_counting_up_ends_at_its_final_value() {
+    let mut detector = PlayStateDetector::new(5);
+    detector.seed_detected_cache_for_test();
+    let mut frame = blank_frame();
+    let mut rois = RoiManager::new(1920, 1080);
+    rois.set_scene(SceneType::ResultFreestyle);
+
+    let mut events = Vec::new();
+    for tick in 0..30 {
+        let score = (900_000 + tick * 20_000).min(995_000).to_string();
+        paint_text(&mut frame, &rois, "score", &score, DIGIT_TEMPLATES_SCORE);
+        let now = 1.0 + f64::from(tick) * 0.25;
+        events.extend(detector.detect(&frame, &rois, Some(7), now).1);
+    }
+    let rates: Vec<f32> = events.iter().map(|event| event.rate).collect();
+    assert_eq!(rates, [99.5]);
 }
 
 #[test]
@@ -184,23 +194,10 @@ fn rate_checksum_cache_only_refreshes_on_meaningful_input_change() {
 #[test]
 fn test_verified_play_event_emits_once_per_result_session() {
     let mut detector = PlayStateDetector::new(3);
-    detector.result_mode_diff.mode.update(Some(super::Mode::B4));
-    detector
-        .result_mode_diff
-        .diff
-        .update(Some(super::Difficulty::NM));
-    detector.rate_cache.set(
-        Some(PatternRecord::Played {
-            rate: 99.5,
-            is_max_combo: false,
-        }),
-        None,
-        0.0,
-    );
-
     let frame = blank_frame();
     let mut rois = RoiManager::new(1920, 1080);
     rois.set_scene(SceneType::ResultFreestyle);
+    detector.seed_result_observation_for_test(&frame, &rois, RESULT_KEY, 99.5, false);
 
     // Frame 1: Detecting (History 1/3) -> Event None
     let (state1, event1) = detector.detect(&frame, &rois, Some(10), 1.0);
@@ -244,19 +241,8 @@ fn test_verified_play_event_emits_once_per_result_session() {
 
     // 다음 곡 플레이 후 새 결과창 진입
     rois.set_scene(SceneType::ResultFreestyle);
-    detector.result_mode_diff.mode.update(Some(super::Mode::B6));
-    detector
-        .result_mode_diff
-        .diff
-        .update(Some(super::Difficulty::HD));
-    detector.rate_cache.set(
-        Some(PatternRecord::Played {
-            rate: 98.0,
-            is_max_combo: false,
-        }),
-        None,
-        2.0,
-    );
+    let next = (20, super::Mode::B6, super::Difficulty::HD);
+    detector.seed_result_observation_for_test(&frame, &rois, next, 98.0, false);
 
     let _ = detector.detect(&frame, &rois, Some(20), 3.0);
     let _ = detector.detect(&frame, &rois, Some(20), 3.1);
@@ -277,25 +263,13 @@ fn test_verified_play_event_emits_once_per_result_session() {
 #[test]
 fn test_verified_play_event_re_emits_when_max_combo_or_rate_improves() {
     let mut detector = PlayStateDetector::new(1);
-    detector.result_mode_diff.mode.update(Some(super::Mode::B4));
-    detector
-        .result_mode_diff
-        .diff
-        .update(Some(super::Difficulty::NM));
 
     let frame = blank_frame();
     let mut rois = RoiManager::new(1920, 1080);
     rois.set_scene(SceneType::ResultFreestyle);
 
     // 1. 점수 롤링 중 95.0% 감지 (MC=false)
-    detector.rate_cache.set(
-        Some(PatternRecord::Played {
-            rate: 95.0,
-            is_max_combo: false,
-        }),
-        None,
-        0.0,
-    );
+    detector.seed_result_observation_for_test(&frame, &rois, RESULT_KEY, 95.0, false);
     let (state1, event1) = detector.detect(&frame, &rois, Some(10), 1.0);
     assert!(state1.is_stable);
     assert!(event1.is_some());
@@ -308,14 +282,7 @@ fn test_verified_play_event_re_emits_when_max_combo_or_rate_improves() {
     assert!(event2.is_none());
 
     // 3. 점수 연출 완료로 99.5% 도달 (rate 향상) -> 이벤트 재방출!
-    detector.rate_cache.set(
-        Some(PatternRecord::Played {
-            rate: 99.5,
-            is_max_combo: false,
-        }),
-        None,
-        0.0,
-    );
+    detector.seed_result_observation_for_test(&frame, &rois, RESULT_KEY, 99.5, false);
     let (_, event3) = detector.detect(&frame, &rois, Some(10), 1.2);
     assert!(event3.is_some());
     let e3 = event3.unwrap();

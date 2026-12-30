@@ -53,9 +53,15 @@ fn replay_result_observations_with_frame(
     for tick in 0..10 {
         let scene = pipeline.commit_scene(overmax_core::SceneType::ResultFreestyle);
         if scene.is_result() {
-            pipeline
-                .play_state
-                .seed_result_observation_for_test(rate, is_max_combo);
+            pipeline.rois.update_window_size(frame.width, frame.height);
+            pipeline.rois.set_scene(scene);
+            pipeline.play_state.seed_result_observation_for_test(
+                frame,
+                &pipeline.rois,
+                (7, overmax_core::Mode::B4, overmax_core::Difficulty::NM),
+                rate,
+                is_max_combo,
+            );
         }
         pipeline.current_song_id = Some(7);
         let out = pipeline.process_frame_with_scene(frame, scene, now + f64::from(tick));

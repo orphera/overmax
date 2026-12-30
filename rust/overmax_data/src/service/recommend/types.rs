@@ -185,41 +185,8 @@ pub trait RecommendationSource: Send + Sync {
     fn recommend(&self, ctx: &RecommendContext) -> RecommendBundle;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct FloorCacheKey {
-    pub button_mode: Mode,
-    pub scale_type: String,
-    pub floor_millis: i64,
-}
-
-#[derive(Debug, Clone)]
-pub struct FloorRateSummary {
-    pub total_count: usize,
-    pub has_record_count: usize,
-    pub rate_sum: f64,
-}
-
-impl FloorRateSummary {
-    pub fn new(total_count: usize) -> Self {
-        Self {
-            total_count,
-            has_record_count: 0,
-            rate_sum: 0.0,
-        }
-    }
-
-    pub fn avg_rate(&self) -> f64 {
-        if self.has_record_count == 0 {
-            return -1.0;
-        }
-        self.rate_sum / self.has_record_count as f64
-    }
-}
-
 pub(crate) struct CandidateSearchParams {
-    pub target_song_id: i32,
     pub target_mode: Mode,
-    pub target_diff: Difficulty,
     pub ref_floor: f64,
     pub use_official: bool,
     pub ref_diff_grp: &'static str,

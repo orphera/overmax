@@ -1,15 +1,11 @@
 use crate::store::record_db::{RecentRecordEntry, RecordDB, VArchiveTop50Summary};
 use overmax_core::{Difficulty, Mode, RecordKey, RecordValue, VerifiedPlayEvent};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub struct RecordManager {
     record_db: Arc<RecordDB>,
     varchive_cache: Mutex<HashMap<RecordKey, RecordValue>>,
-    data_revision: AtomicU64,
-    dirty_record_keys: Mutex<HashSet<RecordKey>>,
-    full_dirty: AtomicBool,
 }
 
 impl RecordManager {
@@ -17,9 +13,6 @@ impl RecordManager {
         Self {
             record_db,
             varchive_cache: Mutex::new(HashMap::new()),
-            data_revision: AtomicU64::new(0),
-            dirty_record_keys: Mutex::new(HashSet::new()),
-            full_dirty: AtomicBool::new(true),
         }
     }
 
@@ -56,21 +49,12 @@ impl RecordManager {
         if let Ok(mut guard) = self.varchive_cache.lock() {
             *guard = cache;
         }
-        self.full_dirty.store(true, Ordering::SeqCst);
-        if let Ok(mut guard) = self.dirty_record_keys.lock() {
-            guard.clear();
-        }
-        self.data_revision.fetch_add(1, Ordering::SeqCst);
     }
 
     pub fn upsert_varchive_record(&self, key: RecordKey, value: RecordValue) {
         if let Ok(mut guard) = self.varchive_cache.lock() {
             guard.insert(key, value);
         }
-        if let Ok(mut guard) = self.dirty_record_keys.lock() {
-            guard.insert(key);
-        }
-        self.data_revision.fetch_add(1, Ordering::SeqCst);
     }
 
     pub fn set_steam_id(&self, steam_id: Option<&str>) -> (bool, String, String) {
@@ -90,21 +74,14 @@ impl RecordManager {
         is_max_combo: bool,
         only_if_improved: bool,
     ) -> Result<bool, String> {
-        if self.record_db.try_upsert(
+        self.record_db.try_upsert(
             song_id,
             button_mode,
             difficulty,
             rate as f64,
             is_max_combo,
             only_if_improved,
-        )? {
-            if let Ok(mut guard) = self.dirty_record_keys.lock() {
-                guard.insert((song_id, button_mode, difficulty));
-            }
-            self.data_revision.fetch_add(1, Ordering::SeqCst);
-            return Ok(true);
-        }
-        Ok(false)
+        )
     }
 
     pub fn try_delete(
@@ -121,26 +98,9 @@ impl RecordManager {
             if let Ok(mut guard) = self.varchive_cache.lock() {
                 guard.remove(&key);
             }
-            if let Ok(mut guard) = self.dirty_record_keys.lock() {
-                guard.insert(key);
-            }
-            self.data_revision.fetch_add(1, Ordering::SeqCst);
             return Ok(true);
         }
         Ok(false)
-    }
-
-    pub fn data_revision(&self) -> u64 {
-        self.data_revision.load(Ordering::SeqCst)
-    }
-
-    pub fn consume_dirty_info(&self) -> (bool, HashSet<RecordKey>) {
-        let full_dirty = self.full_dirty.swap(false, Ordering::SeqCst);
-        let mut keys = HashSet::new();
-        if let Ok(mut guard) = self.dirty_record_keys.lock() {
-            std::mem::swap(&mut *guard, &mut keys);
-        }
-        (full_dirty, keys)
     }
 
     pub fn is_ready(&self) -> bool {

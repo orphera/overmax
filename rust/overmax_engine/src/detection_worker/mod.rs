@@ -1,9 +1,9 @@
 //! Runtime detection worker: window tracking -> capture -> pipeline -> UI state.
 
 use crate::DetectionPipeline;
-use overmax_capture::{AdaptiveCaptureEngine, CaptureEngine, CaptureErrorAction};
+use overmax_capture::{AdaptiveCaptureEngine, CaptureEngine};
 #[cfg(target_os = "linux")]
-use overmax_capture::{FocusState, PresentationObservation};
+use overmax_capture::{CaptureErrorAction, FocusState, PresentationObservation};
 use overmax_capture::{SharedPresentationObservation, WindowTracker};
 use overmax_core::GameSessionState;
 use overmax_data::{AppPaths, ImageIndexDb, Settings};
@@ -198,12 +198,8 @@ impl DetectionWorker {
 
     fn run(&mut self) {
         let mut tracker = WindowTracker::new(&window_title(&self.settings));
-        let mut capturer_adaptive = match AdaptiveCaptureEngine::new() {
-            Ok(c) => c,
-            Err(e) => return self.log(format!("[Detection] capture init failed: {e}")),
-        };
-        self.configure_capture(&mut capturer_adaptive);
-        let mut capturer: Box<dyn CaptureEngine> = Box::new(capturer_adaptive);
+        let mut capturer = AdaptiveCaptureEngine::new();
+        self.configure_capture(&mut capturer);
         let mut pipeline = self.build_pipeline();
         self.log("[Detection] Pure Rust Native Engine initialized".to_string());
 
@@ -223,7 +219,7 @@ impl DetectionWorker {
         }
     }
 
-    fn sync_live_settings(&mut self, capturer: &mut Box<dyn CaptureEngine>) {
+    fn sync_live_settings(&mut self, capturer: &mut AdaptiveCaptureEngine) {
         if let Ok(guard) = self.merged_settings.lock() {
             if let Ok(new_settings) = serde_json::from_value::<Settings>(guard.clone()) {
                 self.sync_capture_settings(&new_settings, capturer);

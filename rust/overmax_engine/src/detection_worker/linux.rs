@@ -118,7 +118,7 @@ impl DetectionWorker {
     pub(super) fn sync_capture_settings(
         &self,
         _new_settings: &Settings,
-        _capturer: &mut Box<dyn CaptureEngine>,
+        _capturer: &mut AdaptiveCaptureEngine,
     ) {
     }
 
@@ -129,7 +129,7 @@ impl DetectionWorker {
     pub(super) fn tick_platform(
         &mut self,
         tracker: &mut WindowTracker,
-        capturer: &mut Box<dyn CaptureEngine>,
+        capturer: &mut AdaptiveCaptureEngine,
         pipeline: &mut DetectionPipeline,
     ) -> TickFlow {
         #[cfg(feature = "portal-capture")]
@@ -151,12 +151,8 @@ impl DetectionWorker {
             LinuxTickResult::Reconnect => {
                 std::thread::sleep(Duration::from_secs(1));
                 *tracker = WindowTracker::new(&window_title(&self.settings));
-                match AdaptiveCaptureEngine::new() {
-                    Ok(engine) => *capturer = Box::new(engine),
-                    Err(error) => {
-                        self.log(format!("[Detection] capture reconnect failed: {error}"));
-                    }
-                }
+                *capturer = AdaptiveCaptureEngine::new();
+
                 TickFlow::Skip
             }
         }
@@ -165,7 +161,7 @@ impl DetectionWorker {
     pub(super) fn tick_linux(
         &mut self,
         tracker: &WindowTracker,
-        capturer: &mut Box<dyn CaptureEngine>,
+        capturer: &mut AdaptiveCaptureEngine,
         pipeline: &mut DetectionPipeline,
         #[cfg(feature = "portal-capture")] portal: &mut Option<PortalConnection>,
     ) -> LinuxTickResult {
@@ -298,7 +294,7 @@ impl DetectionWorker {
                 self.platform.window_snapshot.map(|s| s.window) != snapshot.map(|s| s.window);
             target_resized = capture_target_resized(previous_snapshot, snapshot);
             if let Err(error) = capturer.set_target(snapshot) {
-                return self.handle_linux_capture_error(capturer.as_ref(), pipeline, error);
+                return self.handle_linux_capture_error(capturer.error_action(), pipeline, error);
             }
             self.platform.window_snapshot = snapshot;
         }
@@ -395,7 +391,7 @@ impl DetectionWorker {
                 if let Some(telemetry) = &self.runtime_telemetry {
                     telemetry.record_capture_failure();
                 }
-                return self.handle_linux_capture_error(capturer.as_ref(), pipeline, error);
+                return self.handle_linux_capture_error(capturer.error_action(), pipeline, error);
             }
         }
         LinuxTickResult::Continue
@@ -439,11 +435,11 @@ impl DetectionWorker {
 
     pub(super) fn handle_linux_capture_error(
         &mut self,
-        capturer: &dyn CaptureEngine,
+        action: CaptureErrorAction,
         pipeline: &mut DetectionPipeline,
         error: String,
     ) -> LinuxTickResult {
-        match capturer.error_action() {
+        match action {
             CaptureErrorAction::Retry => {
                 self.on_capture_interrupted(pipeline, "capture failed");
                 self.log_detection_throttled(format!("[Detection] capture failed: {error}"));
@@ -509,31 +505,7 @@ impl DetectionWorker {
 mod tests {
     use super::*;
     use crate::detection_worker::tests::{snapshot, test_worker};
-    use overmax_capture::{CaptureEngine, CaptureErrorAction};
-    use overmax_capture::{FocusState, PresentationObservation};
     use overmax_data::ImageIndexDb;
-    use overmax_frame::CapturedFrame;
-    use overmax_frame::WindowRect;
-    struct FailedCapture(CaptureErrorAction);
-
-    impl CaptureEngine for FailedCapture {
-        fn capture_bgra(&mut self, _rect: WindowRect) -> Result<CapturedFrame, String> {
-            unreachable!()
-        }
-
-        fn capture_bgra_inplace(
-            &mut self,
-            _rect: WindowRect,
-            _out_frame: &mut CapturedFrame,
-        ) -> Result<(), String> {
-            unreachable!()
-        }
-
-        fn error_action(&self) -> CaptureErrorAction {
-            self.0
-        }
-    }
-
     #[test]
     fn resets_only_when_the_capture_size_changes() {
         let initial = snapshot(WindowRect {
@@ -699,7 +671,7 @@ mod tests {
         let mut pipeline = DetectionPipeline::new(ImageIndexDb::new("missing.db", 0.6));
 
         let result = worker.handle_linux_capture_error(
-            &FailedCapture(CaptureErrorAction::Stop),
+            CaptureErrorAction::Stop,
             &mut pipeline,
             "unsupported pixel format".to_string(),
         );

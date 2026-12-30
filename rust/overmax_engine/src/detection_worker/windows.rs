@@ -50,7 +50,7 @@ impl DetectionWorker {
     pub(super) fn sync_capture_settings(
         &self,
         new_settings: &Settings,
-        capturer: &mut Box<dyn CaptureEngine>,
+        capturer: &mut AdaptiveCaptureEngine,
     ) {
         let old_pref: overmax_capture::PreferredCaptureEngine = self
             .settings
@@ -94,7 +94,7 @@ impl DetectionWorker {
     pub(super) fn tick_platform(
         &mut self,
         tracker: &mut WindowTracker,
-        capturer: &mut Box<dyn CaptureEngine>,
+        capturer: &mut AdaptiveCaptureEngine,
         pipeline: &mut DetectionPipeline,
     ) -> TickFlow {
         self.tick(tracker, capturer, pipeline);
@@ -104,7 +104,7 @@ impl DetectionWorker {
     pub(super) fn tick(
         &mut self,
         tracker: &WindowTracker,
-        capturer: &mut Box<dyn CaptureEngine>,
+        capturer: &mut AdaptiveCaptureEngine,
         pipeline: &mut DetectionPipeline,
     ) {
         let (rect, foreground) = if self.window_scheduler.should_query() {
@@ -205,11 +205,8 @@ impl DetectionWorker {
                     telemetry.record_capture_failure();
                 }
                 self.log_detection_throttled(format!("[Detection] capture failed: {e}"));
-                if !self.capture_failure_active
-                    || capturer.error_action() == CaptureErrorAction::Stop
-                {
-                    let fatal = (capturer.error_action() == CaptureErrorAction::Stop).then_some(e);
-                    self.send_detection_output(self.detecting_output(Some(rect), None, fatal));
+                if !self.capture_failure_active {
+                    self.send_detection_output(self.detecting_output(Some(rect), None, None));
                     self.request_repaint();
                 }
                 self.capture_failure_active = true;

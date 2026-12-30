@@ -96,7 +96,7 @@ fn reports_the_last_failure_and_what_to_do_about_it() {
 #[test]
 #[ignore = "requires DISPLAY without Composite 0.2 or MIT-SHM 1.2"]
 fn unavailable_capture_backend_is_deferred_to_set_target() {
-    let mut capture = AdaptiveCaptureEngine::new().expect("construct capture engine");
+    let mut capture = AdaptiveCaptureEngine::new();
     let error = capture
         .set_target(None)
         .expect_err("unsupported capture backend must fail closed");
@@ -109,7 +109,7 @@ fn unavailable_capture_backend_is_deferred_to_set_target() {
 fn xcomposite_shm_lifecycle() {
     let (client, screen_num) = x11rb::connect(None).expect("connect test X11 client");
     let first = create_test_window(&client, screen_num, 65, 37, 0x0011_2233);
-    let mut capture = AdaptiveCaptureEngine::new().expect("construct capture engine");
+    let mut capture = AdaptiveCaptureEngine::new();
     let mut frame = CapturedFrame::default();
 
     capture

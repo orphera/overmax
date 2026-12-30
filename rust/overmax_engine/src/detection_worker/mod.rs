@@ -30,18 +30,17 @@ use overmax_capture::{PortalCapture, PortalConnection, PortalControl, ResetScope
 #[cfg(target_os = "windows")]
 use windows::{initialize_winrt, PlatformState};
 
-/// What the run loop does after one platform tick. The Windows tick always
-/// returns `Sleep`; `Skip`/`Stop` come from the Linux reconnect/fatal paths.
+/// What the run loop does after one tick. Only Linux has to reconnect or stop.
 #[cfg_attr(target_os = "windows", allow(dead_code))]
+#[derive(Debug, PartialEq)]
 enum TickFlow {
     /// Sleep for the scheduled interval, then tick again.
     Sleep,
-    /// Tick again immediately (the Linux reconnect path already waited).
-    Skip,
+    /// Wait a second and start over with a new tracker and capture engine.
+    Reconnect,
     /// Capture is permanently unavailable; end the worker.
     Stop,
 }
-
 pub struct WorkerControl {
     #[cfg(all(target_os = "linux", feature = "portal-capture"))]
     pub portal: PortalControl,
@@ -127,6 +126,8 @@ struct DetectionWorker {
     start: Instant,
     last_window_log: Instant,
     last_detection_log: Instant,
+    /// 마지막으로 본 게임 창. Portal로 캡처할 때는 창을 모른다.
+    window: Option<WindowSnapshot>,
     was_found: bool,
     is_foreground: bool,
     repaint_callback: Box<dyn Fn() + Send + Sync + 'static>,
@@ -134,11 +135,11 @@ struct DetectionWorker {
     last_sleep_hint: SleepHint,
     last_scene_type: overmax_core::SceneType,
     frame_buffer: CapturedFrame,
-    window_scheduler: WindowQueryScheduler,
     platform: PlatformState,
     #[allow(dead_code)]
     presentation_observation: SharedPresentationObservation,
-    capture_failure_active: bool,
+    /// 끊긴 것을 이미 알렸다. 다시 읽거나 창의 상태가 바뀌면 풀린다.
+    interrupted: bool,
     /// `image_index.db`가 백그라운드에서 갱신되었을 때 앱이 보내는 재로드 신호
     image_index_reload_rx: Receiver<()>,
 }
@@ -177,6 +178,7 @@ impl DetectionWorker {
             start: Instant::now(),
             last_window_log: Instant::now() - LOG_INTERVAL,
             last_detection_log: Instant::now() - LOG_INTERVAL,
+            window: None,
             was_found: false,
             is_foreground: false,
             repaint_callback,
@@ -188,10 +190,9 @@ impl DetectionWorker {
                 height: 0,
                 bgra: Vec::new(),
             },
-            window_scheduler: WindowQueryScheduler::new(true),
             platform: PlatformState::new(),
             presentation_observation,
-            capture_failure_active: false,
+            interrupted: false,
             image_index_reload_rx,
         }
     }
@@ -210,12 +211,15 @@ impl DetectionWorker {
             }
             self.read_changed_settings();
             self.reload_image_index_if_requested(&mut pipeline);
-            match self.tick_platform(&mut tracker, &mut capturer, &mut pipeline) {
-                TickFlow::Sleep => {}
-                TickFlow::Skip => continue,
+            match self.tick(&tracker, &mut capturer, &mut pipeline) {
+                TickFlow::Sleep => std::thread::sleep(self.sleep_duration()),
+                TickFlow::Reconnect => {
+                    std::thread::sleep(Duration::from_secs(1));
+                    tracker = WindowTracker::new(&window_title(&self.settings));
+                    capturer = AdaptiveCaptureEngine::new();
+                }
                 TickFlow::Stop => return,
             }
-            std::thread::sleep(self.sleep_duration());
         }
     }
 
@@ -256,12 +260,7 @@ impl DetectionWorker {
     }
 
     /// `detecting()` output that closes stale verified state after a capture failure.
-    fn detecting_output(
-        &self,
-        game_rect: Option<WindowRect>,
-        window_snapshot: Option<WindowSnapshot>,
-        capture_fatal: Option<String>,
-    ) -> DetectionOutput {
+    fn detecting_output(&self, capture_fatal: Option<String>) -> DetectionOutput {
         DetectionOutput {
             scene_detected: false,
             is_song_select: false,
@@ -273,8 +272,8 @@ impl DetectionWorker {
             current_song_id: None,
             image_db_ready: false,
             jacket_status: JacketMatchStatus::NotSongSelect,
-            game_rect,
-            window_snapshot,
+            game_rect: self.window.map(|window| window.rect),
+            window_snapshot: self.window,
             capture_fatal,
             top_jacket_similarity: None,
             roi_scale: 1.0,
@@ -297,7 +296,32 @@ impl DetectionWorker {
         }
     }
 
-    fn on_window_found(&mut self, rect: overmax_frame::WindowRect, foreground: bool) -> bool {
+    /// 이번에 본 창을 앞의 것과 견준다. 캡처할 수 있으면 그 창을 돌려준다.
+    fn on_window(
+        &mut self,
+        pipeline: &mut DetectionPipeline,
+        window: Option<WindowSnapshot>,
+    ) -> Option<WindowSnapshot> {
+        let previous = std::mem::replace(&mut self.window, window);
+        let state = |window: WindowSnapshot| (window.window, window.foreground, window.fullscreen);
+        if previous.map(state) != window.map(state) {
+            self.interrupted = false;
+        }
+        if let Some(reason) = interruption(previous, window) {
+            self.on_interrupted(pipeline, reason);
+        }
+        let Some(window) = window else {
+            self.was_found = false;
+            self.is_foreground = false;
+            return None;
+        };
+        self.on_window_found(window).then_some(window)
+    }
+
+    fn on_window_found(&mut self, window: WindowSnapshot) -> bool {
+        let WindowSnapshot {
+            rect, foreground, ..
+        } = window;
         if !self.was_found {
             self.roll_telemetry_log();
             #[cfg(any(debug_assertions, feature = "telemetry"))]
@@ -306,7 +330,7 @@ impl DetectionWorker {
             }
             let _ = self.game_found_tx.send(());
             if !foreground {
-                self.send_detection_output(self.initial_detecting_output(rect));
+                self.send_detection_output(self.detecting_output(None));
             }
             self.request_repaint();
             self.log("[Detection] game window found".into());
@@ -327,6 +351,87 @@ impl DetectionWorker {
         true
     }
 
+    /// 화면을 더 볼 수 없게 되었다. 읽던 것을 버리고 한 번만 알린다.
+    fn on_interrupted(&mut self, pipeline: &mut DetectionPipeline, reason: &str) {
+        pipeline.reset();
+        self.publish_interruption(reason);
+    }
+
+    fn publish_interruption(&mut self, reason: &str) {
+        if self.interrupted {
+            return;
+        }
+        self.interrupted = true;
+        self.send_detection_output(self.detecting_output(None));
+        self.request_repaint();
+        self.log(format!("[Detection] {reason}; state reset"));
+    }
+
+    fn on_capture_failed(&mut self, pipeline: &mut DetectionPipeline, error: &str) {
+        self.on_interrupted(pipeline, "capture failed");
+        self.log_detection_throttled(format!("[Detection] capture failed: {error}"));
+    }
+
+    fn capture(
+        &mut self,
+        capturer: &mut AdaptiveCaptureEngine,
+        pipeline: &mut DetectionPipeline,
+        window: WindowSnapshot,
+        overlay_changed: bool,
+    ) -> Result<(), String> {
+        #[cfg(any(debug_assertions, feature = "telemetry"))]
+        if let Some(telemetry) = &self.runtime_telemetry {
+            telemetry.record_capture_attempt();
+        }
+        let started = Instant::now();
+        let result = capturer.capture_bgra_inplace(window.rect, &mut self.frame_buffer);
+        let elapsed = started.elapsed().as_micros() as u64;
+        pipeline.stats.capture.update(elapsed);
+        #[cfg(any(debug_assertions, feature = "telemetry"))]
+        if let Some(telemetry) = &self.runtime_telemetry {
+            match &result {
+                Ok(()) => telemetry.record_capture_success(elapsed),
+                Err(_) => telemetry.record_capture_failure(),
+            }
+        }
+        result?;
+        self.on_frame(pipeline, Some(window), window.fullscreen, overlay_changed);
+        Ok(())
+    }
+
+    /// `frame_buffer`를 읽고 결과를 보낸다.
+    fn on_frame(
+        &mut self,
+        pipeline: &mut DetectionPipeline,
+        window: Option<WindowSnapshot>,
+        fullscreen: bool,
+        overlay_changed: bool,
+    ) {
+        self.interrupted = false;
+        let started = Instant::now();
+        let mut out = pipeline.detect(&self.frame_buffer, self.start.elapsed().as_secs_f64());
+        let elapsed = started.elapsed().as_micros() as u64;
+        pipeline.stats.detect.update(elapsed);
+        out.telemetry_snapshot = pipeline.stats.maybe_take_snapshot(5.0);
+        if let Some(ref snap) = out.telemetry_snapshot {
+            self.log_telemetry_snapshot(snap);
+        }
+        out.game_rect = window.map(|window| window.rect);
+        out.window_snapshot = window;
+        out.state.is_fullscreen = fullscreen;
+        self.log_detection_summary(&out);
+        self.check_and_log_scene_transition(&out);
+        self.log_verified_event(&out);
+
+        let fingerprint = Some(RepaintFingerprint::from(&out));
+        let changed = self.last_fingerprint != fingerprint;
+        self.last_fingerprint = fingerprint;
+        self.last_sleep_hint = out.sleep_hint;
+        self.send_detection_output(out);
+        if changed || overlay_changed {
+            self.request_repaint();
+        }
+    }
     fn log_detection_summary(&mut self, out: &DetectionOutput) {
         if !out.is_song_select {
             self.log_detection_throttled(format!(
@@ -521,73 +626,32 @@ fn idle_sleep(settings: &Settings) -> f64 {
     settings.screen_capture.idle_sleep_sec.max(0.5)
 }
 
-struct WindowQueryScheduler {
-    last_query_ts: Instant,
-    cached_rect: Option<overmax_frame::WindowRect>,
-    cached_foreground: bool,
-    /// rect/foreground 와 같은 조회 주기로 갱신한다. `is_fullscreen` 은 Win32 호출을
-    /// 최대 5회 수행하므로 매 프레임 호출하지 않는다(Linux 는 `WindowSnapshot` 사용).
-    #[cfg(target_os = "windows")]
-    cached_fullscreen: bool,
-    is_window_moving: bool,
-    enabled: bool,
-}
-
-impl WindowQueryScheduler {
-    fn new(enabled: bool) -> Self {
-        Self {
-            last_query_ts: Instant::now()
-                .checked_sub(Duration::from_secs(5))
-                .unwrap_or_else(Instant::now),
-            cached_rect: None,
-            cached_foreground: false,
-            #[cfg(target_os = "windows")]
-            cached_fullscreen: false,
-            is_window_moving: false,
-            enabled,
-        }
-    }
-
-    fn get_query_interval(&self) -> Duration {
-        if !self.enabled {
-            return Duration::from_millis(0);
-        }
-        if self.is_window_moving {
-            Duration::from_millis(16) // 드래그 시 고속 폴링 (60FPS)
-        } else if self.cached_rect.is_some() {
-            Duration::from_millis(300) // 멈춤 시 이완 (300ms)
-        } else {
-            Duration::from_millis(1000) // 창 미발견 시 1초 대기
-        }
-    }
-
-    fn should_query(&self) -> bool {
-        self.last_query_ts.elapsed() >= self.get_query_interval()
-    }
-
-    fn update(&mut self, rect: Option<overmax_frame::WindowRect>, foreground: bool) {
-        if !self.enabled {
-            self.cached_rect = rect;
-            self.cached_foreground = foreground;
-            return;
-        }
-
-        self.last_query_ts = Instant::now();
-
-        if let (Some(prev), Some(curr)) = (self.cached_rect, rect) {
-            self.is_window_moving = prev.left != curr.left || prev.top != curr.top;
-        } else {
-            self.is_window_moving = false;
-        }
-
-        self.cached_rect = rect;
-        self.cached_foreground = foreground;
+/// 앞의 창에서 읽던 것을 버려야 하는 이유.
+fn interruption(
+    previous: Option<WindowSnapshot>,
+    current: Option<WindowSnapshot>,
+) -> Option<&'static str> {
+    let previous = previous?;
+    let Some(current) = current else {
+        return Some("game window lost");
+    };
+    let size = |window: WindowSnapshot| (window.rect.width, window.rect.height);
+    if previous.window != current.window {
+        Some("game window changed")
+    } else if previous.foreground && !current.foreground {
+        Some("game window lost focus")
+    } else if size(previous) != size(current) {
+        Some("game window resized")
+    } else {
+        None
     }
 }
-
 #[cfg(test)]
 mod tests {
-    use super::{DetectionOutput, DetectionWorker, JacketMatchStatus, RepaintFingerprint};
+    use super::{
+        interruption, DetectionOutput, DetectionPipeline, DetectionWorker, JacketMatchStatus,
+        RepaintFingerprint,
+    };
     use overmax_core::{Difficulty, GameSessionState, Mode, PlayContext, SceneType};
     use overmax_frame::{WindowRect, WindowSnapshot};
     use std::sync::mpsc;
@@ -613,7 +677,18 @@ mod tests {
         (worker, log_rx, detection_rx)
     }
 
-    pub(super) fn snapshot(rect: WindowRect) -> WindowSnapshot {
+    pub(super) fn test_pipeline() -> DetectionPipeline {
+        DetectionPipeline::new(overmax_data::ImageIndexDb::new("missing.db", 0.6))
+    }
+
+    const RECT: WindowRect = WindowRect {
+        left: 100,
+        top: 200,
+        width: 1920,
+        height: 1080,
+    };
+
+    fn snapshot(rect: WindowRect) -> WindowSnapshot {
         WindowSnapshot {
             window: 7,
             rect,
@@ -673,21 +748,91 @@ mod tests {
     }
 
     #[test]
-    fn detecting_output_resets_session_context_and_propagates_fatal() {
-        let (worker, _log_rx, _detection_rx) = test_worker();
-        let test_rect = WindowRect {
-            left: 100,
-            top: 200,
-            width: 1920,
-            height: 1080,
-        };
-        let out =
-            worker.detecting_output(Some(test_rect), None, Some("device removed".to_string()));
+    fn fatal_errors_reach_the_screen_with_a_closed_session() {
+        let (mut worker, _log_rx, _detection_rx) = test_worker();
+        let window = snapshot(RECT);
+        worker.window = Some(window);
+        let out = worker.detecting_output(Some("device removed".to_string()));
 
         assert!(!out.scene_detected);
         assert!(!out.is_song_select);
         assert!(out.state.context.is_none());
-        assert_eq!(out.game_rect, Some(test_rect));
+        assert_eq!(out.game_rect, Some(RECT));
+        assert_eq!(out.window_snapshot, Some(window));
         assert_eq!(out.capture_fatal.as_deref(), Some("device removed"));
+    }
+
+    #[test]
+    fn what_was_read_is_dropped_only_when_the_window_cannot_show_it_anymore() {
+        let window = snapshot(RECT);
+        let with = |change: fn(&mut WindowSnapshot)| {
+            let mut window = window;
+            change(&mut window);
+            Some(window)
+        };
+        let reason = |current| interruption(Some(window), current);
+
+        assert_eq!(reason(Some(window)), None);
+        assert_eq!(reason(with(|w| w.rect.left += 30)), None);
+        assert_eq!(reason(with(|w| w.fullscreen = true)), None);
+        assert_eq!(reason(with(|w| w.window = 8)), Some("game window changed"));
+        assert_eq!(
+            reason(with(|w| w.rect.width = 1600)),
+            Some("game window resized")
+        );
+        assert_eq!(
+            reason(with(|w| w.foreground = false)),
+            Some("game window lost focus")
+        );
+        assert_eq!(reason(None), Some("game window lost"));
+        assert_eq!(interruption(None, Some(window)), None);
+    }
+
+    #[test]
+    fn a_window_found_in_the_background_is_published_once() {
+        let (mut worker, _log_rx, detection_rx) = test_worker();
+        let mut pipeline = test_pipeline();
+        let mut background = snapshot(RECT);
+        background.foreground = false;
+
+        assert!(worker.on_window(&mut pipeline, Some(background)).is_none());
+        assert_eq!(
+            detection_rx.recv().unwrap().window_snapshot,
+            Some(background)
+        );
+        assert!(worker.on_window(&mut pipeline, Some(background)).is_none());
+        assert!(detection_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_lost_window_is_published_even_after_losing_focus() {
+        let (mut worker, _log_rx, detection_rx) = test_worker();
+        let mut pipeline = test_pipeline();
+        let window = snapshot(RECT);
+        let mut background = window;
+        background.foreground = false;
+
+        assert_eq!(worker.on_window(&mut pipeline, Some(window)), Some(window));
+        for seen in [Some(background), Some(background), None, None] {
+            assert!(worker.on_window(&mut pipeline, seen).is_none());
+        }
+
+        let sent: Vec<_> = detection_rx.try_iter().map(|out| out.game_rect).collect();
+        assert_eq!(sent, [Some(RECT), None]);
+        assert!(!worker.was_found);
+    }
+
+    #[test]
+    fn a_streak_of_failures_is_published_once() {
+        let (mut worker, _log_rx, detection_rx) = test_worker();
+        let mut pipeline = test_pipeline();
+
+        worker.on_capture_failed(&mut pipeline, "first");
+        worker.on_capture_failed(&mut pipeline, "same streak");
+        assert_eq!(detection_rx.try_iter().count(), 1);
+
+        worker.interrupted = false;
+        worker.on_capture_failed(&mut pipeline, "next streak");
+        assert_eq!(detection_rx.try_iter().count(), 1);
     }
 }

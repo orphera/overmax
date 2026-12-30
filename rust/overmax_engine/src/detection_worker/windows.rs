@@ -12,9 +12,8 @@ pub(super) fn initialize_winrt(log_tx: &Sender<String>) {
 
 /// Windows-only worker state. Mirrors `linux::PlatformState`.
 pub(super) struct PlatformState {
-    pub(super) cached_window_id: Option<u64>,
     /// 캡처에 마지막으로 넘긴 오픈매치 결과창 패널 쪽 (아틀라스 원본 좌표 갱신용).
-    pub(super) atlas_panel_side: overmax_core::PanelSide,
+    atlas_panel_side: overmax_core::PanelSide,
     /// 엔진에 마지막으로 넣은 설정.
     capture_settings: Option<overmax_data::ScreenCaptureSettings>,
     /// 로그에 마지막으로 남긴 DXGI 실패 이유.
@@ -24,7 +23,6 @@ pub(super) struct PlatformState {
 impl PlatformState {
     pub(super) fn new() -> Self {
         Self {
-            cached_window_id: None,
             atlas_panel_side: overmax_core::PanelSide::Left,
             capture_settings: None,
             logged_dxgi_failure: None,
@@ -33,6 +31,35 @@ impl PlatformState {
 }
 
 impl DetectionWorker {
+    pub(super) fn tick(
+        &mut self,
+        tracker: &WindowTracker,
+        capturer: &mut AdaptiveCaptureEngine,
+        pipeline: &mut DetectionPipeline,
+    ) -> TickFlow {
+        self.apply_capture_settings(capturer);
+        let window = tracker.game_target().map(|(window, rect)| WindowSnapshot {
+            window,
+            rect,
+            foreground: tracker.is_foreground(),
+            fullscreen: tracker.is_fullscreen(),
+        });
+        let Some(window) = self.on_window(pipeline, window) else {
+            return TickFlow::Sleep;
+        };
+        let captured = self.capture(capturer, pipeline, window, false);
+        self.log_dxgi_failure_change(capturer.dxgi_failure());
+        if let Err(error) = captured {
+            self.on_capture_failed(pipeline, &error);
+        }
+        let side = pipeline.atlas_panel_side();
+        if self.platform.atlas_panel_side != side {
+            self.platform.atlas_panel_side = side;
+            capturer.set_atlas_layout(Some(overmax_detect::atlas_layout_for_side(side)));
+        }
+        TickFlow::Sleep
+    }
+
     /// 캡처 설정이 바뀌었으면 엔진에 넣는다.
     fn apply_capture_settings(&mut self, capturer: &mut AdaptiveCaptureEngine) {
         let wanted = &self.settings.screen_capture;
@@ -51,133 +78,6 @@ impl DetectionWorker {
         capturer.set_hdr_sdr_white_level(wanted.hdr_sdr_white_level);
         self.platform.capture_settings = Some(wanted.clone());
     }
-    pub(super) fn initial_detecting_output(&self, rect: WindowRect) -> DetectionOutput {
-        self.detecting_output(Some(rect), None, None)
-    }
-
-    pub(super) fn tick_platform(
-        &mut self,
-        tracker: &mut WindowTracker,
-        capturer: &mut AdaptiveCaptureEngine,
-        pipeline: &mut DetectionPipeline,
-    ) -> TickFlow {
-        self.apply_capture_settings(capturer);
-        self.tick(tracker, capturer, pipeline);
-        TickFlow::Sleep
-    }
-
-    pub(super) fn tick(
-        &mut self,
-        tracker: &WindowTracker,
-        capturer: &mut AdaptiveCaptureEngine,
-        pipeline: &mut DetectionPipeline,
-    ) {
-        let (rect, foreground) = if self.window_scheduler.should_query() {
-            let target = tracker.game_target();
-            let id = target.map(|(id, _)| id);
-            let r = target.map(|(_, rect)| rect);
-            let resized = self
-                .window_scheduler
-                .cached_rect
-                .zip(r)
-                .is_some_and(|(old, new)| (old.width, old.height) != (new.width, new.height));
-            if self.platform.cached_window_id != id || resized {
-                pipeline.reset();
-                if self.was_found {
-                    self.send_detection_output(self.detecting_output(r, None, None));
-                    self.request_repaint();
-                }
-            }
-            self.platform.cached_window_id = id;
-            let f = tracker.is_foreground();
-            self.window_scheduler.cached_fullscreen = tracker.is_fullscreen();
-            self.window_scheduler.update(r, f);
-            (r, f)
-        } else {
-            (
-                self.window_scheduler.cached_rect,
-                self.window_scheduler.cached_foreground,
-            )
-        };
-
-        let Some(rect) = rect else {
-            pipeline.reset();
-            self.on_window_missing();
-            return;
-        };
-        if !foreground && self.is_foreground {
-            pipeline.reset();
-            self.send_detection_output(self.detecting_output(Some(rect), None, None));
-        }
-        if !self.on_window_found(rect, foreground) {
-            return;
-        }
-        #[cfg(any(debug_assertions, feature = "telemetry"))]
-        if let Some(telemetry) = &self.runtime_telemetry {
-            telemetry.record_capture_attempt();
-        }
-        let cap_start = Instant::now();
-        let cap_res = capturer.capture_bgra_inplace(rect, &mut self.frame_buffer);
-        let cap_elapsed = cap_start.elapsed().as_micros() as u64;
-        pipeline.stats.capture.update(cap_elapsed);
-        self.log_dxgi_failure_change(capturer.dxgi_failure());
-
-        match cap_res {
-            Ok(_) => {
-                self.capture_failure_active = false;
-                #[cfg(any(debug_assertions, feature = "telemetry"))]
-                if let Some(telemetry) = &self.runtime_telemetry {
-                    telemetry.record_capture_success(cap_elapsed);
-                }
-                let detect_start = Instant::now();
-                let mut out =
-                    pipeline.detect(&self.frame_buffer, self.start.elapsed().as_secs_f64());
-                let detect_elapsed = detect_start.elapsed().as_micros() as u64;
-                pipeline.stats.detect.update(detect_elapsed);
-                let side = pipeline.atlas_panel_side();
-                if self.platform.atlas_panel_side != side {
-                    self.platform.atlas_panel_side = side;
-                    capturer.set_atlas_layout(Some(overmax_detect::atlas_layout_for_side(side)));
-                }
-
-                out.telemetry_snapshot = pipeline.stats.maybe_take_snapshot(5.0);
-                if let Some(ref snap) = out.telemetry_snapshot {
-                    self.log_telemetry_snapshot(snap);
-                }
-                out.game_rect = Some(rect);
-                out.state.is_fullscreen = self.window_scheduler.cached_fullscreen;
-                self.log_detection_summary(&out);
-                self.check_and_log_scene_transition(&out);
-                self.log_verified_event(&out);
-
-                let fingerprint = RepaintFingerprint::from(&out);
-
-                let state_changed = self.last_fingerprint.as_ref() != Some(&fingerprint);
-                if state_changed {
-                    self.last_fingerprint = Some(fingerprint);
-                }
-
-                self.last_sleep_hint = out.sleep_hint;
-                self.send_detection_output(out);
-                if state_changed {
-                    self.request_repaint();
-                }
-            }
-            Err(e) => {
-                pipeline.reset();
-                #[cfg(any(debug_assertions, feature = "telemetry"))]
-                if let Some(telemetry) = &self.runtime_telemetry {
-                    telemetry.record_capture_failure();
-                }
-                self.log_detection_throttled(format!("[Detection] capture failed: {e}"));
-                if !self.capture_failure_active {
-                    self.send_detection_output(self.detecting_output(Some(rect), None, None));
-                    self.request_repaint();
-                }
-                self.capture_failure_active = true;
-            }
-        }
-    }
 
     /// DXGI와 GDI 사이를 오갈 때 한 줄씩 남긴다.
     fn log_dxgi_failure_change(&mut self, failure: Option<&str>) {
@@ -189,16 +89,6 @@ impl DetectionWorker {
             None => "[Detection] DXGI capture works again".to_string(),
         });
         self.platform.logged_dxgi_failure = failure.map(str::to_string);
-    }
-
-    fn on_window_missing(&mut self) {
-        if self.was_found {
-            self.send_detection_output(self.detecting_output(None, None, None));
-            self.request_repaint();
-            self.log("[WindowTracker] game window lost".into());
-        }
-        self.was_found = false;
-        self.is_foreground = false;
     }
 }
 
@@ -232,19 +122,5 @@ mod tests {
         let lines: Vec<_> = log_rx.try_iter().collect();
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(lines[1].contains("engine=gdi"));
-    }
-
-    #[test]
-    fn windows_window_missing_emits_detecting_output() {
-        let (mut worker, _log_rx, detection_rx) = test_worker();
-        worker.was_found = true;
-        worker.on_window_missing();
-
-        assert!(!worker.was_found);
-        let out = detection_rx.recv().unwrap();
-        assert!(!out.scene_detected);
-        assert!(out.state.context.is_none());
-        assert!(out.game_rect.is_none());
-        assert!(out.capture_fatal.is_none());
     }
 }

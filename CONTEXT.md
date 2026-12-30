@@ -28,10 +28,10 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 - 인게임 성능 영향 최소화 (최우선 과제)
 - 자가 업데이트 및 락 제어: 업데이트 후 재시작 시 중복 실행 락(Named Mutex) 해제 지연으로 새 인스턴스가 조기 종료되는 것을 방지하기 위해, 부모 프로세스의 락 가드(`SingleInstanceGuard`)를 명시적으로 `drop()`한 후 새 프로세스를 spawn하고 기존 프로세스를 즉시 종료하는 안전한 재시작 워크플로우를 유지함.
 - Python 레거시 코드 완전 제거 및 순수 Rust 코드베이스로 전환 완료 (`rust/` workspace)
-- 스팀(Steam) 경로 탐색 및 계정 연동: V-Archive 연동 등을 위한 스팀 계정 정보(`loginusers.vdf`)를 탐색할 때 Windows는 기본 경로와 HKCU/HKLM 레지스트리, 실행 중인 `steam.exe` 순으로 조회한다. Linux는 `XDG_DATA_HOME`, native Steam 기본 경로, Flatpak Steam 데이터 경로 순으로 조회한다.
+- 스팀(Steam) 경로 탐색 및 계정 연동: V-Archive 연동 등을 위한 스팀 계정 정보(`loginusers.vdf`)를 탐색할 때 Windows는 HKCU/HKLM 레지스트리, 기본 경로, 실행 중인 `steam.exe` 순으로 조회한다. 계정이 여럿이면 언제나 최근 로그인 계정을 쓴다. Linux는 `XDG_DATA_HOME`, native Steam 기본 경로, Flatpak Steam 데이터 경로 순으로 조회한다.
 - 현재 Windows 릴리스 및 실동작 지원 기준은 Windows 10 (버전 1809) / 11 64-bit이다.
 - 기존 사용자 파일과의 호환성 유지:
-  - `settings.user.json` (사용자 설정 델타 저장)
+  - `settings.user.json` (사용자 설정 델타 저장. 읽을 수 없으면 덮어쓰지 않고 `settings.user.json.bad`로 옮긴다)
   - `cache/record.db` (로컬 플레이 기록 SQLite DB)
   - `cache/songs.json` (V-Archive 곡 DB)
   - `cache/image_index.db` (곡 재킷 매칭용 DB)

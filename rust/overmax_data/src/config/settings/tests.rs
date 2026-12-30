@@ -1,5 +1,5 @@
 use super::{
-    diff_settings, load_base_settings, load_merged_settings, load_merged_settings_from_paths,
+    diff_settings, load_base_settings_from_paths, load_merged_settings_from_paths,
     merge_settings_layers, normalize_settings, save_user_settings_to_path, AutoUploadScope,
     Settings, SettingsPaths,
 };
@@ -19,11 +19,12 @@ fn load_base_ignores_user_json_layer() {
     .unwrap();
 
     let defaults = json!({"overlay":{"scale":1.0,"base_opacity":0.8}});
-    let base = load_base_settings(&root, defaults.clone());
+    let paths = SettingsPaths::in_dir(&root);
+    let base = load_base_settings_from_paths(&paths, defaults.clone());
     assert_eq!(base["overlay"]["scale"], json!(1.25));
     assert_eq!(base["overlay"]["base_opacity"], json!(0.8));
 
-    let merged = load_merged_settings(&root, defaults);
+    let merged = load_merged_settings_from_paths(&paths, defaults);
     assert_eq!(merged["overlay"]["base_opacity"], json!(0.3));
 
     let _ = fs::remove_dir_all(root);
@@ -74,7 +75,8 @@ fn loads_settings_json_then_user_settings_json_from_root() {
     )
     .unwrap();
 
-    let merged = load_merged_settings(&root, json!({"overlay":{"scale":1.0}}));
+    let paths = SettingsPaths::in_dir(&root);
+    let merged = load_merged_settings_from_paths(&paths, json!({"overlay":{"scale":1.0}}));
     assert_eq!(merged["overlay"]["scale"], json!(1.25));
     assert_eq!(merged["overlay"]["base_opacity"], json!(0.7));
 
@@ -120,9 +122,6 @@ fn test_normalize_settings() {
             "scale": 1.1, // should snap to 1.0 or 1.25. (1.1-1.0)=0.1, (1.25-1.1)=0.15 => 1.0
             "base_opacity": 1.5 // should clamp to 1.0
         },
-        "window_tracker": {
-            "poll_interval_sec": 0.01 // should become 0.05
-        },
         "varchive": {
             "auto_upload": {"delay_sec": 10} // should snap to 3
         },
@@ -139,7 +138,6 @@ fn test_normalize_settings() {
     assert_eq!(settings["language"], json!("auto"));
     assert_eq!(settings["overlay"]["scale"], json!(1.0));
     assert_eq!(settings["overlay"]["base_opacity"], json!(1.0));
-    assert_eq!(settings["window_tracker"]["poll_interval_sec"], json!(0.05));
     assert_eq!(settings["varchive"]["auto_upload"]["delay_sec"], json!(3));
     assert_eq!(settings["recommend"]["target_rate"], json!(99.5));
     assert_eq!(settings["ipc"]["port"], json!(30110));

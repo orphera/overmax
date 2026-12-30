@@ -1,3 +1,4 @@
+use crate::service::jacket_matcher::JacketMatcher;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, Result};
 use std::path::{Path, PathBuf};
@@ -22,8 +23,6 @@ pub struct ImageEntry {
 pub struct ImageIndexDb {
     db_path: PathBuf,
     similarity_threshold: f32,
-    pub disable_hog: bool,
-    pub margin_threshold: f32,
     entries: Arc<Vec<ImageEntry>>,
 }
 
@@ -32,33 +31,16 @@ impl ImageIndexDb {
         Self {
             db_path: db_path.as_ref().to_path_buf(),
             similarity_threshold,
-            disable_hog: true,
-            margin_threshold: 3.0,
             entries: Arc::new(Vec::new()),
         }
-    }
-
-    pub fn with_disable_hog(mut self, disable_hog: bool) -> Self {
-        self.disable_hog = disable_hog;
-        self
-    }
-
-    pub fn with_margin_threshold(mut self, margin_threshold: f32) -> Self {
-        self.margin_threshold = margin_threshold;
-        self
     }
 
     pub fn entries(&self) -> &[ImageEntry] {
         &self.entries
     }
 
-    pub fn matcher(&self) -> crate::service::jacket_matcher::JacketMatcher {
-        let config = crate::service::jacket_matcher::JacketMatcherConfig {
-            similarity_threshold: self.similarity_threshold,
-            margin_threshold: self.margin_threshold,
-            disable_hog: self.disable_hog,
-        };
-        crate::service::jacket_matcher::JacketMatcher::new(self.entries.clone(), config)
+    pub fn matcher(&self) -> JacketMatcher {
+        JacketMatcher::new(self.entries.clone(), self.similarity_threshold)
     }
 
     pub fn load(&mut self) -> Result<usize> {
@@ -68,10 +50,6 @@ impl ImageIndexDb {
         let len = loaded.len();
         self.entries = Arc::new(loaded);
         Ok(len)
-    }
-
-    pub fn song_count(&self) -> usize {
-        self.entries.len()
     }
 
     pub fn is_ready(&self) -> bool {

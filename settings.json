@@ -1,11 +1,9 @@
 {
   "language": "auto",
   "window_tracker": {
-    "window_title": "DJMAX RESPECT V",
-    "poll_interval_sec": 0.5
+    "window_title": "DJMAX RESPECT V"
   },
   "screen_capture": {
-    "logo_ocr_cooldown_sec": 1.0,
     "idle_sleep_sec": 0.5,
     "engine": "auto",
     "content_protected": true,
@@ -27,9 +25,7 @@
   },
   "jacket_matcher": {
     "db_path": "cache/image_index.db",
-    "similarity_threshold": 0.65,
-    "disable_hog": false,
-    "margin_threshold": 3.0
+    "similarity_threshold": 0.65
   },
   "app_update": {
     "enabled": true,
@@ -41,7 +37,6 @@
   },
   "varchive": {
     "songs_api_url": "https://v-archive.net/db/v2/songs.json",
-    "songs_cache_path": "cache/songs.json",
     "dlcs_api_url": "https://v-archive.net/db/dlcs.json",
     "dlcs_cache_path": "cache/dlcs.json",
     "cache_path": "cache/songs.json",

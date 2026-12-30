@@ -181,8 +181,8 @@ fn test_concurrent_record_db_writes() {
         h.join().unwrap();
     }
 
-    let all_rows = db.all_records_for_steam("76561198000000001");
-    assert_eq!(all_rows.len(), 8 * 20);
+    let ids: Vec<i32> = (0..8 * 100).collect();
+    assert_eq!(db.get_rate_map(&ids).len(), 8 * 20);
 }
 
 #[test]

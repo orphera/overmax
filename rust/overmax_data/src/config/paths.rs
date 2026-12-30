@@ -44,19 +44,6 @@ impl AppPaths {
         }
     }
 
-    /// 커스텀 경로 및 모드 지정 생성
-    pub fn from_custom(
-        bundle_dir: impl Into<PathBuf>,
-        data_dir: impl Into<PathBuf>,
-        mode: RuntimeMode,
-    ) -> Self {
-        Self {
-            mode,
-            bundle_dir: bundle_dir.into(),
-            data_dir: data_dir.into(),
-        }
-    }
-
     /// 현재 런타임 환경(MSIX 패키지, 환경 변수, 실행 디렉터리 권한 등)을 자동 감지하여 경로를 확정합니다.
     pub fn resolve() -> Self {
         let exe_dir = std::env::current_exe()
@@ -202,16 +189,6 @@ impl AppPaths {
     /// 로컬 IPC 엔드포인트 파일 경로 (`data_dir/cache/ipc_endpoint.json`)
     pub fn ipc_endpoint_json(&self) -> PathBuf {
         self.cache_dir().join("ipc_endpoint.json")
-    }
-
-    /// 디텍션 텔레메트리 로그 경로 (`data_dir/cache/telemetry.log`)
-    pub fn telemetry_log(&self) -> PathBuf {
-        self.cache_dir().join("telemetry.log")
-    }
-
-    /// 이전 디텍션 텔레메트리 로그 경로 (`data_dir/cache/telemetry.prev.log`)
-    pub fn telemetry_prev_log(&self) -> PathBuf {
-        self.cache_dir().join("telemetry.prev.log")
     }
 
     /// 레거시 V-Archive JSON 캐시 디렉터리 경로 (`data_dir/cache/varchive`)

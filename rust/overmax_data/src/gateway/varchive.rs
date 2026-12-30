@@ -12,7 +12,7 @@ const BASE_URL: &str = "https://v-archive.net/client/open/{user_no}/score";
 const ARCHIVE_BASE: &str = "https://v-archive.net/api/v2/archive/";
 
 /// 계정 정보. `Debug` 출력에 인증 토큰이 노출되지 않도록 수동 구현한다
-/// (`RecordDB::masked_steam_id` 와 같은 마스킹 관례).
+/// (`RecordDB`의 `mask_id` 와 같은 마스킹 관례).
 #[derive(Clone)]
 pub struct AccountInfo {
     pub user_no: i64,

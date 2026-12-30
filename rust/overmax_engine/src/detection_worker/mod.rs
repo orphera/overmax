@@ -264,9 +264,7 @@ impl DetectionWorker {
             "[Detection] image_index path={}",
             db_path.display()
         ));
-        let mut db = ImageIndexDb::new(db_path, threshold(&self.settings))
-            .with_disable_hog(disable_hog(&self.settings))
-            .with_margin_threshold(margin_threshold(&self.settings));
+        let mut db = ImageIndexDb::new(db_path, threshold(&self.settings));
         match db.load() {
             Ok(n) => self.log(format!("[Detection] image_index loaded: {n} images")),
             Err(e) => self.log(format!("[Detection] image_index load failed: {e}")),
@@ -561,22 +559,6 @@ fn idle_sleep(settings: &Settings) -> f64 {
         .map(|s| s.idle_sleep_sec)
         .unwrap_or(1.0)
         .max(0.5)
-}
-
-fn disable_hog(settings: &Settings) -> bool {
-    settings
-        .jacket_matcher
-        .as_ref()
-        .map(|j| j.disable_hog)
-        .unwrap_or(true)
-}
-
-fn margin_threshold(settings: &Settings) -> f32 {
-    settings
-        .jacket_matcher
-        .as_ref()
-        .map(|j| j.margin_threshold)
-        .unwrap_or(3.0) as f32
 }
 
 struct WindowQueryScheduler {

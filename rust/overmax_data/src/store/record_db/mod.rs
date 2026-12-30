@@ -84,10 +84,6 @@ impl RecordDB {
         }
     }
 
-    pub fn masked_steam_id(&self) -> String {
-        self.mask_id(&self.get_steam_id())
-    }
-
     fn mask_id(&self, steam_id: &str) -> String {
         if steam_id == Self::UNKNOWN_STEAM_ID {
             return steam_id.to_string();

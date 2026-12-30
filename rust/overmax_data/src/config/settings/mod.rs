@@ -19,11 +19,6 @@ impl SettingsPaths {
     }
 }
 
-pub fn load_merged_settings(root: impl AsRef<Path>, defaults: Value) -> Value {
-    let paths = SettingsPaths::in_dir(root);
-    load_merged_settings_from_paths(&paths, defaults)
-}
-
 pub fn load_merged_settings_from_paths(paths: &SettingsPaths, defaults: Value) -> Value {
     merge_settings_layers(
         defaults,
@@ -33,11 +28,6 @@ pub fn load_merged_settings_from_paths(paths: &SettingsPaths, defaults: Value) -
 }
 
 /// Packaged defaults merged with `settings.json` only (no `settings.user.json`), for delta-save base.
-pub fn load_base_settings(root: impl AsRef<Path>, defaults: Value) -> Value {
-    let paths = SettingsPaths::in_dir(root);
-    load_base_settings_from_paths(&paths, defaults)
-}
-
 pub fn load_base_settings_from_paths(paths: &SettingsPaths, defaults: Value) -> Value {
     merge_settings_layers(
         defaults,
@@ -173,23 +163,10 @@ pub fn normalize_settings(settings: &mut Value) {
         }
     }
 
-    for (section, key) in [("window_tracker", "poll_interval_sec")] {
-        if let Some(Value::Object(sec)) = map.get_mut(section) {
-            if let Some(val) = sec.get(key).and_then(|v| v.as_f64()) {
-                sec.insert(key.to_string(), json!(val.max(0.05)));
-            }
-        }
-    }
-
     if let Some(Value::Object(jacket)) = map.get_mut("jacket_matcher") {
         if let Some(threshold) = jacket.get("similarity_threshold").and_then(|v| v.as_f64()) {
             let clamped = threshold.clamp(0.0, 1.0);
             jacket.insert("similarity_threshold".to_string(), json!(clamped));
-        }
-
-        if let Some(margin) = jacket.get("margin_threshold").and_then(|v| v.as_f64()) {
-            let clamped = margin.max(0.0);
-            jacket.insert("margin_threshold".to_string(), json!(clamped));
         }
     }
 
@@ -283,11 +260,6 @@ pub fn diff_settings(base: &Value, current: &Value) -> Value {
     Value::Object(diff)
 }
 
-pub fn save_user_settings(root: impl AsRef<Path>, diff: &Value) -> std::io::Result<()> {
-    let paths = SettingsPaths::in_dir(root);
-    save_user_settings_to_path(&paths.settings_user_json, diff)
-}
-
 pub fn save_user_settings_to_path(
     settings_user_json: impl AsRef<Path>,
     diff: &Value,
@@ -315,21 +287,14 @@ mod tests;
 pub struct WindowTrackerSettings {
     #[serde(default = "default_window_title")]
     pub window_title: String,
-    #[serde(default = "default_poll_interval")]
-    pub poll_interval_sec: f64,
 }
 
 fn default_window_title() -> String {
     "DJMAX RESPECT V".to_string()
 }
-fn default_poll_interval() -> f64 {
-    0.5
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ScreenCaptureSettings {
-    #[serde(default = "default_logo_cooldown")]
-    pub logo_ocr_cooldown_sec: f64,
     #[serde(default = "default_idle_sleep")]
     pub idle_sleep_sec: f64,
     #[serde(default = "default_active_sleep")]
@@ -350,9 +315,6 @@ fn default_hdr_sdr_white_level() -> Option<f32> {
     None
 }
 
-fn default_logo_cooldown() -> f64 {
-    1.0
-}
 fn default_idle_sleep() -> f64 {
     0.5
 }
@@ -436,10 +398,6 @@ pub struct JacketMatcherSettings {
     pub db_path: String,
     #[serde(default = "default_similarity")]
     pub similarity_threshold: f64,
-    #[serde(default)]
-    pub disable_hog: bool,
-    #[serde(default = "default_margin")]
-    pub margin_threshold: f64,
 }
 
 fn default_db_path() -> String {
@@ -447,9 +405,6 @@ fn default_db_path() -> String {
 }
 fn default_similarity() -> f64 {
     0.65
-}
-fn default_margin() -> f64 {
-    3.0
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -477,8 +432,6 @@ pub struct VArchiveUserMap {
 pub struct VArchiveSettings {
     #[serde(default = "default_songs_url")]
     pub songs_api_url: String,
-    #[serde(default = "default_songs_cache")]
-    pub songs_cache_path: String,
     #[serde(default = "default_dlcs_url")]
     pub dlcs_api_url: String,
     #[serde(default = "default_dlcs_cache")]
@@ -553,14 +506,12 @@ impl Default for WindowTrackerSettings {
     fn default() -> Self {
         Self {
             window_title: default_window_title(),
-            poll_interval_sec: default_poll_interval(),
         }
     }
 }
 impl Default for ScreenCaptureSettings {
     fn default() -> Self {
         Self {
-            logo_ocr_cooldown_sec: default_logo_cooldown(),
             idle_sleep_sec: default_idle_sleep(),
             active_sleep_ms: default_active_sleep(),
             background_sleep_ms: default_background_sleep(),
@@ -595,8 +546,6 @@ impl Default for JacketMatcherSettings {
         Self {
             db_path: default_db_path(),
             similarity_threshold: default_similarity(),
-            disable_hog: false,
-            margin_threshold: default_margin(),
         }
     }
 }
@@ -616,7 +565,6 @@ impl Default for VArchiveSettings {
     fn default() -> Self {
         Self {
             songs_api_url: default_songs_url(),
-            songs_cache_path: default_songs_cache(),
             dlcs_api_url: default_dlcs_url(),
             dlcs_cache_path: default_dlcs_cache(),
             cache_path: default_songs_cache(),

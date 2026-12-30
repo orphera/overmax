@@ -25,9 +25,9 @@ fn test_match_character_perfect_match() {
 
 #[test]
 fn test_match_character_rescaled() {
-    // 16x32 pattern scaled down to 8x16 input
+    // Template body (24 rows) scaled down to a cell half as large
     let mut mask = [0u8; 16 * 32];
-    for y in 0..32 {
+    for y in 4..28 {
         for x in 6..10 {
             mask[y * 16 + x] = 1;
         }
@@ -53,8 +53,8 @@ fn test_match_character_edge_cases() {
     let template = CvTemplate {
         char_val: 'A',
         width: 8,
-        height: 8,
-        mask: &[1u8; 64],
+        height: 32,
+        mask: &[1u8; 8 * 32],
     };
 
     // Empty / zero dimension cases

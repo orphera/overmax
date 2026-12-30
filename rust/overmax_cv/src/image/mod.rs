@@ -230,6 +230,8 @@ pub fn detect_rect_edges(
     Ok(sum_diff / count as f32)
 }
 
+/// 문자 비교에 쓰는 0/1 글꼴 템플릿. 높이는 32행이고, 가운데 24행에 숫자의 몸통이 있고
+/// 위아래 4행은 비어 있어야 한다. 높이가 다른 템플릿은 비교하지 않는다.
 #[derive(Debug, Clone, Copy)]
 pub struct CvTemplate<'a> {
     pub char_val: char,
@@ -320,8 +322,7 @@ pub fn segment_characters(binary: &[u8], width: usize, height: usize) -> Vec<(us
     segments
 }
 
-/// 글자는 32행 캔버스에 놓고 비교한다. 글꼴 템플릿은 가운데 24행에 글자 몸통이 있고
-/// 위아래 4행은 비어 있다.
+/// 글자를 놓는 캔버스. 행 배치는 [`CvTemplate`]과 같다.
 const CANVAS_H: usize = 32;
 const BODY_TOP: usize = 4;
 const BODY_H: usize = 24;
@@ -386,8 +387,8 @@ impl Glyph {
         for t in templates {
             if t.width.abs_diff(self.width) > 6
                 || t.width == 0
-                || t.height == 0
-                || t.mask.len() < t.width * t.height
+                || t.height != CANVAS_H
+                || t.mask.len() < t.width * CANVAS_H
             {
                 continue;
             }
@@ -404,19 +405,9 @@ impl Glyph {
 impl CvTemplate<'_> {
     /// 폭을 `width`로 맞춰 캔버스의 `y`행 자리를 읽은 전경 여부.
     fn row(&self, y: usize, width: usize) -> impl Iterator<Item = bool> + '_ {
-        let row = &self.mask[(y * self.height / CANVAS_H) * self.width..][..self.width];
+        let row = &self.mask[y * self.width..][..self.width];
         (0..width).map(move |x| row[x * self.width / width] > 0)
     }
-}
-
-/// 템플릿들이 위아래를 비운 글꼴 템플릿인지 확인한다.
-fn is_padded_font(templates: &[CvTemplate]) -> bool {
-    templates.first().is_some_and(|t| {
-        t.height == 32
-            && t.mask.len() >= t.width * 32
-            && t.mask[..t.width].iter().all(|&p| p == 0)
-            && t.mask[31 * t.width..32 * t.width].iter().all(|&p| p == 0)
-    })
 }
 
 /// 이진화한 글자 칸을 템플릿과 비교한다. 점수는 전경 여부가 같은 픽셀의 비율이다.
@@ -427,7 +418,7 @@ pub fn match_character(
     templates: &[CvTemplate],
 ) -> Option<(char, f32)> {
     let cell = char_bin.get(..char_w * char_h)?;
-    let fit_body = char_h != 32 && is_padded_font(templates);
+    let fit_body = char_h != 32;
     let glyph = Glyph::place(cell, char_w, char_h, 1, 0, fit_body)?;
     let total = glyph.pixels().len() as f32;
 
@@ -460,7 +451,7 @@ pub fn match_character_soft(
     }
 
     let ink = min + (contrast as f32 * 0.35).round() as u8;
-    let fit_body = char_h != 32 && is_padded_font(templates);
+    let fit_body = char_h != 32;
     let glyph = Glyph::place(cell, char_w, char_h, ink, min, fit_body)?;
 
     // 칸의 가장 어두운 곳을 0, 가장 밝은 곳을 255로 편다.

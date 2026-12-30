@@ -357,6 +357,11 @@ mod tests {
             crate::templates::digit::DIGIT_TEMPLATES_RATE,
         ] {
             for t in template_set {
+                // CvTemplate의 규칙: 32행이고 위아래가 비어 있다
+                assert_eq!((t.height, t.mask.len()), (32, t.width * 32));
+                let blank = |y: usize| t.mask[y * t.width..][..t.width].iter().all(|&p| p == 0);
+                assert!(blank(0) && blank(31), "Template without padding: '{}'", t.char_val);
+
                 let matched = overmax_cv::match_character(t.mask, t.width, t.height, template_set);
                 assert!(matched.is_some(), "Failed to match digit template: '{}'", t.char_val);
                 let (matched_char, score) = matched.unwrap();

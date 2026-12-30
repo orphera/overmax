@@ -1,4 +1,3 @@
-use crate::capture_engine::CaptureEngine;
 use crate::window_tracker::WindowRect;
 use overmax_frame::AtlasLayout;
 use overmax_frame::CapturedFrame;
@@ -439,20 +438,8 @@ impl DxgiCaptureEngine {
         }
         Ok(())
     }
-}
 
-impl CaptureEngine for DxgiCaptureEngine {
-    fn capture_bgra(&mut self, rect: WindowRect) -> Result<CapturedFrame, String> {
-        let mut frame = CapturedFrame {
-            width: 0,
-            height: 0,
-            bgra: Vec::new(),
-        };
-        self.capture_bgra_inplace(rect, &mut frame)?;
-        Ok(frame)
-    }
-
-    fn capture_bgra_inplace(
+    pub fn capture(
         &mut self,
         rect: WindowRect,
         out_frame: &mut CapturedFrame,

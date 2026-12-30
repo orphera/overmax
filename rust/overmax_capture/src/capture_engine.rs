@@ -15,7 +15,12 @@ pub trait CaptureEngine: Send + Sync {
         Ok(())
     }
 
-    fn capture_bgra(&mut self, rect: WindowRect) -> Result<CapturedFrame, String>;
+    fn capture_bgra(&mut self, rect: WindowRect) -> Result<CapturedFrame, String> {
+        let mut frame = CapturedFrame::default();
+        self.capture_bgra_inplace(rect, &mut frame)?;
+        Ok(frame)
+    }
+
     fn capture_bgra_inplace(
         &mut self,
         rect: WindowRect,

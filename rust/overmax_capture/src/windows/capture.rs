@@ -8,7 +8,8 @@ use crate::capture_engine::CaptureEngine;
 use crate::window_tracker::WindowRect;
 use dxgi::DxgiCaptureEngine;
 use gdi::GdiCaptureEngine;
-use overmax_frame::CapturedFrame;
+use overmax_frame::{AtlasLayout, CapturedFrame};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PreferredCaptureEngine {
@@ -30,24 +31,26 @@ impl std::str::FromStr for PreferredCaptureEngine {
     }
 }
 
+/// How long to stay on GDI after DXGI failed, so it is not rebuilt on every frame.
+const DXGI_RETRY_INTERVAL: Duration = Duration::from_secs(3);
+
 pub struct AdaptiveCaptureEngine {
-    gdi_backend: Option<GdiCaptureEngine>,
-    dxgi_backend: Option<DxgiCaptureEngine>,
-    last_dxgi_init_attempt: std::time::Instant,
+    gdi: GdiCaptureEngine,
+    dxgi: Option<DxgiCaptureEngine>,
+    dxgi_failed_at: Option<Instant>,
     preferred_engine: PreferredCaptureEngine,
     enable_gpu_atlas: bool,
-    atlas_layout: Option<overmax_frame::AtlasLayout>,
+    atlas_layout: Option<AtlasLayout>,
     hdr_sdr_white_level: Option<f32>,
 }
 
 impl AdaptiveCaptureEngine {
+    /// Never fails on Windows. The Linux engine of the same name can.
     pub fn new() -> Result<Self, String> {
         Ok(Self {
-            gdi_backend: Some(GdiCaptureEngine::new()?),
-            dxgi_backend: None,
-            last_dxgi_init_attempt: std::time::Instant::now()
-                .checked_sub(std::time::Duration::from_secs(5))
-                .unwrap_or_else(std::time::Instant::now),
+            gdi: GdiCaptureEngine::default(),
+            dxgi: None,
+            dxgi_failed_at: None,
             preferred_engine: PreferredCaptureEngine::Gdi,
             enable_gpu_atlas: false,
             atlas_layout: None,
@@ -55,42 +58,32 @@ impl AdaptiveCaptureEngine {
         })
     }
 
-    pub fn set_preferred_engine(&mut self, preferred: PreferredCaptureEngine) {
-        self.preferred_engine = preferred;
-    }
-
-    pub fn set_enable_gpu_atlas(&mut self, enable: bool) {
-        self.enable_gpu_atlas = enable;
-        if let Some(ref mut dxgi) = self.dxgi_backend {
-            dxgi.set_enable_gpu_atlas(enable);
+    fn wants_dxgi(&self) -> bool {
+        match self.preferred_engine {
+            PreferredCaptureEngine::Gdi => false,
+            PreferredCaptureEngine::Dxgi => true,
+            // 멀티모니터 환경이면 호환성과 안정성을 위해 GDI,
+            // 단일모니터 환경이면 성능을 위해 DXGI
+            PreferredCaptureEngine::Auto => !is_multi_monitor(),
         }
     }
 
-    pub fn set_atlas_layout(&mut self, layout: Option<overmax_frame::AtlasLayout>) {
-        if let Some(ref mut dxgi) = self.dxgi_backend {
-            dxgi.set_atlas_layout(layout.clone());
-        }
-        self.atlas_layout = layout;
-    }
-
-    pub fn set_hdr_sdr_white_level(&mut self, level: Option<f32>) {
-        self.hdr_sdr_white_level = level;
-        if let Some(ref mut dxgi) = self.dxgi_backend {
-            dxgi.set_hdr_sdr_white_level(level);
-        }
-    }
-
-    fn fallback_to_gdi(
+    fn capture_dxgi(
         &mut self,
         rect: WindowRect,
         out_frame: &mut CapturedFrame,
-        err_msg: &str,
     ) -> Result<(), String> {
-        if let Some(ref mut gdi) = self.gdi_backend {
-            gdi.capture_bgra_inplace(rect, out_frame)
-        } else {
-            Err(format!("{err_msg} and GDI fallback unavailable"))
-        }
+        let dxgi = match self.dxgi.take() {
+            Some(dxgi) => dxgi,
+            None => {
+                let mut dxgi = DxgiCaptureEngine::new()?;
+                dxgi.set_enable_gpu_atlas(self.enable_gpu_atlas);
+                dxgi.set_atlas_layout(self.atlas_layout.clone());
+                dxgi.set_hdr_sdr_white_level(self.hdr_sdr_white_level);
+                dxgi
+            }
+        };
+        self.dxgi.insert(dxgi).capture(rect, out_frame)
     }
 }
 
@@ -101,25 +94,28 @@ fn is_multi_monitor() -> bool {
 
 impl CaptureEngine for AdaptiveCaptureEngine {
     fn set_preferred_engine(&mut self, preferred: PreferredCaptureEngine) {
-        self.set_preferred_engine(preferred);
+        self.preferred_engine = preferred;
     }
 
     fn set_enable_gpu_atlas(&mut self, enable: bool) {
-        self.set_enable_gpu_atlas(enable);
+        self.enable_gpu_atlas = enable;
+        if let Some(dxgi) = &mut self.dxgi {
+            dxgi.set_enable_gpu_atlas(enable);
+        }
+    }
+
+    fn set_atlas_layout(&mut self, layout: Option<AtlasLayout>) {
+        if let Some(dxgi) = &mut self.dxgi {
+            dxgi.set_atlas_layout(layout.clone());
+        }
+        self.atlas_layout = layout;
     }
 
     fn set_hdr_sdr_white_level(&mut self, level: Option<f32>) {
-        self.set_hdr_sdr_white_level(level);
-    }
-
-    fn set_atlas_layout(&mut self, layout: Option<overmax_frame::AtlasLayout>) {
-        self.set_atlas_layout(layout);
-    }
-
-    fn capture_bgra(&mut self, rect: WindowRect) -> Result<CapturedFrame, String> {
-        let mut frame = CapturedFrame::default();
-        self.capture_bgra_inplace(rect, &mut frame)?;
-        Ok(frame)
+        self.hdr_sdr_white_level = level;
+        if let Some(dxgi) = &mut self.dxgi {
+            dxgi.set_hdr_sdr_white_level(level);
+        }
     }
 
     fn capture_bgra_inplace(
@@ -127,62 +123,20 @@ impl CaptureEngine for AdaptiveCaptureEngine {
         rect: WindowRect,
         out_frame: &mut CapturedFrame,
     ) -> Result<(), String> {
-        let try_dxgi = match self.preferred_engine {
-            PreferredCaptureEngine::Gdi => false,
-            PreferredCaptureEngine::Dxgi => true,
-            PreferredCaptureEngine::Auto => {
-                // 멀티모니터 환경이면 호환성과 안정성을 위해 GDI 우선 (false)
-                // 단일모니터 환경이면 극강의 성능을 위해 DXGI 우선 (true)
-                !is_multi_monitor()
-            }
-        };
-
-        if try_dxgi {
-            if self.dxgi_backend.is_none() {
-                if self.last_dxgi_init_attempt.elapsed() >= std::time::Duration::from_secs(3) {
-                    self.last_dxgi_init_attempt = std::time::Instant::now();
-                    match DxgiCaptureEngine::new() {
-                        Ok(mut dxgi) => {
-                            dxgi.set_enable_gpu_atlas(self.enable_gpu_atlas);
-                            dxgi.set_atlas_layout(self.atlas_layout.clone());
-                            dxgi.set_hdr_sdr_white_level(self.hdr_sdr_white_level);
-                            self.dxgi_backend = Some(dxgi);
-                        }
-                        Err(e) => {
-                            return self.fallback_to_gdi(
-                                rect,
-                                out_frame,
-                                &format!("DXGI init failed ({e})"),
-                            );
-                        }
-                    }
-                } else {
-                    return self.fallback_to_gdi(rect, out_frame, "DXGI retry cooldown active");
-                }
-            }
-
-            if let Some(ref mut dxgi) = self.dxgi_backend {
-                match dxgi.capture_bgra_inplace(rect, out_frame) {
-                    Ok(_) => Ok(()),
-                    Err(e) => {
-                        self.dxgi_backend = None;
-                        self.last_dxgi_init_attempt = std::time::Instant::now();
-                        self.fallback_to_gdi(rect, out_frame, &format!("DXGI capture failed ({e})"))
-                    }
-                }
-            } else {
-                Err("DXGI backend initialized but missing".to_string())
-            }
-        } else {
-            if self.dxgi_backend.is_some() {
-                self.dxgi_backend = None;
-            }
-
-            if let Some(ref mut gdi) = self.gdi_backend {
-                gdi.capture_bgra_inplace(rect, out_frame)
-            } else {
-                Err("GdiCaptureEngine not initialized".to_string())
-            }
+        if !self.wants_dxgi() {
+            self.dxgi = None;
+            return self.gdi.capture(rect, out_frame);
         }
+        let resting = self
+            .dxgi_failed_at
+            .is_some_and(|at| at.elapsed() < DXGI_RETRY_INTERVAL);
+        if !resting {
+            if self.capture_dxgi(rect, out_frame).is_ok() {
+                return Ok(());
+            }
+            self.dxgi = None;
+            self.dxgi_failed_at = Some(Instant::now());
+        }
+        self.gdi.capture(rect, out_frame)
     }
 }

@@ -4,7 +4,7 @@ use std::path::Path;
 const LOCK_FILE: &str = "overmax.lock";
 
 pub struct SingleInstanceGuard {
-    _file: File,
+    file: File,
 }
 
 impl SingleInstanceGuard {
@@ -25,7 +25,14 @@ impl SingleInstanceGuard {
             .open(path)
             .ok()?;
         file.try_lock().ok()?;
-        Some(Self { _file: file })
+        Some(Self { file })
+    }
+}
+
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        // 닫기만 하면 자식 프로세스가 물려받은 fd가 남아 있는 동안 잠금이 풀리지 않는다
+        let _ = self.file.unlock();
     }
 }
 
@@ -41,8 +48,11 @@ mod tests {
         ));
         let first = SingleInstanceGuard::try_acquire_at(&path).expect("acquire first lock");
         assert!(SingleInstanceGuard::try_acquire_at(&path).is_none());
+        // 막 실행된 자식 프로세스는 잠깐 잠금 파일의 fd를 함께 들고 있다
+        let inherited = first.file.try_clone().expect("duplicate the lock file");
         drop(first);
         assert!(SingleInstanceGuard::try_acquire_at(&path).is_some());
+        drop(inherited);
         let _ = std::fs::remove_file(path);
     }
 }

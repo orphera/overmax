@@ -22,18 +22,18 @@ Overmax 디텍션 파이프라인은 DJMAX RESPECT V 인게임 화면을 실시�
 ```
 
 ### Stage 1: 프레임 캡처 및 스케줄링 (Frame Capture & Scheduling)
-* **주요 모듈**: `rust/overmax_engine/src/capture/window_tracker.rs`, `adaptive_capture.rs`
-* **동적 폴링**: 창 이동 중(16ms/60FPS), 정지 중(300ms), 창 미발견(1000ms) 주기로 시스템 콜 오버헤드를 차단.
+* **주요 모듈**: `rust/overmax_capture/src/window_tracker.rs`, `rust/overmax_capture/src/windows/capture.rs`, `rust/overmax_engine/src/detection_worker/mod.rs`
+* **동적 폴링**: 읽을 것이 있으면 120ms, 플레이 중이거나 창이 뒤에 있으면 더 느리게 돈다(`SleepHint`, `screen_capture` 설정). 창은 한 바퀴에 한 번 찾는다(Linux는 300ms마다).
 * **적응형 백엔드**: Borderless/전체화면 시 DXGI/XComposite 백엔드, 창모드 시 GDI 백엔드 사용. DXGI 캡처 실패 시 3초 쿨다운 적용.
 
 ### Stage 2: 씬 판별 및 곡 매칭 (Scene & Song Identification)
-* **주요 모듈**: `rust/overmax_engine/src/detector/detection_pipeline.rs`, `rust/overmax_data/src/service/jacket_matcher.rs`, `rust/overmax_engine/src/detector/templates/logo.rs`
+* **주요 모듈**: `rust/overmax_detect/src/detection_pipeline/scene.rs`, `rust/overmax_data/src/service/jacket_matcher.rs`
 * **100% OCR-Free 씬 감지**: Windows OCR 의존성을 전면 소거. 재킷 영역 엣지 강도(`JACKET_EDGE_THRESHOLD = 15.0`) 또는 4px 우측 카테고리 띠 단색성(`check_category_band_solid`) 판정 및 Pure Rust 로고 템플릿 매칭으로 씬 판정 후 즉시 곡 매칭으로 진입.
 * **Native CV 곡 매칭**: 1차 u64 Perceptual Hash (즐겨찾기 마스킹 적용) + 2차 2x2 분할 그리드 히스토그램 L1 벌점 WTA 방식으로 씬 및 `song_id`를 동시에 빠른 확정.
 * **히스테리시스 버퍼**: `HysteresisBuffer`를 통한 다수결 필터링으로 씬 튀는 현상(Jitter) 방지.
 
 ### Stage 3: 세부 플레이 상태 감지 (Play State Detection)
-* **주요 모듈**: `rust/overmax_engine/src/detector/play_state.rs`, `rust/overmax_engine/src/detector/templates/`
+* **주요 모듈**: `rust/overmax_detect/src/play_state/mod.rs`, `rust/overmax_detect/src/templates/`
 * 선곡창(Freestyle/OpenMatch)과 결과창(Result)을 독립 픽셀/템플릿 매칭으로 감지하여 캐시 전염 방지.
 * **타입 안전 Enum 체계**: 모든 모드/난이도는 `Mode` (`B4`, `B5`, `B6`, `B8`) 및 `Difficulty` (`Normal`, `Hard`, `Maximum`, `SC`) enum을 활용하여 타입 안전성 확보.
 * **버튼 모드**: 선곡창 ROI BGR 평균 색상 대조(<=60) / 결과창 독립 템플릿 매칭(`result_mode.rs`).
@@ -42,7 +42,7 @@ Overmax 디텍션 파이프라인은 DJMAX RESPECT V 인게임 화면을 실시�
 * **Rate & Score**: 픽셀 체크섬(`compute_pixel_checksum`) 변화 시에만 200ms 간격 1-Pass 템플릿 매칭(`digit.rs`) 실행. Rate는 Score에서 구하고(`Rate = Score / 10,000`), Score를 읽지 못했을 때만 Rate 표시를 읽는다.
 
 ### Stage 4: 원자적 상태 확정 및 DB 저장 (Atomic Commit & Sync)
-* **주요 모듈**: `rust/overmax_engine/src/detector/detection_pipeline.rs`, `rust/overmax_data/src/store/record_db.rs`
+* **주요 모듈**: `rust/overmax_detect/src/detection_pipeline/mod.rs`, `rust/overmax_data/src/store/record_db/`
 * 추출된 정보를 단일 구조체 `PlayContext`로 결합.
 * 연속 5프레임 100% 동일 시 `is_stable = true` 승인 후 `cache/record.db`에 upsert.
 
@@ -50,7 +50,7 @@ Overmax 디텍션 파이프라인은 DJMAX RESPECT V 인게임 화면을 실시�
 
 ## 3. ROI (Region of Interest) 사양 및 쓰임새
 
-ROI 좌표 및 크기는 `rust/overmax_data/src/config/scene_config.rs` 및 `rust/overmax_engine/src/detector/roi.rs`에 정의되어 런타임 해상도 스케일링이 적용된다.
+ROI 좌표 및 크기는 `rust/overmax_detect/src/regions.rs`의 표 하나에 정의되고, `rust/overmax_detect/src/roi.rs`에서 런타임 해상도 스케일링이 적용된다.
 
 ### 선곡 화면 (Freestyle / OpenMatch)
 | ROI 이름 | ROI 목적 및 활용 방식 |
@@ -105,10 +105,10 @@ ROI 좌표 및 크기는 `rust/overmax_data/src/config/scene_config.rs` 및 `rus
 
 ## 5. 주요 코드 진입점 맵
 
-* **엔진 파이프라인 구동**: `rust/overmax_engine/src/detector/detection_pipeline.rs`
-* **분석 워커 스레드**: `rust/overmax_engine/src/detector/detection_worker.rs`
-* **플레이 상태 & ROI 감지**: `rust/overmax_engine/src/detector/play_state.rs`
-* **Pure Rust CV 템플릿 매칭 Engine**: `rust/overmax_engine/src/detector/templates/`
-* **ROI 변환 & 설정**: `rust/overmax_engine/src/detector/roi.rs`, `rust/overmax_data/src/config/scene_config.rs`
+* **엔진 파이프라인 구동**: `rust/overmax_detect/src/detection_pipeline/mod.rs`
+* **분석 워커 스레드**: `rust/overmax_engine/src/detection_worker/mod.rs`
+* **플레이 상태 & ROI 감지**: `rust/overmax_detect/src/play_state/mod.rs`
+* **Pure Rust CV 템플릿 매칭 Engine**: `rust/overmax_detect/src/templates/`
+* **ROI 표 & 변환**: `rust/overmax_detect/src/regions.rs`, `rust/overmax_detect/src/roi.rs`
 * **재킷 이미지 매칭**: `rust/overmax_data/src/service/jacket_matcher.rs`
-* **기록 DB 연동**: `rust/overmax_data/src/store/record_db.rs`, `rust/overmax_app/src/ui/native_app_recommend.rs`
+* **기록 DB 연동**: `rust/overmax_data/src/store/record_db/`, `rust/overmax_app/src/ui/native_app_recommend.rs`

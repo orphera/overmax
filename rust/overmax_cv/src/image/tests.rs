@@ -390,3 +390,42 @@ fn a_binarized_image_can_be_segmented() {
     let bin = binarize_by_global_contrast(&image, 30, 10, LumaMethod::MaxRGB).unwrap();
     assert_eq!(segment_characters(&bin.binary, 30, 10), vec![(10, 20)]);
 }
+
+/// 소수점은 화면이 커지면 10px을 넘지만, 칸에 비해서는 여전히 작다.
+#[test]
+fn a_dot_stays_a_dot_on_a_large_screen() {
+    let mut dot = [0u8; 8 * 32];
+    let mut bar = [0u8; 8 * 32];
+    for y in 4..28 {
+        for x in 1..7 {
+            bar[y * 8 + x] = 1;
+            dot[y * 8 + x] = u8::from(y >= 22);
+        }
+    }
+    let template = |char_val, mask| CvTemplate {
+        char_val,
+        width: 8,
+        height: 32,
+        mask,
+    };
+    let templates = [template('.', &dot), template('1', &bar)];
+
+    for scale in 1..=4 {
+        let (w, h) = (8 * scale, 33 * scale);
+        let mut cell = vec![0u8; w * h];
+        for y in 22 * scale..28 * scale {
+            cell[y * w + scale..y * w + 7 * scale].fill(255);
+        }
+        let read = |m: Option<(char, f32)>| m.map(|m| m.0);
+        assert_eq!(
+            read(match_character(&cell, w, h, &templates)),
+            Some('.'),
+            "x{scale}"
+        );
+        assert_eq!(
+            read(match_character_soft(&cell, w, h, &templates)),
+            Some('.'),
+            "x{scale}"
+        );
+    }
+}

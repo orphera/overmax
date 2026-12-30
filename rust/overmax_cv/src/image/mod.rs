@@ -350,8 +350,8 @@ impl Glyph {
         let body_h = bottom - top + 1;
 
         // 원본의 (시작 행, 행 수)를 캔버스의 (시작 행, 행 수)로 옮긴다.
-        let ((src_y, src_h), (dst_y, dst_h)) = if fit_body && body_h >= 10 {
-            // 숫자: ROI의 여백과 상관없이 몸통끼리 비교한다.
+        let ((src_y, src_h), (dst_y, dst_h)) = if fit_body && body_h * 3 >= char_h {
+            // 숫자(칸 높이의 1/3 이상): ROI의 여백과 상관없이 몸통끼리 비교한다.
             ((top, body_h), (BODY_TOP, BODY_H))
         } else {
             // 소수점처럼 작은 기호: 칸 안의 높이가 곧 뜻이므로 칸 전체를 그대로 옮긴다.

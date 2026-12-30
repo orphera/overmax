@@ -13,6 +13,7 @@ use crate::config::settings::Settings;
 use crate::gateway::asset_download::{
     download_asset_bytes, download_asset_text, fetch_github_release_asset_url,
 };
+use crate::replace_file::replace_file;
 use overmax_core::Mode;
 
 const IMAGE_DB_OWNER: &str = "orphera";
@@ -178,7 +179,7 @@ fn refresh_songs_json(path: &Path, settings: &Settings, log: LogFn<'_>) {
     let timeout = varchive.download_timeout_sec;
     match download_asset_bytes(url, Some(Duration::from_secs(timeout))) {
         Ok(bytes) => {
-            if let Err(e) = write_atomic(path, &bytes) {
+            if let Err(e) = replace_file(path, &bytes) {
                 log(format!("[Cache] songs.json 저장 실패: {e}"));
             } else {
                 log("[Cache] songs.json 갱신 완료".into());
@@ -198,7 +199,7 @@ fn refresh_dlcs_json(path: &Path, settings: &Settings, log: LogFn<'_>) {
     let timeout = varchive.download_timeout_sec;
     match download_asset_bytes(url, Some(Duration::from_secs(timeout))) {
         Ok(bytes) => {
-            if let Err(e) = write_atomic(path, &bytes) {
+            if let Err(e) = replace_file(path, &bytes) {
                 log(format!("[Cache] dlcs.json 저장 실패: {e}"));
             } else {
                 log("[Cache] dlcs.json 갱신 완료".into());
@@ -232,7 +233,7 @@ fn refresh_pattern_meta(path: &Path, varchive_db: &VArchiveDB, log: LogFn<'_>) {
     let Ok(text) = serde_json::to_vec_pretty(&entries) else {
         return;
     };
-    if let Err(e) = write_atomic(path, &text) {
+    if let Err(e) = replace_file(path, &text) {
         log(format!("[Cache] pattern_meta.json 저장 실패: {e}"));
     } else {
         log("[Cache] pattern_meta.json 갱신 완료".into());
@@ -251,7 +252,7 @@ fn refresh_image_index(path: &Path, log: LogFn<'_>) {
         return;
     }
     match download_asset_bytes(&url, Some(Duration::from_secs(60)))
-        .and_then(|b| write_atomic(path, &b))
+        .and_then(|b| Ok(replace_file(path, &b)?))
     {
         Ok(()) => {
             let _ = std::fs::write(version_path(path), &tag);
@@ -259,19 +260,6 @@ fn refresh_image_index(path: &Path, log: LogFn<'_>) {
         }
         Err(e) => log(format!("[ImageDBUpdater] 다운로드 실패: {e}")),
     }
-}
-
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    if path.exists() {
-        std::fs::remove_file(path)?;
-    }
-    std::fs::rename(tmp, path)?;
-    Ok(())
 }
 
 fn is_stale(path: &Path, ttl: Duration) -> bool {

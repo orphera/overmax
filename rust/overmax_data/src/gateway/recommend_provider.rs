@@ -3,13 +3,13 @@
 //! Implements `overmax-recommend/1` protocol client using `GatewayHttpClient`.
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
 
 use crate::gateway::error::{GatewayError, GatewayResult};
 use crate::gateway::http_client::{GatewayHttpClient, FAST_TIMEOUT};
+use crate::replace_file::replace_file;
 use crate::service::recommend::{RecommendContext, VaryDim};
 use serde::{Deserialize, Serialize};
 
@@ -158,11 +158,7 @@ impl RecommendProviderGateway {
 
         let body = response.text()?;
 
-        if let Some(parent) = save_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-
-        fs::write(save_path, body)?;
+        replace_file(save_path, body.as_bytes())?;
 
         Ok(())
     }

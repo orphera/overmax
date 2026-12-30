@@ -1,6 +1,7 @@
 pub mod community;
 pub mod config;
 pub mod gateway;
+mod replace_file;
 pub mod service;
 pub mod store;
 

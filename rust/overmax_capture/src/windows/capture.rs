@@ -59,10 +59,6 @@ impl AdaptiveCaptureEngine {
         self.preferred_engine = preferred;
     }
 
-    pub fn preferred_engine(&self) -> PreferredCaptureEngine {
-        self.preferred_engine
-    }
-
     pub fn set_enable_gpu_atlas(&mut self, enable: bool) {
         self.enable_gpu_atlas = enable;
         if let Some(ref mut dxgi) = self.dxgi_backend {
@@ -82,11 +78,6 @@ impl AdaptiveCaptureEngine {
         if let Some(ref mut dxgi) = self.dxgi_backend {
             dxgi.set_hdr_sdr_white_level(level);
         }
-    }
-
-    #[allow(dead_code)]
-    pub fn enable_gpu_atlas(&self) -> bool {
-        self.enable_gpu_atlas
     }
 
     fn fallback_to_gdi(

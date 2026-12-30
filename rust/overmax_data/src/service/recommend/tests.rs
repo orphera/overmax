@@ -261,6 +261,18 @@ fn test_smart_recommend_false_sorts_by_classic_rate_and_omits_reason() {
 }
 
 #[test]
+fn an_unknown_song_has_no_average() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::store::record_db::RecordDB::new(dir.path().join("record.db"), None);
+    let recommender = CompositeRecommender::new(
+        Arc::new(VArchiveDB::new()),
+        Arc::new(RecordManager::new(Arc::new(db))),
+    );
+    let result = recommender.recommend(1, Mode::B4, Difficulty::SC, 0.0, 6, true);
+    assert_eq!(result.avg_rate, -1.0);
+}
+
+#[test]
 fn test_derive_recommended_level() {
     let now = 100000;
     let profile_15 = SkillProfile {

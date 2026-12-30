@@ -64,7 +64,7 @@ impl LocalFloorRecommender {
     pub fn floor_summary(&self, ctx: &RecommendContext) -> LocalRecommendFooter {
         let current_song = match self.vdb.search_by_id(ctx.song_id) {
             Some(s) => s,
-            None => return LocalRecommendFooter::default(),
+            None => return LocalRecommendFooter::empty(),
         };
 
         let current_pattern =
@@ -72,7 +72,7 @@ impl LocalFloorRecommender {
 
         let p = match current_pattern {
             Some(p) => p,
-            None => return LocalRecommendFooter::default(),
+            None => return LocalRecommendFooter::empty(),
         };
 
         let ref_floor = Self::parse_floor_value(p.floor_name.as_ref());

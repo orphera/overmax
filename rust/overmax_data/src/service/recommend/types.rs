@@ -74,6 +74,7 @@ impl RecommendEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecommendResult {
     pub entries: Vec<RecommendEntry>,
+    /// 기록이 하나도 없으면 -1.
     pub avg_rate: f64,
     pub has_record_count: usize,
     pub total_count: usize,
@@ -147,12 +148,23 @@ pub struct RecommendBundle {
     pub status: SourceStatus,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct LocalRecommendFooter {
     pub avg_rate: f64,
     pub has_record_count: usize,
     pub total_count: usize,
     pub recommended_level: Option<String>,
+}
+
+impl LocalRecommendFooter {
+    pub fn empty() -> Self {
+        Self {
+            avg_rate: -1.0,
+            has_record_count: 0,
+            total_count: 0,
+            recommended_level: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

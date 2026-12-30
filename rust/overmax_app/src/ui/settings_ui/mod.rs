@@ -2,13 +2,7 @@
 
 use crate::ui::dialog_theme::{apply_dialog_style, render_dialog_tabs, DialogTheme};
 use eframe::egui::{self, Frame, Margin, RichText, ViewportClass};
-use overmax_data::{
-    diff_settings, load_merged_settings_from_paths, normalize_settings, save_user_settings_to_path,
-    SettingsPaths,
-};
-
 use serde_json::{json, Map, Value};
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -108,38 +102,6 @@ pub fn render_settings_deferred(
     }
 }
 
-/// Applies normalize + delta save vs `base`, reloads merged into `merged_out` using `SettingsPaths`.
-pub fn save_settings_to_paths(
-    paths: &SettingsPaths,
-    defaults: &Value,
-    base: &Value,
-    draft: &mut Value,
-    merged_out: &mut Value,
-) -> Result<(), String> {
-    normalize_settings(draft);
-    let diff = diff_settings(base, draft);
-    save_user_settings_to_path(&paths.settings_user_json, &diff).map_err(|e| e.to_string())?;
-    *merged_out = load_merged_settings_from_paths(paths, defaults.clone());
-    Ok(())
-}
-
-/// Applies normalize + delta save vs `base`, reloads merged into `merged_out`.
-pub fn save_settings_to_disk(
-    root: &Path,
-    defaults: &Value,
-    base: &Value,
-    draft: &mut Value,
-    merged_out: &mut Value,
-) -> Result<(), String> {
-    save_settings_to_paths(
-        &SettingsPaths::in_dir(root),
-        defaults,
-        base,
-        draft,
-        merged_out,
-    )
-}
-
 pub fn close_if_requested(ctx: &egui::Context, open: &Arc<AtomicBool>) {
     if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
         open.store(false, Ordering::Relaxed);
@@ -198,6 +160,3 @@ fn user_entry_mut<'a>(draft: &'a mut Value, steam_id: &str) -> &'a mut Map<Strin
         .as_object_mut()
         .expect("entry must be verified as a JSON Object")
 }
-
-#[cfg(test)]
-mod tests;

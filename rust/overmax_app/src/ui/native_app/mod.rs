@@ -2,11 +2,9 @@
 
 use overmax_core::{Changed, GameSessionState};
 use overmax_data::{
-    load_base_settings_from_paths, load_merged_settings_from_paths, normalize_settings, AppPaths,
-    PatternSheetMeta, RecommendResult, Recommender, RecordDB, RecordManager, SyncCandidate,
-    VArchiveDB,
+    AppPaths, PatternSheetMeta, RecommendResult, Recommender, RecordDB, RecordManager,
+    SyncCandidate, VArchiveDB,
 };
-use serde_json::Value;
 use std::collections::VecDeque;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -26,7 +24,10 @@ use overmax_data::config::varchive_account::first_steam_from_settings;
 use overmax_detect::DetectionOutput;
 use overmax_engine::detection_worker;
 
+mod settings;
 mod sync;
+
+pub use settings::SharedSettings;
 
 pub fn run_native_app() -> eframe::Result<()> {
     if let Err(error) = platform::init_platform_on_startup() {
@@ -49,7 +50,9 @@ pub fn run_native_app() -> eframe::Result<()> {
     }
     crate::system::log_file::install_panic_hook();
 
+    // 읽다가 생긴 문제가 남도록 로그 파일을 연 뒤에 읽는다.
     let settings = SharedSettings::load(paths.clone());
+    crate::ui::i18n::set_locale_from_settings(&overmax_core::lock_or_recover(&settings.merged));
     let app_settings = settings.get_merged();
     let upd_cfg = AppUpdateConfig::from_settings(&app_settings);
     let ok_notify = updater::notify_previous_update(paths.data_dir()).unwrap_or_else(|e| {
@@ -108,80 +111,6 @@ pub fn run_native_app() -> eframe::Result<()> {
             })
         }),
     )
-}
-
-#[derive(Clone)]
-pub struct SharedSettings {
-    pub defaults: Arc<Value>,
-    pub base: Arc<Mutex<Value>>,
-    pub merged: Arc<Mutex<Value>>,
-    pub draft: Arc<Mutex<Value>>,
-    pub writer: Arc<crate::system::settings_writer::SettingsDebounceWriter>,
-    pub paths: Arc<AppPaths>,
-}
-
-impl SharedSettings {
-    /// 설정을 읽고 언어를 정한다. 읽다가 생긴 문제가 남도록 로그 파일을 연 뒤에 부른다.
-    fn load(paths: Arc<AppPaths>) -> Self {
-        let defaults: Value = serde_json::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../settings.json"
-        )))
-        .unwrap_or_else(|_| Value::Object(serde_json::Map::new()));
-        let files = paths.settings_paths();
-        let base = load_base_settings_from_paths(&files, defaults.clone());
-        let mut merged = load_merged_settings_from_paths(&files, defaults.clone());
-        normalize_settings(&mut merged);
-        crate::ui::i18n::set_locale_from_settings(&merged);
-        Self {
-            defaults: Arc::new(defaults),
-            base: Arc::new(Mutex::new(base)),
-            draft: Arc::new(Mutex::new(merged.clone())),
-            merged: Arc::new(Mutex::new(merged)),
-            writer: Arc::new(crate::system::settings_writer::SettingsDebounceWriter::new()),
-            paths,
-        }
-    }
-
-    pub fn get_merged(&self) -> overmax_data::Settings {
-        let val = match self.merged.lock() {
-            Ok(g) => g.clone(),
-            Err(_) => serde_json::Value::Object(serde_json::Map::new()),
-        };
-        serde_json::from_value(val).unwrap_or_default()
-    }
-
-    pub fn update_sync_filter(&self, filter: &overmax_data::SyncFilterSettings) {
-        let base_g = match self.base.lock() {
-            Ok(g) => g.clone(),
-            Err(e) => e.into_inner().clone(),
-        };
-        let mut draft_g = match self.draft.lock() {
-            Ok(g) => g.clone(),
-            Err(e) => e.into_inner().clone(),
-        };
-
-        if let Ok(filter_val) = serde_json::to_value(filter) {
-            if let Value::Object(ref mut map) = draft_g {
-                map.insert("sync_filter".to_string(), filter_val);
-            }
-            overmax_data::normalize_settings(&mut draft_g);
-            let diff = overmax_data::diff_settings(&base_g, &draft_g);
-
-            if let Ok(mut g) = self.draft.lock() {
-                *g = draft_g.clone();
-            }
-            if let Ok(mut m) = self.merged.lock() {
-                *m = overmax_data::load_merged_settings_from_paths(
-                    &self.paths.settings_paths(),
-                    (*self.defaults).clone(),
-                );
-            }
-
-            self.writer
-                .queue_save(self.paths.settings_user_json(), diff);
-        }
-    }
 }
 
 pub struct SharedUiState {

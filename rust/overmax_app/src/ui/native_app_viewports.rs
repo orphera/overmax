@@ -193,16 +193,13 @@ impl NativeApp {
         }
         let open = self.ui_state.settings_open.clone();
         let draft = self.settings.draft.clone();
-        let paths = self.paths.clone();
-        let defaults = self.settings.defaults.clone();
-        let base = self.settings.base.clone();
-        let merged = self.settings.merged.clone();
+        let settings = self.settings.clone();
 
         let settings_ctx = settings_ui::SettingsUiContext {
             #[cfg(all(target_os = "linux", feature = "portal-capture"))]
             portal: self.portal.clone(),
             root: self.root.clone(),
-            paths: paths.clone(),
+            paths: self.paths.clone(),
             current_steam_id: self
                 .sync_state
                 .steam_id
@@ -269,26 +266,18 @@ impl NativeApp {
                                     .fill(DialogTheme::PRIMARY)
                                     .corner_radius(egui::CornerRadius::same(DialogTheme::R_SM));
                                     if ui.add(save_btn).clicked() {
-                                        let base_g = overmax_core::lock_or_recover(&base).clone();
-                                        let mut merged_g =
-                                            overmax_core::lock_or_recover(&merged).clone();
-                                        let prev_v_id = varchive_v_id(
-                                            &merged_g,
-                                            &settings_ctx.current_steam_id,
-                                        );
-                                        let _ = settings_ui::save_settings_to_paths(
-                                            &paths.settings_paths(),
-                                            defaults.as_ref(),
-                                            &base_g,
-                                            &mut local_draft,
-                                            &mut merged_g,
-                                        );
-
-                                        crate::ui::i18n::set_locale_from_settings(&merged_g);
-                                        let new_v_id = varchive_v_id(
-                                            &merged_g,
-                                            &settings_ctx.current_steam_id,
-                                        );
+                                        let v_id = |settings: &serde_json::Value| {
+                                            varchive_v_id(settings, &settings_ctx.current_steam_id)
+                                        };
+                                        let prev_v_id =
+                                            v_id(&overmax_core::lock_or_recover(&settings.merged));
+                                        if let Err(error) = settings.save(&mut local_draft) {
+                                            send_debug_log(format!(
+                                                "[Settings] save failed: {error}"
+                                            ));
+                                        }
+                                        crate::ui::i18n::set_locale_from_settings(&local_draft);
+                                        let new_v_id = v_id(&local_draft);
 
                                         if !new_v_id.is_empty() && new_v_id != prev_v_id {
                                             let _ = settings_ctx.fetch_tx.send((
@@ -296,9 +285,6 @@ impl NativeApp {
                                                 new_v_id,
                                                 0,
                                             ));
-                                        }
-                                        if let Ok(mut m) = merged.lock() {
-                                            *m = merged_g;
                                         }
                                     }
                                 },
@@ -420,7 +406,9 @@ impl NativeApp {
                             let _ = delete_tx.send(key);
                         },
                         on_filter_change: |new_filter| {
-                            settings.update_sync_filter(&new_filter);
+                            if let Err(error) = settings.set_sync_filter(&new_filter) {
+                                send_debug_log(format!("[Settings] save failed: {error}"));
+                            }
                         },
                     },
                 );

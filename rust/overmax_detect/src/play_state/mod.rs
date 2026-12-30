@@ -173,25 +173,10 @@ impl PlayStateDetector {
                     let direct_rate =
                         rois.and_then_roi(frame, "rate", |img| templates::detect_rate(img));
 
-                    let detected_rate = match (detected_score, direct_rate) {
-                        (Some(score_val), Some(rate_val)) => {
-                            let calc_rate = (score_val as f32 / 10000.0 * 100.0).floor() / 100.0;
-                            if (calc_rate - rate_val).abs() <= 0.02 {
-                                Some(calc_rate)
-                            } else {
-                                debug_println!(
-                                    "    [detect result] score/rate conflict: score_val={} (calc={:.2}%) vs rate={:.2}%. Prioritizing direct rate.",
-                                    score_val, calc_rate, rate_val
-                                );
-                                Some(rate_val)
-                            }
-                        }
-                        (Some(score_val), None) => {
-                            let calc_rate = (score_val as f32 / 10000.0 * 100.0).floor() / 100.0;
-                            (0.0..=100.0).contains(&calc_rate).then_some(calc_rate)
-                        }
-                        (None, Some(rate_val)) => Some(rate_val),
-                        (None, None) => None,
+                    let calc_rate = detected_score.and_then(templates::rate_from_score);
+                    let detected_rate = match (calc_rate, direct_rate) {
+                        (Some(calc), Some(rate)) if (calc - rate).abs() > 0.02 => Some(rate),
+                        _ => calc_rate.or(direct_rate),
                     };
 
                     if let Some(r) = detected_rate {
@@ -223,38 +208,17 @@ impl PlayStateDetector {
                     _ => None,
                 };
 
-                let final_rate = match (detected_score, direct_rate) {
-                    (Some(score_val), Some(rate_val)) => {
-                        let calc_rate = (score_val as f32 / 10000.0 * 100.0).floor() / 100.0;
-                        if (calc_rate - rate_val).abs() <= 0.02 {
-                            Some(calc_rate)
-                        } else {
-                            debug_println!(
-                                "    [detect] score/rate conflict: score_val={} (calc={:.2}%) vs rate={:.2}%. Prioritizing direct rate.",
-                                score_val, calc_rate, rate_val
-                            );
-                            Some(rate_val)
-                        }
-                    }
-                    (Some(score_val), None) => {
-                        let calc_rate = (score_val as f32 / 10000.0 * 100.0).floor() / 100.0;
-                        (MIN_VALID_RATE..=100.0).contains(&calc_rate).then_some(calc_rate)
-                    }
-                    (None, Some(rate_val)) => Some(rate_val),
-                    (None, None) => None,
+                let calc_rate = detected_score.and_then(templates::rate_from_score);
+                let final_rate = match (calc_rate, direct_rate) {
+                    (Some(calc), Some(rate)) if (calc - rate).abs() > 0.02 => Some(rate),
+                    _ => calc_rate.or(direct_rate),
                 };
 
                 if let Some(rate) = final_rate {
                     if is_song_select && (MIN_VALID_RATE..=100.0).contains(&rate) {
-                        debug_println!(
-                            "    [detect] rate detected. rate={:.2}%",
-                            rate
-                        );
+                        debug_println!("    [detect] rate detected. rate={:.2}%", rate);
                         let is_max_combo = detect_max_combo(frame, rois);
-                        return Some(PatternRecord::Played {
-                            rate,
-                            is_max_combo,
-                        });
+                        return Some(PatternRecord::Played { rate, is_max_combo });
                     }
                 }
                 // 선곡 화면은 기록 없는 패턴을 0.00%로 표시한다. 그 표시를 직접 읽었을 때만

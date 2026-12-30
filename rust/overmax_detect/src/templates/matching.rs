@@ -208,6 +208,16 @@ fn match_mask<T: Copy + std::fmt::Display>(
     Some(value)
 }
 
+/// 점수에서 구한 rate (소수 둘째 자리 아래는 버린다). 유효 범위 밖이면 `None`.
+pub(crate) fn rate_from_score(score: u32) -> Option<f32> {
+    rate_from_hundredths(score / 100)
+}
+
+fn rate_from_hundredths(hundredths: u32) -> Option<f32> {
+    let rate = hundredths as f32 / 100.0;
+    (crate::play_state::MIN_VALID_RATE..=100.0).contains(&rate).then_some(rate)
+}
+
 fn parse_rate_text(text: &str) -> Option<f32> {
     let mut cleaned = String::new();
     let mut dot_seen = false;
@@ -219,22 +229,25 @@ fn parse_rate_text(text: &str) -> Option<f32> {
             dot_seen = true;
         }
     }
-    let mut value = cleaned.parse::<f32>().ok()?;
-
-    if !dot_seen && value >= (crate::play_state::MIN_VALID_RATE * 100.0) {
-        value /= 100.0;
-    }
-
-    value = (value * 100.0).floor() / 100.0;
-
-    (crate::play_state::MIN_VALID_RATE..=100.0)
-        .contains(&value)
-        .then_some(value)
+    // 소수 둘째 자리까지를 정수로 읽는다. 소수점을 놓친 "9943"은 99.43이다.
+    let hundredths = match cleaned.split_once('.') {
+        Some((whole, fraction)) => {
+            let digits = fraction.chars().chain("00".chars()).take(2);
+            format!("{whole}{}", digits.collect::<String>()).parse().ok()?
+        }
+        None => match cleaned.parse().ok()? {
+            whole if whole <= 100 => whole * 100,
+            hundredths => hundredths,
+        },
+    };
+    rate_from_hundredths(hundredths)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{classify_rate_text, parse_rate_text, RateReading};
+    use super::{
+        classify_rate_text, parse_rate_text, rate_from_hundredths, rate_from_score, RateReading,
+    };
 
     #[test]
     fn classifies_zero_rate_separately_from_unreadable() {
@@ -254,9 +267,24 @@ mod tests {
         assert_eq!(parse_rate_text("101.0"), None);
         assert_eq!(parse_rate_text("9412%"), Some(94.12));
         assert_eq!(parse_rate_text("10000"), Some(100.0));
+        assert_eq!(parse_rate_text("100"), Some(100.0));
+        assert_eq!(parse_rate_text("99.4"), Some(99.4));
         assert_eq!(parse_rate_text("99.289%"), Some(99.28));
         assert_eq!(parse_rate_text("99.281"), Some(99.28));
         assert_eq!(parse_rate_text("99.280"), Some(99.28));
+    }
+
+    /// f32로 나누고 버리면 80.02가 80.01이 되는 값이 있다.
+    #[test]
+    fn every_rate_text_keeps_its_last_digit() {
+        for hundredths in 8000..=10000u32 {
+            let text = format!("{}.{:02}%", hundredths / 100, hundredths % 100);
+            let rate = parse_rate_text(&text).unwrap();
+            assert_eq!(format!("{rate:.2}%"), text);
+            assert_eq!(rate_from_score(hundredths * 100), Some(rate));
+            assert_eq!(rate_from_score(hundredths * 100 + 99), rate_from_hundredths(hundredths));
+        }
+        assert_eq!(rate_from_score(799_999), None);
     }
 
     #[test]

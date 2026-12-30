@@ -350,6 +350,33 @@ fn load_varchive_records_skips_stored_unparsable_song_id() {
     );
 }
 
+#[test]
+fn an_unreadable_varchive_record_is_skipped_alone() {
+    let steam = "76561198000000001";
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = RecordDB::new(dir.path().join("record.db"), Some(steam));
+    assert!(db.initialize());
+    let good = serde_json::json!({"title": 1, "pattern": "SC", "score": 99.0, "maxCombo": 1, "rating": 150.0});
+    let bad = [
+        serde_json::json!({"pattern": "SC", "score": 99.0}),
+        serde_json::json!({"title": 2, "score": 99.0}),
+        serde_json::json!({"title": 3, "pattern": "SC", "score": null, "maxCombo": null}),
+        serde_json::json!("text"),
+    ];
+    let mut records = bad.to_vec();
+    records.push(good);
+    let merge = |records: &[serde_json::Value]| {
+        let data = serde_json::json!({ "records": records });
+        db.merge_varchive_fetched_records(steam, Mode::B4, &data, true)
+            .unwrap();
+        db.load_varchive_records(steam)
+    };
+    let expected = HashMap::from([((1, Mode::B4, Difficulty::SC), (99.0, true))]);
+    assert_eq!(merge(&records), expected);
+    // 읽을 수 있는 기록이 하나도 없으면 있던 것을 지우지 않는다.
+    assert_eq!(merge(&bad[..2]), expected);
+}
+
 /// 비어 있지 않은 갱신은 기존 목록을 대체해야 한다(기존 동작 유지).
 #[test]
 fn varchive_non_empty_merge_replaces_previous_entries() {

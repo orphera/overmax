@@ -1,7 +1,10 @@
 use super::{
-    detect_button_mode, paint_song_select_rate_zero, PlayStateDetector, RateInputChecksums,
+    detect_button_mode, paint_song_select_rate_zero, read_rate, PlayStateDetector,
+    RateInputChecksums,
 };
 use crate::roi::RoiManager;
+use crate::templates::digit::{FontTemplate, DIGIT_TEMPLATES_RATE, DIGIT_TEMPLATES_SCORE};
+use crate::templates::RateReading;
 use overmax_core::{PatternRecord, SceneType};
 use overmax_cv::Bgr;
 use overmax_frame::CapturedFrame;
@@ -101,6 +104,42 @@ fn blank_frame() -> CapturedFrame {
         height: 1080,
         bgra: vec![0; 1920 * 1080 * 4],
     }
+}
+
+/// 결과창(1080p)의 ROI에 숫자 템플릿을 그린다. 이전에 그린 것은 지운다.
+fn paint_text(
+    frame: &mut CapturedFrame,
+    rois: &RoiManager,
+    roi: &str,
+    text: &str,
+    templates: &[FontTemplate],
+) {
+    let roi = rois.get_roi(roi).unwrap();
+    paint_rect(frame, roi.x1, roi.y1, roi.x2, roi.y2, Bgr::new(0, 0, 0));
+    let scale = (roi.y2 - roi.y1) / 32;
+    let mut left = roi.x1 + 4;
+    for ch in text.chars() {
+        let glyph = templates.iter().find(|t| t.char_val == ch).unwrap();
+        for (i, _) in glyph.mask.iter().enumerate().filter(|(_, &ink)| ink == 1) {
+            let (x, y) = ((i % glyph.width) as i32, (i / glyph.width) as i32);
+            let (x, y) = (left + x * scale, roi.y1 + y * scale);
+            paint_rect(frame, x, y, x + scale, y + scale, Bgr::new(255, 255, 255));
+        }
+        left += (glyph.width as i32 + 1) * scale;
+    }
+    assert!(left <= roi.x2, "{text} does not fit");
+}
+
+#[test]
+fn the_rate_text_is_read_only_when_the_score_is_not() {
+    let mut frame = blank_frame();
+    let mut rois = RoiManager::new(1920, 1080);
+    rois.set_scene(SceneType::ResultFreestyle);
+    paint_text(&mut frame, &rois, "rate", "93.98%", DIGIT_TEMPLATES_RATE);
+    assert_eq!(read_rate(&frame, &rois), RateReading::Valid(93.98));
+
+    paint_text(&mut frame, &rois, "score", "989812", DIGIT_TEMPLATES_SCORE);
+    assert_eq!(read_rate(&frame, &rois), RateReading::Valid(98.98));
 }
 
 fn paint_rect(frame: &mut CapturedFrame, x1: i32, y1: i32, x2: i32, y2: i32, bgr: Bgr) {

@@ -154,29 +154,18 @@ impl PlayStateDetector {
         &mut self,
         frame: &CapturedFrame,
         rois: &RoiManager,
-        scene: overmax_core::SceneType,
         is_result: bool,
         now: f64,
     ) -> Option<PatternRecord> {
         let checksums = Self::rate_input_checksums(frame, rois);
-        let is_song_select = matches!(
-            scene,
-            overmax_core::SceneType::Freestyle | overmax_core::SceneType::OpenMatch
-        );
-
         if is_result {
             if now - self.rate_cache.last_detect_ts >= RATE_DETECTION_INTERVAL_SEC {
                 let inputs_changed = checksums.is_none() || checksums != self.rate_cache.checksums;
 
                 if inputs_changed {
-                    let detected_score = rois.and_then_roi(frame, "score", templates::detect_score);
-                    let direct_rate =
-                        rois.and_then_roi(frame, "rate", |img| templates::detect_rate(img));
-
-                    let calc_rate = detected_score.and_then(templates::rate_from_score);
-                    let detected_rate = match (calc_rate, direct_rate) {
-                        (Some(calc), Some(rate)) if (calc - rate).abs() > 0.02 => Some(rate),
-                        _ => calc_rate.or(direct_rate),
+                    let detected_rate = match read_rate(frame, rois) {
+                        templates::RateReading::Valid(rate) => Some(rate),
+                        _ => None,
                     };
 
                     if let Some(r) = detected_rate {
@@ -198,35 +187,15 @@ impl PlayStateDetector {
             // 반환 None = 읽기 실패. 캐시에 남지 않아 다음 주기에 다시 판독하며,
             // 호출부는 이 프레임을 안정화 이력에서 제외한다 (기록 삭제 이벤트 방지).
             self.rate_cache.get_or_detect(checksums, now, || {
-                let detected_score = rois.and_then_roi(frame, "score", templates::detect_score);
-                let rate_reading = rois
-                    .get_roi("rate")
-                    .and_then(|roi| roi.and_then(frame, |img| Some(templates::read_rate(img))))
-                    .unwrap_or(templates::RateReading::Unreadable);
-                let direct_rate = match rate_reading {
-                    templates::RateReading::Valid(value) => Some(value),
-                    _ => None,
-                };
-
-                let calc_rate = detected_score.and_then(templates::rate_from_score);
-                let final_rate = match (calc_rate, direct_rate) {
-                    (Some(calc), Some(rate)) if (calc - rate).abs() > 0.02 => Some(rate),
-                    _ => calc_rate.or(direct_rate),
-                };
-
-                if let Some(rate) = final_rate {
-                    if is_song_select && (MIN_VALID_RATE..=100.0).contains(&rate) {
-                        debug_println!("    [detect] rate detected. rate={:.2}%", rate);
-                        let is_max_combo = detect_max_combo(frame, rois);
-                        return Some(PatternRecord::Played { rate, is_max_combo });
-                    }
-                }
-                // 선곡 화면은 기록 없는 패턴을 0.00%로 표시한다. 그 표시를 직접 읽었을 때만
-                // 미플레이로 확정하고, 그 외(읽기 실패·80% 미만 등)는 판단을 보류한다.
-                if !is_song_select || rate_reading == templates::RateReading::Zero {
-                    Some(PatternRecord::Unplayed)
-                } else {
-                    None
+                match read_rate(frame, rois) {
+                    templates::RateReading::Valid(rate) => Some(PatternRecord::Played {
+                        rate,
+                        is_max_combo: detect_max_combo(frame, rois),
+                    }),
+                    // 선곡 화면은 기록 없는 패턴을 0.00%로 표시한다. 그 표시를 직접 읽었을 때만
+                    // 미플레이로 확정하고, 그 외(읽기 실패·80% 미만 등)는 판단을 보류한다.
+                    templates::RateReading::Zero => Some(PatternRecord::Unplayed),
+                    templates::RateReading::Unreadable => None,
                 }
             })
         }
@@ -401,7 +370,7 @@ impl PlayStateDetector {
         );
 
         // 1-2. 점수 / Rate / MAX COMBO 판독
-        let record = self.process_rate_detection(frame, rois, scene, is_result, now);
+        let record = self.process_rate_detection(frame, rois, is_result, now);
         self.rate_unread = record.is_none();
         let record = record.unwrap_or(PatternRecord::Unplayed);
         let rate = record.rate();
@@ -522,6 +491,19 @@ impl PlayStateDetector {
             .all(|item| item.as_ref() == Some(first))
             .then_some(first)
     }
+}
+
+/// 점수에서 rate를 구하고, 점수를 읽지 못했을 때만 rate 표시를 읽는다.
+/// 점수는 글자가 크고 흐린 글자에 강한 매처로 읽어서 rate보다 덜 틀린다.
+fn read_rate(frame: &CapturedFrame, rois: &RoiManager) -> templates::RateReading {
+    if let Some(rate) = rois
+        .and_then_roi(frame, "score", templates::detect_score)
+        .and_then(templates::rate_from_score)
+    {
+        return templates::RateReading::Valid(rate);
+    }
+    rois.and_then_roi(frame, "rate", |img| Some(templates::read_rate(img)))
+        .unwrap_or(templates::RateReading::Unreadable)
 }
 
 pub fn detect_button_mode_from_roi(

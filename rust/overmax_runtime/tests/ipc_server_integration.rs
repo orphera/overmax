@@ -339,6 +339,21 @@ fn rpc_answers_queries_and_forwards_commands() {
 }
 
 #[test]
+fn waits_for_a_request_that_arrives_in_pieces() {
+    let server = Server::start(30192);
+    let request = post("application/json", r#"{"id":1,"method":"list_methods"}"#);
+    let (head, body) = request.split_at(request.find("\r\n\r\n").unwrap() + 4);
+    let mut stream = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
+    for part in ["", head, body] {
+        stream.write_all(part.as_bytes()).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(answer.contains("200 OK"), "{answer}");
+}
+
+#[test]
 fn requests_from_web_pages_are_refused() {
     let server = Server::start(30193);
     let evil = "GET /events HTTP/1.1\r\nHost: attacker.example.com\r\n\r\n";

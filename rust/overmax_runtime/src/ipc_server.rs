@@ -20,7 +20,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const PROTOCOL_ID: &str = "overmax-ipc/1";
 const MAX_RPC_BODY: usize = 64 * 1024;
-const POLL: Duration = Duration::from_millis(250);
+/// How often to look for a new connection, and for changed settings while the server is off.
+const POLL_OPEN: Duration = Duration::from_millis(50);
+const POLL_CLOSED: Duration = Duration::from_millis(250);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Public Handles & Types
@@ -240,8 +242,13 @@ impl Server {
                         .name("ipc-request".into())
                         .spawn(move || server.serve(stream));
                 }
+                continue;
             }
-            std::thread::sleep(POLL);
+            std::thread::sleep(if listener.is_some() {
+                POLL_OPEN
+            } else {
+                POLL_CLOSED
+            });
         }
         self.clients.close_all();
         self.announce(None);

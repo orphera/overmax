@@ -6,6 +6,9 @@ use std::net::{TcpListener, TcpStream};
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
+/// How long a client may keep us waiting.
+const TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Opens `preferred`, or else the first free port of `band`.
 pub fn bind(preferred: u16, band: RangeInclusive<u16>) -> Option<(TcpListener, u16)> {
     std::iter::once(preferred).chain(band).find_map(|port| {
@@ -26,8 +29,11 @@ pub struct Request<'a> {
 
 impl<'a> Request<'a> {
     pub fn read(stream: &'a TcpStream) -> std::io::Result<Self> {
+        // On Windows an accepted socket does not wait either when its listener does not.
+        stream.set_nonblocking(false)?;
         stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        stream.set_read_timeout(Some(TIMEOUT))?;
+        stream.set_write_timeout(Some(TIMEOUT))?;
         let mut reader = BufReader::new(stream);
 
         let mut line = String::new();

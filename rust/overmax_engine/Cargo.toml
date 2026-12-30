@@ -19,36 +19,16 @@ overmax-frame = { path = "../overmax_frame" }
 overmax-detect = { path = "../overmax_detect" }
 overmax-capture = { path = "../overmax_capture" }
 overmax-data = { path = "../overmax_data" }
-overmax_cv = { path = "../overmax_cv" }
 serde_json = "1"
-image = { version = "0.25.10", default-features = false, features = ["png", "ico", "jpeg"] }
 
 [features]
 default = []
 telemetry = ["overmax-detect/telemetry", "overmax-capture/telemetry"]
 portal-capture = ["overmax-capture/portal-capture"]
 
-
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = [
-    "Graphics_Capture",
-    "Win32_Graphics_Direct3D",
-    "Win32_Graphics_Direct3D11",
-    "Win32_Graphics_Dxgi",
-    "Win32_System_WinRT_Graphics_Capture",
-    "Win32_Graphics_Gdi",
-    "Win32_Graphics_Dxgi_Common",
-    "Win32_Devices_Display",
-] }
-windows-future = "0.3.2"
-windows-sys = { version = "0.61.2", features = [
-    "Win32_Foundation",
-    "Win32_Graphics_Gdi",
-    "Win32_System_Threading",
-    "Win32_System_LibraryLoader",
-    "Win32_UI_Shell",
-    "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_WindowsAndMessaging",
-    "Win32_Graphics",
-    "Win32_System_Diagnostics_ToolHelp",
-] }
+windows = { version = "0.62.2", features = ["Win32_System_WinRT"] }
+
+[dev-dependencies]
+overmax_cv = { path = "../overmax_cv" }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }

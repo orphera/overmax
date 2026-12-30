@@ -3044,8 +3044,6 @@ dependencies = [
  "overmax_cv",
  "serde_json",
  "windows",
- "windows-future",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

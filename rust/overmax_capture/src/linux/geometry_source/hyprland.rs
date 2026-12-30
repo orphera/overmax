@@ -83,9 +83,10 @@ fn run_connection(
     refresh_geometry(command_socket, title, sink, generation, on_change)?;
     let mut last_refresh = Instant::now();
 
-    let mut line = String::new();
+    // Bytes, not text: another window's title may hold invalid UTF-8.
+    let mut line = Vec::new();
     loop {
-        let refresh = match std::io::BufRead::read_line(&mut event_stream, &mut line) {
+        let refresh = match std::io::BufRead::read_until(&mut event_stream, b'\n', &mut line) {
             Ok(0) => return Err("event socket closed".to_string()),
             Ok(_) => {
                 let relevant = relevant_event(&line);
@@ -151,9 +152,10 @@ fn command_reply(socket_path: &PathBuf, command: &[u8]) -> Result<serde_json::Va
     serde_json::from_slice(&response).map_err(|error| format!("invalid command JSON: {error}"))
 }
 
-fn relevant_event(line: &str) -> bool {
+fn relevant_event(line: &[u8]) -> bool {
+    let name = line.split(|byte| *byte == b'>').next();
     matches!(
-        line.split_once(">>").map(|(name, _)| name),
+        name.and_then(|name| std::str::from_utf8(name).ok()),
         Some(
             "activewindow"
                 | "activewindowv2"
@@ -303,12 +305,13 @@ mod tests {
 
     #[test]
     fn ignores_unrelated_events() {
-        assert!(relevant_event("movewindowv2>>0x123,4,workspace"));
-        assert!(relevant_event("closewindow>>0x123"));
-        assert!(relevant_event("monitoradded>>DP-2"));
-        assert!(relevant_event("monitoraddedv2>>2,DP-2,Generic monitor"));
-        assert!(relevant_event("monitorremoved>>DP-2"));
-        assert!(relevant_event("monitorremovedv2>>2,DP-2,Generic monitor"));
-        assert!(!relevant_event("mouseaxis>>vertical"));
+        assert!(relevant_event(b"movewindowv2>>0x123,4,workspace"));
+        assert!(relevant_event(b"closewindow>>0x123"));
+        assert!(relevant_event(b"monitoradded>>DP-2"));
+        assert!(relevant_event(b"monitoraddedv2>>2,DP-2,Generic monitor"));
+        assert!(relevant_event(b"monitorremoved>>DP-2"));
+        assert!(relevant_event(b"monitorremovedv2>>2,DP-2,Generic monitor"));
+        assert!(!relevant_event(b"mouseaxis>>vertical"));
+        assert!(relevant_event(b"windowtitle>>\xff\n"));
     }
 }

@@ -314,30 +314,7 @@ fn category_matches_dlc(category: &str, dlc_code: &str, dlcs: &[Dlc]) -> bool {
         }
     }
 
-    match cat.as_str() {
-        "respect/v" | "respect" => dlc == "rv" || dlc == "r",
-        "emotional.s" | "emotionals." => dlc == "es",
-        "vextension1" | "vextension" => dlc == "ve",
-        "trilogy" => dlc == "tr",
-        "blacksquare" => dlc == "bs",
-        "clazziquai" => dlc == "ce",
-        "technika3" => dlc == "t3",
-        "technika2" => dlc == "t2",
-        "technika1" | "technika" => dlc == "t1",
-        "portable3" | "pli3" => dlc == "pli3" || dlc == "p3",
-        "portable2" | "pli" | "pli(상)" | "pli(下)" => dlc == "pli2" || dlc == "p2",
-        "portable1" | "pli1" => dlc == "pli1" || dlc == "p1",
-        "vextension2" => dlc == "ve2",
-        "vextension3" => dlc == "ve3",
-        "ez2on" => dlc == "ez2",
-        "vextension4" => dlc == "ve4",
-        "vextension5" => dlc == "ve5",
-        "vliberty" => dlc == "vl",
-        "vliberty2" => dlc == "vl2",
-        "vliberty3" => dlc == "vl3",
-        "vliberty4" => dlc == "vl4",
-        _ => false,
-    }
+    false
 }
 
 fn deserialize_string_id<'de, D>(deserializer: D) -> Result<String, D::Error>

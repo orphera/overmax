@@ -56,8 +56,8 @@ overmax_tools      개발 도구 (DJMAX 판독기·ROI로 스크린샷 크롭, �
 | `overmax_detect` | `detect_static_scene`, `check_open_match_badge`, `detect_freestyle_result_colorbar_match`, `detect_button_mode`, `detect_difficulty`, `detect_max_combo`, `MIN_VALID_RATE`, `templates::*` | 단일 프레임 판독 함수 (도구·테스트용) |
 | `overmax_detect` | `RuntimeTelemetry`, `PipelineStatsCollector`, `PipelineTelemetrySnapshot`, `DetectionDeliveryTelemetry`, `TimingAggregator`, `format_duration_us`, `current_timestamp_str` | 감지·전달 텔레메트리 |
 | `overmax_capture` | `CaptureEngine`, `CaptureErrorAction`, `AdaptiveCaptureEngine`, `PreferredCaptureEngine` (Windows), `hdr_pipeline` (Windows) | 화면 캡처 엔진 |
-| `overmax_capture` | `WindowTracker`, `FocusState`, `PresentationObservation`, `SharedPresentationObservation`, `restore_foreground_by_title`, `encode_wide`·`find_hwnd_by_title` (Windows), `FocusObservation`·`FocusSource` (Linux) | 게임 창 추적 |
-| `overmax_capture` (Linux) | `GameGeometrySource`, `NoGeometrySource`, `select_geometry_source`, `spawn_game_geometry_source`, `SharedGameGeometry`, `GameGeometry`, `GeometryChangedCallback` | 컴포지터 좌표의 게임 창 위치 소스 (§3.2) |
+| `overmax_capture` | `WindowTracker`, `FocusState`, `PresentationObservation`, `SharedPresentationObservation`, `restore_foreground_by_title`, `encode_wide`·`find_hwnd_by_title` (Windows) | 게임 창 추적 |
+| `overmax_capture` (Linux) | `spawn_game_geometry_source`, `SharedGameGeometry`, `GameGeometry` | 컴포지터 좌표의 게임 창 위치 소스 (§3.2) |
 | `overmax_capture` (Linux, `portal-capture`) | `PortalCapture`, `PortalStatus`, `PortalConnection`, `PortalControl`, `ConnectionStatus`, `Confirmation`, `ResetScope` | XDG Desktop Portal 캡처 |
 | `overmax_engine` | `detection_worker` (모듈), `DetectionPipeline` (= `overmax_detect::DetectionPipeline<ImageIndexJacket>`), `ImageIndexJacket` | 캡처+감지를 묶는 워커, data 이미지 인덱스 기반 자켓 인덱스 |
 
@@ -83,19 +83,19 @@ pub trait RuntimeObserver: Send {
 ### 3.2 `GameGeometrySource` (Linux)
 
 ```rust
-pub trait GameGeometrySource: Send {
-    fn name(&self) -> &'static str;
-    fn start(self: Box<Self>, title: &str, sink: SharedGameGeometry) -> Result<(), String>;
+trait GameGeometrySource {
+    fn wait_for_change(&mut self) -> Result<bool, String>;
+    fn game_geometry(&mut self, title: &str) -> Result<Option<GameGeometry>, String>;
 }
 ```
 
 - 계약 전문은 [위치 소스 문서 §3](../plans/2026-10-28-linux-window-geometry-sources.md#3-gamegeometrysource-계약). 요약:
-  1. 창은 제목(또는 app_id)으로 찾는다. X11 창 ID에 의존하지 않는다.
-  2. `start`는 자기 스레드를 띄우고 즉시 반환한다. IPC 이벤트를 구독해 `sink`에 쓴다 (폴링 지양).
+  1. 창은 제목 하나로 찾는다. 창 추적과 오버레이도 같은 기준을 쓴다. X11 창 ID에 의존하지 않는다.
+  2. 구현은 연결 하나다. `wait_for_change`는 이벤트 하나를 최대 1초 기다리고, `game_geometry`는 지금 위치를 묻는다. 스레드, 다시 묻기(이벤트마다, 그리고 1초마다), 재연결, 알림은 공통 코드(`follow`, `spawn_source`)가 맡는다. 소켓 읽기는 `geometry_source/ipc.rs`를 쓴다.
   3. `GameGeometry`의 `rect`는 컴포지터 **전역 논리 좌표**, `output`은 `wl_output` 이름이다.
-  4. 추적 상실·복수 매칭·보이지 않는 workspace·IPC 끊김이면 `sink`를 `None`으로 비운다 (fail-closed).
-- 등록: `select_geometry_source()`에 환경 변수 감지로 분기를 추가한다. 감지되지 않으면 `NoGeometrySource`를 유지한다.
-- 오버레이는 창 모드이고 `output`이 현재 대상 출력과 같을 때만 값을 쓴다. 위치 갱신 시 오버레이를 깨우는 경로는 TASKS 12.3에서 추가 예정이다.
+  4. 추적 상실·복수 매칭·보이지 않는 workspace·IPC 끊김이면 `None`을 돌려준다. 연결이 끊기면 오류를 돌려주고, 공통 코드가 값을 비운다 (fail-closed).
+- 등록: `geometry_source.rs`의 `Compositor`와 `detect()`에 환경 변수를 추가하고, `spawn_game_geometry_source()`에서 연결한다. 감지되지 않으면 아무것도 시작하지 않는다. 트레이트는 크레이트 안에서만 쓴다.
+- 오버레이는 창 모드이고 `output`이 현재 대상 출력과 같을 때만 값을 쓴다. 위치가 바뀌면 오버레이를 깨운다.
 
 ### 3.3 `JacketIndex`
 
@@ -177,7 +177,7 @@ overmax-groundtruth = { git = "https://github.com/orphera/overmax", package = "o
 |:---|:---|:---|:---|:---|
 | `overmax_cv` | 이미지 해시(aHash/dHash/pHash), HOG, 그리드 히스토그램, 이진화, 비트마스크 문자 템플릿 매칭 | 전체 (순수 Rust, 외부 의존 없음) | 없음 | ✅ 그대로 사용 가능 |
 | `overmax-frame` | BGRA 프레임 버퍼, ROI 사각형·크롭 뷰, 썸네일 변화 감지, 픽셀 체크섬, 창 기하 타입 | 전체 | 없음 (DJMAX 슬롯 표는 `overmax-detect`에 있음) | ✅ 그대로 사용 가능 |
-| `overmax-capture` | 게임 창 추적 + 저부하 화면 캡처 (Windows: DXGI/WGC/GDI 적응형, HDR→SDR 복원 / Linux: XComposite·MIT-SHM, XDG Portal) | Windows, Linux | 없음 (GPU 아틀라스 모드는 호출자가 `set_atlas_layout`으로 넘긴 범용 `AtlasLayout`대로 복사) | ✅ 그대로 사용 가능 |
+| `overmax-capture` | 게임 창 추적 + 저부하 화면 캡처 (Windows: DXGI/GDI 적응형, HDR→SDR 복원. HDR은 프로세스가 모니터별 DPI 인식 v2일 때만 / Linux: XComposite·MIT-SHM, XDG Portal) | Windows, Linux | 없음 (GPU 아틀라스 모드는 호출자가 `set_atlas_layout`으로 넘긴 범용 `AtlasLayout`대로 복사) | ✅ 그대로 사용 가능 |
 | `overmax-groundtruth` | 판독 도구 검증용 정답 라벨: JSONL 형식(이미지는 SHA-256으로 연결), `value`/`zero`/`absent`/`illegible` 판독 상태, 비교 규칙. 예제 `measure_luma`는 회색조 방식별 글자 분리를 측정 | 전체 | 없음 (프레임 라벨의 씬·모드·난이도는 문자열) | ✅ 그대로 사용 가능 |
 | `overmax-core` | 게임 상태·기록 도메인 타입 | 전체 | 전부 | ❌ 앱 전용 (`publish = false`) |
 | `overmax-detect` | DJMAX 화면 판독 파이프라인 | 전체 | 전부 | ❌ 앱 전용 |

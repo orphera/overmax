@@ -1,5 +1,5 @@
 use super::AdaptiveCaptureEngine;
-use super::{calculate_layout, connection_failure, pixel_format_supported, CaptureFailure};
+use super::{calculate_layout, failure, pixel_format_supported, CaptureFailure};
 use crate::capture_engine::{CaptureEngine, CaptureErrorAction};
 use crate::window_tracker::{WindowRect, WindowSnapshot};
 use overmax_frame::CapturedFrame;
@@ -46,13 +46,51 @@ fn accepts_only_native_bgra_truecolor() {
 #[test]
 fn reconnects_transport_errors_but_stops_on_capability_errors() {
     assert!(matches!(
-        connection_failure("test", ConnectionError::UnknownError),
+        failure("test", ConnectionError::UnknownError),
         CaptureFailure::Reconnect(_)
     ));
     assert!(matches!(
-        connection_failure("test", ConnectionError::UnsupportedExtension),
+        failure("test", ConnectionError::UnsupportedExtension),
         CaptureFailure::Permanent(_)
     ));
+}
+
+#[test]
+fn reports_the_last_failure_and_what_to_do_about_it() {
+    let mut engine = AdaptiveCaptureEngine {
+        conn: None,
+        binding: None,
+        failure: None,
+    };
+    let mut frame = CapturedFrame::default();
+    for (failure, action, keeps_target) in [
+        (
+            CaptureFailure::Transient("first".to_string()),
+            CaptureErrorAction::Retry,
+            true,
+        ),
+        (
+            CaptureFailure::Reconnect("second".to_string()),
+            CaptureErrorAction::Reconnect,
+            false,
+        ),
+        (
+            CaptureFailure::Permanent("third".to_string()),
+            CaptureErrorAction::Stop,
+            false,
+        ),
+    ] {
+        let reason = failure.reason().to_string();
+        assert_eq!(engine.record(Err(failure)), Err(reason.clone()));
+        assert_eq!(engine.error_action(), action);
+        assert_eq!(engine.set_target(None).is_ok(), keeps_target);
+        assert_eq!(
+            engine.capture_bgra_inplace(rect(1, 1), &mut frame),
+            Err(reason)
+        );
+    }
+    assert_eq!(engine.record(Ok(())), Ok(()));
+    assert_eq!(engine.error_action(), CaptureErrorAction::Retry);
 }
 
 #[test]

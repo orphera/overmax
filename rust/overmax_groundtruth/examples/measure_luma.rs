@@ -68,14 +68,12 @@ fn segment_count(bgra: &[u8], w: usize, h: usize, method: Luma) -> usize {
             [v, v, v, 255]
         })
         .collect();
-    let Ok((binary, _, _)) =
-        overmax_cv::binarize_by_global_contrast(&gray, w, h, overmax_cv::LumaMethod::Average, 255)
+    let Ok(bin) =
+        overmax_cv::binarize_by_global_contrast(&gray, w, h, overmax_cv::LumaMethod::Average)
     else {
         return 0;
     };
-    overmax_cv::segment_characters(&binary, w, h)
-        .map(|s| s.len())
-        .unwrap_or(0)
+    overmax_cv::segment_characters(&bin.binary, w, h).len()
 }
 
 /// 채도(max - min)가 이 값 이상인 픽셀을 "채도 높은 픽셀"로 센다.

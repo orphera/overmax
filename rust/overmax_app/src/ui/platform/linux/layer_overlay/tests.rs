@@ -192,7 +192,6 @@ fn publish_skips_equal_display_state_and_tracks_atomic_values() {
         target_epoch: 1,
         focus: FocusState::Focused,
         fullscreen: Some(true),
-        generation: 1,
         committed_at: Instant::now(),
     });
     native.state.scene = SceneType::Freestyle;
@@ -291,7 +290,6 @@ fn publish_skips_equal_display_state_and_tracks_atomic_values() {
                 width: 1280,
                 height: 720,
             },
-            generation: 1,
         },
         "DP-1",
         WindowRect {
@@ -324,7 +322,6 @@ fn publish_skips_equal_display_state_and_tracks_atomic_values() {
                     width: 1280,
                     height: 720,
                 },
-                generation: 1,
             },
             "DP-1",
             WindowRect {

@@ -2988,7 +2988,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "windows",
- "windows-future",
  "windows-sys 0.61.2",
  "x11rb",
  "zbus",
@@ -2999,7 +2998,6 @@ name = "overmax-core"
 version = "0.4.3"
 dependencies = [
  "serde",
- "serde_json",
 ]
 
 [[package]]

@@ -90,7 +90,7 @@ pub struct LinuxOverlaySnapshot {
     pub window_snapshot: Option<WindowSnapshot>,
     /// Confirmed Portal target presentation; contains no fabricated X11 geometry.
     pub portal_presentation: Option<PresentationObservation>,
-    /// 컴포지터 좌표의 게임 창 위치 (`GameGeometrySource`). 창 모드 스냅 기준으로만 쓴다.
+    /// 컴포지터 좌표의 게임 창 위치 (`GameGeometry`). 창 모드 스냅 기준으로만 쓴다.
     pub game_geometry: Option<GameGeometry>,
     pub capture_fatal: Option<String>,
     /// IPC `set_overlay_visibility` 로 강제된 표시 상태. `None` 이면 강제 없음.

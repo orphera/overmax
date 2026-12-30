@@ -245,14 +245,6 @@ impl GameSessionState {
             is_fullscreen: false,
         }
     }
-
-    pub fn is_valid(&self) -> bool {
-        self.context.is_some() && self.is_stable
-    }
-
-    pub fn should_store_rate(&self) -> bool {
-        self.context.as_ref().is_some_and(|ctx| ctx.rate > 0.0)
-    }
 }
 
 impl Default for GameSessionState {
@@ -296,58 +288,28 @@ mod tests {
     use super::{Difficulty, GameSessionState, Mode, PlayContext, SceneType};
 
     #[test]
-    fn song_id_zero_is_valid_when_state_is_stable() {
-        let state = GameSessionState {
+    fn display_shows_rate_and_max_combo_only_when_present() {
+        let mut state = GameSessionState::detecting();
+        assert_eq!(state.to_string(), "[DETECTING] None | None | None");
+
+        state = GameSessionState {
             scene: SceneType::Freestyle,
             context: Some(PlayContext {
-                song_id: 0,
-                mode: Mode::B4,
-                diff: Difficulty::MX,
+                song_id: 42,
+                mode: Mode::B6,
+                diff: Difficulty::SC,
                 rate: 0.0,
-                is_max_combo: false,
+                is_max_combo: true,
             }),
             is_stable: true,
             is_fullscreen: false,
         };
-
-        assert!(state.is_valid());
-    }
-
-    #[test]
-    fn unstable_state_is_not_valid() {
-        let state = GameSessionState {
-            scene: SceneType::Freestyle,
-            context: Some(PlayContext {
-                song_id: 1,
-                mode: Mode::B4,
-                diff: Difficulty::MX,
-                rate: 99.1,
-                is_max_combo: false,
-            }),
-            is_stable: false,
-            is_fullscreen: false,
-        };
-
-        assert!(!state.is_valid());
-    }
-
-    #[test]
-    fn rate_none_and_zero_are_not_stored() {
-        let mut state = GameSessionState::detecting();
-        assert!(!state.should_store_rate());
-
-        state.context = Some(PlayContext {
-            song_id: 1,
-            mode: Mode::B4,
-            diff: Difficulty::MX,
-            rate: 0.0,
-            is_max_combo: false,
-        });
-        assert!(!state.should_store_rate());
+        assert_eq!(state.to_string(), "[STABLE] 42 | 6B | SC (MAX COMBO)");
 
         if let Some(ctx) = state.context.as_mut() {
-            ctx.rate = 1.0;
+            ctx.rate = 99.12;
+            ctx.is_max_combo = false;
         }
-        assert!(state.should_store_rate());
+        assert_eq!(state.to_string(), "[STABLE] 42 | 6B | SC | 99.12%");
     }
 }

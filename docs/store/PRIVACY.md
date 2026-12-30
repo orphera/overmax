@@ -1,4 +1,4 @@
-﻿# Overmax Privacy Policy
+# Overmax Privacy Policy
 
 Last updated: September 2026
 
@@ -10,7 +10,7 @@ Overmax ("we", "our", or "the application") is an open-source companion utility 
 
 ### A. Local-First Processing
 - **No Personal Data Collection**: Overmax does **not** collect, store, transmit, or sell any personally identifiable information (PII).
-- **Screen Capture Data**: Screen capture frames captured via Windows Graphics Capture are processed entirely in your computer's volatile memory (RAM). Raw screen capture images are **never** transmitted over the network or saved to disk (except temporary diagnostic frames explicitly initiated by the user for failure debugging).
+- **Screen Capture Data**: Screen capture frames captured via standard Windows screen capture APIs (DXGI Desktop Duplication and GDI) are processed entirely in your computer's volatile memory (RAM). Raw screen capture images are **never** transmitted over the network or saved to disk (except temporary diagnostic frames explicitly initiated by the user for failure debugging).
 - **Local Game Records**: Song play records, scores, and accuracy rates recognized from your screen are stored exclusively on your local computer (`%LOCALAPPDATA%\Overmax\cache\record.db` or the portable application directory).
 
 ### B. Optional Third-Party Services

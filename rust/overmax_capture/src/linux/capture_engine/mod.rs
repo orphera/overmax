@@ -4,7 +4,8 @@ use memmap2::{MmapMut, MmapOptions};
 use overmax_frame::CapturedFrame;
 use std::fs::File;
 use x11rb::connection::Connection;
-use x11rb::errors::{ConnectionError, ReplyError, ReplyOrIdError};
+use x11rb::cookie::VoidCookie;
+use x11rb::errors::{ConnectionError, ReplyOrIdError};
 use x11rb::protocol::composite::{ConnectionExt as _, Redirect};
 use x11rb::protocol::shm::ConnectionExt as _;
 use x11rb::protocol::xproto::{
@@ -17,17 +18,18 @@ use x11rb::rust_connection::RustConnection;
 const SHM_PROBE_SIZE: usize = 4096;
 const PAGE_SIZE: usize = 4096;
 
+/// Starts even when the X server cannot be used; the first `set_target` then says why.
 pub struct AdaptiveCaptureEngine {
+    /// `None` after a failure that a retry on this connection cannot fix. Closing the
+    /// connection frees everything the server held for it.
     conn: Option<RustConnection>,
     binding: Option<TargetBinding>,
-    fatal: Option<String>,
-    transient: Option<String>,
-    reconnect: bool,
+    /// Why the last call failed.
+    failure: Option<CaptureFailure>,
 }
 
 struct TargetBinding {
     window: Window,
-    redirected: bool,
     generation: Option<CaptureGeneration>,
 }
 
@@ -64,73 +66,54 @@ enum CaptureFailure {
     Permanent(String),
 }
 
+impl CaptureFailure {
+    fn reason(&self) -> &str {
+        match self {
+            Self::Transient(reason) | Self::Reconnect(reason) | Self::Permanent(reason) => reason,
+        }
+    }
+}
+
 impl AdaptiveCaptureEngine {
     pub fn new() -> Result<Self, String> {
-        let (conn, fatal) = match initialize() {
+        let (conn, failure) = match initialize() {
             Ok(conn) => (Some(conn), None),
-            Err(error) => (None, Some(error)),
+            Err(error) => (None, Some(CaptureFailure::Permanent(error))),
         };
         Ok(Self {
             conn,
             binding: None,
-            fatal,
-            transient: None,
-            reconnect: false,
+            failure,
         })
     }
 
-    fn latch(&mut self, message: String) -> String {
-        if let (Some(conn), Some(binding)) = (self.conn.as_ref(), self.binding.take()) {
-            release_binding_best_effort(conn, binding);
+    fn record(&mut self, result: Result<(), CaptureFailure>) -> Result<(), String> {
+        self.failure = result.err();
+        match &self.failure {
+            None => Ok(()),
+            Some(CaptureFailure::Transient(reason)) => Err(reason.clone()),
+            Some(CaptureFailure::Reconnect(reason) | CaptureFailure::Permanent(reason)) => {
+                self.binding = None;
+                self.conn = None;
+                Err(reason.clone())
+            }
         }
-        self.transient = None;
-        self.reconnect = false;
-        self.fatal = Some(message.clone());
-        message
-    }
-
-    fn reconnect(&mut self, message: String) -> String {
-        self.binding = None;
-        self.transient = None;
-        self.reconnect = true;
-        message
     }
 }
 
 impl CaptureEngine for AdaptiveCaptureEngine {
+    /// A target that cannot be captured yet is not an error; `capture_bgra_inplace` says why.
     fn set_target(&mut self, target: Option<WindowSnapshot>) -> Result<(), String> {
-        if let Some(error) = self.fatal.clone() {
-            return Err(error);
+        if let Some(conn) = &self.conn {
+            let result = snapshot_window(target)
+                .map_err(CaptureFailure::Permanent)
+                .and_then(|requested| apply_target(conn, &mut self.binding, requested));
+            let _ = self.record(result);
         }
-        let requested = match snapshot_window(target) {
-            Ok(window) => window,
-            Err(error) => return Err(self.latch(error)),
-        };
-        let result = apply_target(
-            self.conn.as_ref().expect("initialized X11 connection"),
-            &mut self.binding,
-            requested,
-        );
-        match result {
-            Ok(transient) => {
-                self.transient = transient;
-                self.reconnect = false;
-                Ok(())
-            }
-            Err(CaptureFailure::Transient(error)) => {
-                self.transient = Some(error);
-                self.reconnect = false;
-                Ok(())
-            }
-            Err(CaptureFailure::Reconnect(error)) => Err(self.reconnect(error)),
-            Err(CaptureFailure::Permanent(error)) => Err(self.latch(error)),
+        match &self.failure {
+            None | Some(CaptureFailure::Transient(_)) => Ok(()),
+            Some(failure) => Err(failure.reason().to_string()),
         }
-    }
-
-    fn capture_bgra(&mut self, rect: WindowRect) -> Result<CapturedFrame, String> {
-        let mut frame = CapturedFrame::default();
-        self.capture_bgra_inplace(rect, &mut frame)?;
-        Ok(frame)
     }
 
     fn capture_bgra_inplace(
@@ -138,46 +121,21 @@ impl CaptureEngine for AdaptiveCaptureEngine {
         _rect: WindowRect,
         out_frame: &mut CapturedFrame,
     ) -> Result<(), String> {
-        if let Some(error) = self.fatal.clone() {
-            return Err(error);
-        }
-        let result = capture_frame(
-            self.conn.as_ref().expect("initialized X11 connection"),
-            &mut self.binding,
-            out_frame,
-        );
-        match result {
-            Ok(()) => {
-                self.transient = None;
-                self.reconnect = false;
-                Ok(())
+        match (&self.conn, &mut self.binding, &self.failure) {
+            (Some(conn), binding @ Some(_), _) => {
+                let result = capture_frame(conn, binding, out_frame);
+                self.record(result)
             }
-            Err(CaptureFailure::Transient(error)) => {
-                let error = self.transient.clone().unwrap_or(error);
-                self.transient = Some(error.clone());
-                self.reconnect = false;
-                Err(error)
-            }
-            Err(CaptureFailure::Reconnect(error)) => Err(self.reconnect(error)),
-            Err(CaptureFailure::Permanent(error)) => Err(self.latch(error)),
+            (_, _, Some(failure)) => Err(failure.reason().to_string()),
+            _ => Err("capture target is not bound".to_string()),
         }
     }
 
     fn error_action(&self) -> CaptureErrorAction {
-        if self.fatal.is_some() {
-            CaptureErrorAction::Stop
-        } else if self.reconnect {
-            CaptureErrorAction::Reconnect
-        } else {
-            CaptureErrorAction::Retry
-        }
-    }
-}
-
-impl Drop for AdaptiveCaptureEngine {
-    fn drop(&mut self) {
-        if let (Some(conn), Some(binding)) = (self.conn.as_ref(), self.binding.take()) {
-            release_binding_best_effort(conn, binding);
+        match &self.failure {
+            Some(CaptureFailure::Permanent(_)) => CaptureErrorAction::Stop,
+            Some(CaptureFailure::Reconnect(_)) => CaptureErrorAction::Reconnect,
+            Some(CaptureFailure::Transient(_)) | None => CaptureErrorAction::Retry,
         }
     }
 }
@@ -206,36 +164,35 @@ fn initialize() -> Result<RustConnection, String> {
             shm.major_version, shm.minor_version
         ));
     }
-    probe_shm_segment(&conn)?;
+    let (probe, _) =
+        create_segment(&conn, SHM_PROBE_SIZE).map_err(|failure| failure.reason().to_string())?;
+    release(&conn, conn.shm_detach(probe));
     Ok(conn)
 }
 
-fn probe_shm_segment(conn: &RustConnection) -> Result<(), String> {
+/// Shared memory both this process and the X server can write to.
+fn create_segment(conn: &RustConnection, size: usize) -> Result<(u32, MmapMut), CaptureFailure> {
     let shmseg = conn
         .generate_id()
-        .map_err(|error| format!("MIT-SHM probe ID failed: {error}"))?;
+        .map_err(|error| failure("allocate MIT-SHM segment ID", error))?;
+    let request_size = u32::try_from(size).map_err(|_| {
+        CaptureFailure::Permanent(format!("capture buffer too large: {size} bytes"))
+    })?;
     let reply = conn
-        .shm_create_segment(shmseg, SHM_PROBE_SIZE as u32, false)
-        .map_err(|error| format!("MIT-SHM CreateSegment probe failed: {error}"))?
+        .shm_create_segment(shmseg, request_size, false)
+        .map_err(|error| failure("create MIT-SHM segment", error))?
         .reply()
-        .map_err(|error| format!("MIT-SHM CreateSegment probe failed: {error}"))?;
+        .map_err(|error| failure("create MIT-SHM segment", error))?;
     let file = File::from(reply.shm_fd);
-    let map_result = unsafe { MmapOptions::new().len(SHM_PROBE_SIZE).map_mut(&file) };
-    let mut map = match map_result {
-        Ok(map) => map,
+    match unsafe { MmapOptions::new().len(size).map_mut(&file) } {
+        Ok(map) => Ok((shmseg, map)),
         Err(error) => {
-            if let Ok(cookie) = conn.shm_detach(shmseg) {
-                let _ = cookie.check();
-            }
-            return Err(format!("MIT-SHM mmap probe failed: {error}"));
+            release(conn, conn.shm_detach(shmseg));
+            Err(CaptureFailure::Permanent(format!(
+                "map MIT-SHM segment: {error}"
+            )))
         }
-    };
-    map[0] = 0;
-    conn.shm_detach(shmseg)
-        .map_err(|error| format!("MIT-SHM detach probe failed: {error}"))?
-        .check()
-        .map_err(|error| format!("MIT-SHM detach probe failed: {error}"))?;
-    Ok(())
+    }
 }
 
 fn snapshot_window(target: Option<WindowSnapshot>) -> Result<Option<Window>, String> {
@@ -255,67 +212,40 @@ fn apply_target(
     conn: &RustConnection,
     binding: &mut Option<TargetBinding>,
     requested: Option<Window>,
-) -> Result<Option<String>, CaptureFailure> {
+) -> Result<(), CaptureFailure> {
     poll_lifecycle_events(conn, binding)?;
-    if binding.as_ref().map(|bound| bound.window) == requested {
-        let Some(bound) = binding.as_mut() else {
-            return Ok(None);
-        };
-        return match ensure_generation(conn, bound) {
-            Ok(()) => Ok(None),
-            Err(CaptureFailure::Transient(error)) => Ok(Some(error)),
-            Err(error) => Err(error),
-        };
-    }
-    if let Some(bound) = binding.take() {
-        release_binding_checked(conn, bound)?;
-    }
-    let Some(window) = requested else {
-        return Ok(None);
-    };
-    match create_binding(conn, window) {
-        Ok((bound, transient)) => {
-            *binding = Some(bound);
-            Ok(transient)
+    if binding.as_ref().map(|bound| bound.window) != requested {
+        if let Some(bound) = binding.take() {
+            release_binding(conn, bound);
         }
-        Err(CaptureFailure::Transient(error)) => Ok(Some(error)),
-        Err(error) => Err(error),
+        if let Some(window) = requested {
+            *binding = Some(create_binding(conn, window)?);
+        }
+    }
+    match binding {
+        Some(bound) => ensure_generation(conn, bound),
+        None => Ok(()),
     }
 }
 
-fn create_binding(
-    conn: &RustConnection,
-    window: Window,
-) -> Result<(TargetBinding, Option<String>), CaptureFailure> {
-    let info = query_window_info(conn, window)?;
+fn create_binding(conn: &RustConnection, window: Window) -> Result<TargetBinding, CaptureFailure> {
+    // Leave a window alone until it can be captured.
+    query_window_info(conn, window)?;
     conn.change_window_attributes(
         window,
         &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
     )
-    .map_err(|error| connection_failure("select StructureNotify", error))?
+    .map_err(|error| failure("select StructureNotify", error))?
     .check()
-    .map_err(|error| reply_failure("select StructureNotify", error))?;
+    .map_err(|error| failure("select StructureNotify", error))?;
     conn.composite_redirect_window(window, Redirect::AUTOMATIC)
-        .map_err(|error| connection_failure("redirect window", error))?
+        .map_err(|error| failure("redirect window", error))?
         .check()
-        .map_err(|error| reply_failure("redirect window", error))?;
-
-    let mut binding = TargetBinding {
+        .map_err(|error| failure("redirect window", error))?;
+    Ok(TargetBinding {
         window,
-        redirected: true,
         generation: None,
-    };
-    match create_generation(conn, info) {
-        Ok(generation) => {
-            binding.generation = Some(generation);
-            Ok((binding, None))
-        }
-        Err(CaptureFailure::Transient(error)) => Ok((binding, Some(error))),
-        Err(error) => {
-            let cleanup = release_binding_checked(conn, binding);
-            Err(prefer_cleanup_error(error, cleanup))
-        }
-    }
+    })
 }
 
 fn ensure_generation(
@@ -333,9 +263,9 @@ fn ensure_generation(
 fn query_window_info(conn: &RustConnection, window: Window) -> Result<WindowInfo, CaptureFailure> {
     let attrs = conn
         .get_window_attributes(window)
-        .map_err(|error| connection_failure("get window attributes", error))?
+        .map_err(|error| failure("get window attributes", error))?
         .reply()
-        .map_err(|error| reply_failure("get window attributes", error))?;
+        .map_err(|error| failure("get window attributes", error))?;
     if attrs.map_state != MapState::VIEWABLE {
         return Err(CaptureFailure::Transient(
             "capture target is not viewable".to_string(),
@@ -343,9 +273,9 @@ fn query_window_info(conn: &RustConnection, window: Window) -> Result<WindowInfo
     }
     let geometry = conn
         .get_geometry(window)
-        .map_err(|error| connection_failure("get window geometry", error))?
+        .map_err(|error| failure("get window geometry", error))?
         .reply()
-        .map_err(|error| reply_failure("get window geometry", error))?;
+        .map_err(|error| failure("get window geometry", error))?;
     if geometry.border_width != 0 {
         return Err(CaptureFailure::Transient(format!(
             "capture target border width is {}",
@@ -371,26 +301,7 @@ fn create_generation(
     info: WindowInfo,
 ) -> Result<CaptureGeneration, CaptureFailure> {
     let layout = pixel_layout(conn, info)?;
-    let shmseg = conn
-        .generate_id()
-        .map_err(|error| id_failure("allocate MIT-SHM segment ID", error))?;
-    let size = u32::try_from(layout.size).map_err(|_| {
-        CaptureFailure::Permanent(format!("capture buffer too large: {} bytes", layout.size))
-    })?;
-    let reply = conn
-        .shm_create_segment(shmseg, size, false)
-        .map_err(|error| connection_failure("create MIT-SHM segment", error))?
-        .reply()
-        .map_err(|error| reply_failure("create MIT-SHM segment", error))?;
-    let file = File::from(reply.shm_fd);
-    let map = match unsafe { MmapOptions::new().len(layout.size).map_mut(&file) } {
-        Ok(map) => map,
-        Err(error) => {
-            let cleanup = release_shm_checked(conn, shmseg);
-            let failure = CaptureFailure::Permanent(format!("map MIT-SHM segment: {error}"));
-            return Err(prefer_cleanup_error(failure, cleanup));
-        }
-    };
+    let (shmseg, map) = create_segment(conn, layout.size)?;
     let mut generation = CaptureGeneration {
         shmseg,
         map,
@@ -401,8 +312,8 @@ fn create_generation(
         frame_len: layout.frame_len,
     };
     if let Err(error) = warmup(conn, info.window, &mut generation) {
-        let cleanup = release_generation_checked(conn, generation);
-        return Err(prefer_cleanup_error(error, cleanup));
+        release(conn, conn.shm_detach(shmseg));
+        return Err(error);
     }
     Ok(generation)
 }
@@ -410,19 +321,12 @@ fn create_generation(
 fn create_named_pixmap(conn: &RustConnection, window: Window) -> Result<u32, CaptureFailure> {
     let pixmap = conn
         .generate_id()
-        .map_err(|error| id_failure("allocate named pixmap ID", error))?;
-    let result = conn
-        .composite_name_window_pixmap(window, pixmap)
-        .map_err(|error| connection_failure("name window pixmap", error))?
+        .map_err(|error| failure("allocate named pixmap ID", error))?;
+    conn.composite_name_window_pixmap(window, pixmap)
+        .map_err(|error| failure("name window pixmap", error))?
         .check()
-        .map_err(|error| reply_failure("name window pixmap", error));
-    match result {
-        Ok(()) => Ok(pixmap),
-        Err(error) => {
-            let cleanup = free_pixmap_checked(conn, pixmap);
-            Err(prefer_cleanup_error(error, cleanup))
-        }
-    }
+        .map_err(|error| failure("name window pixmap", error))?;
+    Ok(pixmap)
 }
 
 fn pixel_layout(conn: &RustConnection, info: WindowInfo) -> Result<PixelLayout, CaptureFailure> {
@@ -561,11 +465,8 @@ fn capture_frame(
         out_frame,
     );
     if let Err(error) = result {
-        let cleanup = match bound.generation.take() {
-            Some(generation) => release_generation_checked(conn, generation),
-            None => Ok(()),
-        };
-        return Err(prefer_cleanup_error(error, cleanup));
+        release_generation(conn, bound);
+        return Err(error);
     }
     Ok(())
 }
@@ -612,11 +513,8 @@ fn capture_raw(
 ) -> Result<(), CaptureFailure> {
     let pixmap = create_named_pixmap(conn, window)?;
     let result = shm_capture(conn, pixmap, generation);
-    let cleanup = free_pixmap_checked(conn, pixmap);
-    match result {
-        Ok(()) => cleanup,
-        Err(error) => Err(prefer_cleanup_error(error, cleanup)),
-    }
+    release(conn, conn.free_pixmap(pixmap));
+    result
 }
 
 fn shm_capture(
@@ -636,9 +534,9 @@ fn shm_capture(
             generation.shmseg,
             0,
         )
-        .map_err(|error| connection_failure("MIT-SHM GetImage", error))?
+        .map_err(|error| failure("MIT-SHM GetImage", error))?
         .reply()
-        .map_err(|error| reply_failure("MIT-SHM GetImage", error))?;
+        .map_err(|error| failure("MIT-SHM GetImage", error))?;
     if reply.depth != generation.depth
         || usize::try_from(reply.size).ok() != Some(generation.map.len())
     {
@@ -655,174 +553,84 @@ fn shm_capture(
     Ok(())
 }
 
-fn free_pixmap_checked(conn: &RustConnection, pixmap: u32) -> Result<(), CaptureFailure> {
-    conn.free_pixmap(pixmap)
-        .map_err(|error| connection_failure("free named pixmap", error))
-        .and_then(|cookie| cleanup_reply("free named pixmap", cookie.check()))
-}
-
 fn poll_lifecycle_events(
     conn: &RustConnection,
     binding: &mut Option<TargetBinding>,
 ) -> Result<(), CaptureFailure> {
     while let Some(event) = conn
         .poll_for_event()
-        .map_err(|error| connection_failure("poll X11 events", error))?
+        .map_err(|error| failure("poll X11 events", error))?
     {
-        let Some(window) = binding.as_ref().map(|bound| bound.window) else {
+        let Some(bound) = binding.as_mut() else {
             continue;
         };
         // unmap/remap은 세대 무효화가 필요 없다: pixmap은 매 캡처마다 새로 잡고,
         // unmapped 동안의 naming 실패는 transient로 흡수된다. SHM 세대는 크기가
         // 바뀔 때(ConfigureNotify)만 재구성한다.
-        let action = match event {
-            Event::ConfigureNotify(event)
-                if event.window == window
-                    && binding
-                        .as_ref()
-                        .and_then(|bound| bound.generation.as_ref())
-                        .is_some_and(|generation| {
-                            (event.width, event.height) != (generation.width, generation.height)
-                        }) =>
-            {
-                LifecycleAction::Invalidate
-            }
-            Event::DestroyNotify(event) if event.window == window => LifecycleAction::Destroy,
-            _ => LifecycleAction::None,
-        };
-        match action {
-            LifecycleAction::None => {}
-            LifecycleAction::Invalidate => {
-                if let Some(generation) = binding.as_mut().and_then(|bound| bound.generation.take())
-                {
-                    release_generation_checked(conn, generation)?;
+        match event {
+            Event::ConfigureNotify(event) if event.window == bound.window => {
+                if bound.generation.as_ref().is_some_and(|generation| {
+                    (event.width, event.height) != (generation.width, generation.height)
+                }) {
+                    release_generation(conn, bound);
                 }
             }
-            LifecycleAction::Destroy => {
-                if let Some(mut bound) = binding.take() {
-                    bound.redirected = false;
-                    if let Some(generation) = bound.generation.take() {
-                        release_generation_checked(conn, generation)?;
-                    }
+            Event::DestroyNotify(event) if event.window == bound.window => {
+                if let Some(bound) = binding.take() {
+                    release_binding(conn, bound);
                 }
             }
+            _ => {}
         }
     }
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum LifecycleAction {
-    None,
-    Invalidate,
-    Destroy,
-}
-
-fn release_binding_checked(
-    conn: &RustConnection,
-    mut binding: TargetBinding,
-) -> Result<(), CaptureFailure> {
-    let mut failure = None;
-    if let Some(generation) = binding.generation.take() {
-        remember_failure(&mut failure, release_generation_checked(conn, generation));
-    }
-    if binding.redirected {
-        let result = conn
-            .composite_unredirect_window(binding.window, Redirect::AUTOMATIC)
-            .map_err(|error| connection_failure("unredirect window", error))
-            .and_then(|cookie| cleanup_reply("unredirect window", cookie.check()));
-        remember_failure(&mut failure, result);
-    }
-    remember_failure(
-        &mut failure,
-        conn.flush()
-            .map_err(|error| connection_failure("flush X11 cleanup", error)),
+fn release_binding(conn: &RustConnection, mut binding: TargetBinding) {
+    release_generation(conn, &mut binding);
+    release(
+        conn,
+        conn.composite_unredirect_window(binding.window, Redirect::AUTOMATIC),
     );
-    failure.map_or(Ok(()), Err)
 }
 
-fn release_generation_checked(
-    conn: &RustConnection,
-    generation: CaptureGeneration,
-) -> Result<(), CaptureFailure> {
-    release_shm_checked(conn, generation.shmseg)
-}
-
-fn release_shm_checked(conn: &RustConnection, shmseg: u32) -> Result<(), CaptureFailure> {
-    conn.shm_detach(shmseg)
-        .map_err(|error| connection_failure("detach MIT-SHM segment", error))
-        .and_then(|cookie| cleanup_reply("detach MIT-SHM segment", cookie.check()))
-}
-
-fn release_binding_best_effort(conn: &RustConnection, mut binding: TargetBinding) {
+fn release_generation(conn: &RustConnection, binding: &mut TargetBinding) {
     if let Some(generation) = binding.generation.take() {
-        let _ = conn.shm_detach(generation.shmseg);
+        release(conn, conn.shm_detach(generation.shmseg));
     }
-    if binding.redirected {
-        let _ = conn.composite_unredirect_window(binding.window, Redirect::AUTOMATIC);
+}
+
+/// Sends a request that frees something on the server. The result does not matter: what is
+/// already gone needs no cleanup, and a lost connection shows up at the next request.
+fn release(
+    conn: &RustConnection,
+    request: Result<VoidCookie<'_, RustConnection>, ConnectionError>,
+) {
+    if let Ok(cookie) = request {
+        cookie.ignore_error();
     }
     let _ = conn.flush();
 }
 
-fn remember_failure(first: &mut Option<CaptureFailure>, result: Result<(), CaptureFailure>) {
-    if first.is_none() {
-        if let Err(error) = result {
-            *first = Some(error);
-        }
-    }
-}
-
-fn prefer_cleanup_error(
-    original: CaptureFailure,
-    cleanup: Result<(), CaptureFailure>,
-) -> CaptureFailure {
-    cleanup.err().unwrap_or(original)
-}
-
-fn connection_failure(context: &str, error: ConnectionError) -> CaptureFailure {
-    let message = format!("{context}: {error}");
+/// Only a broken transport is worth a new connection. Errors about the window or its pixmap
+/// pass when the window changes; everything else will fail again.
+fn failure(context: &str, error: impl Into<ReplyOrIdError>) -> CaptureFailure {
+    let error = error.into();
+    let reason = format!("{context}: {error}");
     match error {
-        ConnectionError::IoError(_) | ConnectionError::UnknownError => {
-            CaptureFailure::Reconnect(message)
+        ReplyOrIdError::ConnectionError(
+            ConnectionError::IoError(_) | ConnectionError::UnknownError,
+        ) => CaptureFailure::Reconnect(reason),
+        ReplyOrIdError::X11Error(error)
+            if matches!(
+                error.error_kind,
+                ErrorKind::Window | ErrorKind::Drawable | ErrorKind::Pixmap | ErrorKind::Match
+            ) =>
+        {
+            CaptureFailure::Transient(reason)
         }
-        _ => CaptureFailure::Permanent(message),
+        _ => CaptureFailure::Permanent(reason),
     }
-}
-
-fn id_failure(context: &str, error: ReplyOrIdError) -> CaptureFailure {
-    match error {
-        ReplyOrIdError::ConnectionError(error) => connection_failure(context, error),
-        ReplyOrIdError::X11Error(error) if transient_error_kind(error.error_kind) => {
-            CaptureFailure::Transient(format!("{context}: {error:?}"))
-        }
-        error => CaptureFailure::Permanent(format!("{context}: {error}")),
-    }
-}
-
-fn reply_failure(context: &str, error: ReplyError) -> CaptureFailure {
-    match error {
-        ReplyError::ConnectionError(error) => connection_failure(context, error),
-        ReplyError::X11Error(error) if transient_error_kind(error.error_kind) => {
-            CaptureFailure::Transient(format!("{context}: {error:?}"))
-        }
-        error => CaptureFailure::Permanent(format!("{context}: {error}")),
-    }
-}
-
-fn cleanup_reply(context: &str, result: Result<(), ReplyError>) -> Result<(), CaptureFailure> {
-    match result {
-        Ok(()) => Ok(()),
-        Err(ReplyError::X11Error(error)) if transient_error_kind(error.error_kind) => Ok(()),
-        Err(ReplyError::ConnectionError(error)) => Err(connection_failure(context, error)),
-        Err(error) => Err(CaptureFailure::Permanent(format!("{context}: {error}"))),
-    }
-}
-
-fn transient_error_kind(kind: ErrorKind) -> bool {
-    matches!(
-        kind,
-        ErrorKind::Window | ErrorKind::Drawable | ErrorKind::Pixmap | ErrorKind::Match
-    )
 }
 
 #[cfg(test)]

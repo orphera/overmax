@@ -136,7 +136,10 @@ impl JacketMatcher {
         let Some(c_hist) = &self.centroid_hist else {
             return true;
         };
-        let q_grid_hist = overmax_cv::compute_grid_histogram(data, width, height, channels);
+        let Ok(q_grid_hist) = overmax_cv::compute_grid_histogram(data, width, height, channels)
+        else {
+            return false;
+        };
         let c_diff: u32 = q_grid_hist
             .iter()
             .zip(c_hist.iter())
@@ -175,7 +178,7 @@ impl JacketMatcher {
             overmax_cv::compute_image_hashes(data, width, height, channels).ok()?;
 
         // 2. 4x4 분할 RGB 그리드 히스토그램 추출 (BGRA 직접 입력, grayscale 변환 불필요)
-        let q_grid_hist = overmax_cv::compute_grid_histogram(data, width, height, channels);
+        let q_grid_hist = overmax_cv::compute_grid_histogram(data, width, height, channels).ok()?;
 
         let total = self.total_calls.fetch_add(1, Ordering::Relaxed) + 1;
 
@@ -331,10 +334,10 @@ mod tests {
         };
         let matcher = JacketMatcher::new(entries, config);
 
-        // 8x8 그레이스케일 이미지 모킹 (전부 0)
-        let query_data = vec![0u8; 64];
+        // 8x8 BGRA 이미지 모킹 (전부 0)
+        let query_data = vec![0u8; 8 * 8 * 4];
 
-        let matched = matcher.match_jacket(&query_data, 8, 8, 1).unwrap();
+        let matched = matcher.match_jacket(&query_data, 8, 8, 4).unwrap();
         assert_eq!(matched.image_id, "song-a");
         assert!(matched.similarity >= 0.9);
     }

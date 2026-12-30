@@ -19,7 +19,7 @@
 //! use overmax_frame::{crop_roi, CapturedFrame, RawRoiRect, RoiRect};
 //!
 //! let frame = CapturedFrame { width: 4, height: 4, bgra: vec![200; 4 * 4 * 4] };
-//! let roi = RoiRect::from_raw(RawRoiRect { x: 1, y: 1, width: 2, height: 2 });
+//! let roi = RoiRect::from(RawRoiRect { x: 1, y: 1, width: 2, height: 2 });
 //! let view = crop_roi(&frame, roi).unwrap();
 //! assert_eq!(view.region_mean_bgr().b, 200);
 //! ```

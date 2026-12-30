@@ -1,172 +1,99 @@
-use super::{publish_geometry, GameGeometrySource, ResolvedGeometry, SharedGameGeometry};
+use super::ipc::MessageStream;
+use super::{GameGeometry, GameGeometrySource};
 use crate::window_tracker::WindowRect;
 use serde_json::Value;
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 6] = b"i3-ipc";
+/// Magic, payload length and message type.
+const HEADER_BYTES: usize = 14;
 const GET_TREE: u32 = 4;
 const SUBSCRIBE: u32 = 2;
 const WINDOW_EVENT: u32 = 0x8000_0003;
 const OUTPUT_EVENT: u32 = 0x8000_0001;
-const MAX_MESSAGE_BYTES: u32 = 16 * 1024 * 1024;
-const SOCKET_TIMEOUT: Duration = Duration::from_secs(3);
-const RECONNECT_DELAY: Duration = Duration::from_secs(3);
+
+pub(super) struct Sway {
+    socket: PathBuf,
+    events: MessageStream,
+}
+
+impl Sway {
+    pub(super) fn connect(socket: &Path) -> Result<Self, String> {
+        let mut events = MessageStream::connect(socket, message_len)?;
+        let reply = request(&mut events, SUBSCRIBE, br#"["window","output"]"#)?;
+        if reply.get("success").and_then(Value::as_bool) != Some(true) {
+            return Err("Sway did not accept the event subscription".to_string());
+        }
+        Ok(Self {
+            socket: socket.to_path_buf(),
+            events,
+        })
+    }
+}
+
+impl GameGeometrySource for Sway {
+    fn wait_for_change(&mut self) -> Result<bool, String> {
+        let event = self.events.next_event()?;
+        Ok(event.is_none_or(|event| is_geometry_event(message_type(&event))))
+    }
+
+    fn game_geometry(&mut self, title: &str) -> Result<Option<GameGeometry>, String> {
+        let mut commands = MessageStream::connect(&self.socket, message_len)?;
+        let tree = request(&mut commands, GET_TREE, b"")?;
+        Ok(parse_tree(title, &tree))
+    }
+}
 
 fn is_geometry_event(message_type: u32) -> bool {
     matches!(message_type, WINDOW_EVENT | OUTPUT_EVENT)
 }
 
-pub(super) struct SwayGeometrySource {
-    socket: PathBuf,
+fn request(stream: &mut MessageStream, kind: u32, payload: &[u8]) -> Result<Value, String> {
+    let mut message = MAGIC.to_vec();
+    message.extend((payload.len() as u32).to_le_bytes());
+    message.extend(kind.to_le_bytes());
+    message.extend(payload);
+    let reply = stream.request(&message)?;
+    if message_type(&reply) != kind {
+        return Err(format!("unexpected Sway reply {}", message_type(&reply)));
+    }
+    serde_json::from_slice(&reply[HEADER_BYTES..])
+        .map_err(|error| format!("invalid Sway reply: {error}"))
 }
 
-impl SwayGeometrySource {
-    pub(super) fn new(socket: PathBuf) -> Self {
-        Self { socket }
-    }
-}
-
-impl GameGeometrySource for SwayGeometrySource {
-    fn name(&self) -> &'static str {
-        "sway"
-    }
-
-    fn start(
-        self: Box<Self>,
-        title: &str,
-        sink: SharedGameGeometry,
-        on_change: super::GeometryChangedCallback,
-    ) -> Result<(), String> {
-        let title = title.to_string();
-        let socket = self.socket;
-        std::thread::Builder::new()
-            .name("overmax-sway-geometry".to_string())
-            .spawn(move || {
-                let mut generation = 0;
-                loop {
-                    if let Err(error) =
-                        run_connection(&socket, &title, &sink, &mut generation, &on_change)
-                    {
-                        eprintln!("[GeometrySource:Sway] {error}");
-                        publish_geometry(&sink, None, &mut generation, &on_change);
-                        std::thread::sleep(RECONNECT_DELAY);
-                    }
-                }
-            })
-            .map_err(|error| format!("start Sway geometry source: {error}"))?;
-        Ok(())
-    }
-}
-
-fn run_connection(
-    socket: &PathBuf,
-    title: &str,
-    sink: &SharedGameGeometry,
-    generation: &mut u64,
-    on_change: &Arc<dyn Fn() + Send + Sync>,
-) -> Result<(), String> {
-    let mut events = UnixStream::connect(socket)
-        .map_err(|error| format!("connect event socket {}: {error}", socket.display()))?;
-    write_message(&mut events, SUBSCRIBE, br#"["window","output"]"#)?;
-    let (reply_type, reply) = read_message(&mut events)?;
-    if reply_type != SUBSCRIBE
-        || serde_json::from_slice::<Value>(&reply)
-            .ok()
-            .and_then(|value| value.get("success").and_then(Value::as_bool))
-            != Some(true)
-    {
-        return Err("Sway did not accept the window event subscription".to_string());
-    }
-
-    refresh_geometry(socket, title, sink, generation, on_change)?;
-    loop {
-        let (message_type, _) = read_message(&mut events)?;
-        if is_geometry_event(message_type) {
-            refresh_geometry(socket, title, sink, generation, on_change)?;
-        }
-    }
-}
-
-fn refresh_geometry(
-    socket: &PathBuf,
-    title: &str,
-    sink: &SharedGameGeometry,
-    generation: &mut u64,
-    on_change: &Arc<dyn Fn() + Send + Sync>,
-) -> Result<(), String> {
-    let mut command = UnixStream::connect(socket)
-        .map_err(|error| format!("connect command socket {}: {error}", socket.display()))?;
-    command
-        .set_read_timeout(Some(SOCKET_TIMEOUT))
-        .map_err(|error| error.to_string())?;
-    command
-        .set_write_timeout(Some(SOCKET_TIMEOUT))
-        .map_err(|error| error.to_string())?;
-    write_message(&mut command, GET_TREE, &[])?;
-    let (reply_type, reply) = read_message(&mut command)?;
-    if reply_type != GET_TREE {
-        return Err(format!("unexpected Sway response type {reply_type}"));
-    }
-    let geometry = parse_tree(title, &reply)?;
-    publish_geometry(sink, geometry, generation, on_change);
-    Ok(())
-}
-
-fn write_message(stream: &mut UnixStream, message_type: u32, payload: &[u8]) -> Result<(), String> {
-    let payload_len =
-        u32::try_from(payload.len()).map_err(|_| "Sway IPC request is too large".to_string())?;
-    stream
-        .write_all(MAGIC)
-        .and_then(|()| stream.write_all(&payload_len.to_le_bytes()))
-        .and_then(|()| stream.write_all(&message_type.to_le_bytes()))
-        .and_then(|()| stream.write_all(payload))
-        .map_err(|error| format!("write Sway IPC request: {error}"))
-}
-
-fn read_message(stream: &mut UnixStream) -> Result<(u32, Vec<u8>), String> {
-    let mut header = [0; 14];
-    stream
-        .read_exact(&mut header)
-        .map_err(|error| format!("read Sway IPC header: {error}"))?;
-    if &header[..6] != MAGIC {
-        return Err("invalid Sway IPC magic".to_string());
-    }
-    let payload_len = u32::from_le_bytes(header[6..10].try_into().expect("fixed header slice"));
-    if payload_len > MAX_MESSAGE_BYTES {
-        return Err(format!(
-            "Sway IPC message exceeded {MAX_MESSAGE_BYTES} bytes"
-        ));
-    }
-    let message_type = u32::from_le_bytes(header[10..14].try_into().expect("fixed header slice"));
-    let mut payload = vec![0; payload_len as usize];
-    stream
-        .read_exact(&mut payload)
-        .map_err(|error| format!("read Sway IPC payload: {error}"))?;
-    Ok((message_type, payload))
-}
-
-fn parse_tree(title: &str, payload: &[u8]) -> Result<Option<ResolvedGeometry>, String> {
-    let tree: Value =
-        serde_json::from_slice(payload).map_err(|error| format!("invalid tree JSON: {error}"))?;
-    let mut matches = Vec::new();
-    collect_matches(&tree, None, true, title, &mut matches);
-    if matches.len() != 1 {
+fn message_len(bytes: &[u8]) -> Result<Option<usize>, String> {
+    if bytes.len() < HEADER_BYTES {
         return Ok(None);
     }
-    let (visible, geometry) = matches.pop().expect("one match was checked");
-    Ok(visible.then_some(geometry).flatten())
+    if !bytes.starts_with(MAGIC) {
+        return Err("invalid Sway IPC magic".to_string());
+    }
+    let len = HEADER_BYTES + header_u32(bytes, 6) as usize;
+    Ok((bytes.len() >= len).then_some(len))
 }
 
+fn message_type(message: &[u8]) -> u32 {
+    header_u32(message, 10)
+}
+
+fn header_u32(message: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(message[at..at + 4].try_into().expect("four bytes"))
+}
+fn parse_tree(title: &str, tree: &Value) -> Option<GameGeometry> {
+    let mut matches = Vec::new();
+    collect_matches(tree, None, title, &mut matches);
+    match matches.as_mut_slice() {
+        [geometry] => geometry.take(),
+        _ => None,
+    }
+}
+
+/// Collects every window titled `title`; a hidden or malformed one counts as `None`.
 fn collect_matches<'a>(
     node: &'a Value,
     inherited_output: Option<&'a str>,
-    ancestors_visible: bool,
     title: &str,
-    matches: &mut Vec<(bool, Option<ResolvedGeometry>)>,
+    matches: &mut Vec<Option<GameGeometry>>,
 ) {
     let Some(node_type) = node.get("type").and_then(Value::as_str) else {
         return;
@@ -178,17 +105,13 @@ fn collect_matches<'a>(
     } else {
         inherited_output
     };
-    let visible = match node_type {
-        "output" => ancestors_visible && node.get("active").and_then(Value::as_bool) == Some(true),
-        "workspace" => {
-            ancestors_visible && node.get("visible").and_then(Value::as_bool) == Some(true)
-        }
-        _ => ancestors_visible && node.get("visible").and_then(Value::as_bool).unwrap_or(true),
-    };
-
     // Floating windows are `floating_con` nodes under a workspace's `floating_nodes`.
-    if matches!(node_type, "con" | "floating_con") && matches_title(node, title) {
-        let geometry = output.and_then(|output| {
+    if matches!(node_type, "con" | "floating_con")
+        && node.get("name").and_then(Value::as_str) == Some(title)
+    {
+        // Only windows carry `visible`; Sway already accounts for the workspace and output.
+        let visible = node.get("visible").and_then(Value::as_bool) == Some(true);
+        let geometry = output.filter(|_| visible).and_then(|output| {
             // `rect` is absolute and includes borders; `window_rect` is the client
             // area relative to the node.
             let rect = node.get("rect")?;
@@ -199,34 +122,21 @@ fn collect_matches<'a>(
                 width: json_i32(content.get("width")?)?,
                 height: json_i32(content.get("height")?)?,
             };
-            rect.is_valid().then(|| ResolvedGeometry {
+            rect.is_valid().then(|| GameGeometry {
                 output: output.to_string(),
                 rect,
             })
         });
-        matches.push((
-            visible && node.get("visible").and_then(Value::as_bool) == Some(true),
-            geometry,
-        ));
+        matches.push(geometry);
     }
 
     for key in ["nodes", "floating_nodes"] {
         if let Some(children) = node.get(key).and_then(Value::as_array) {
             for child in children {
-                collect_matches(child, output, visible, title, matches);
+                collect_matches(child, output, title, matches);
             }
         }
     }
-}
-
-fn matches_title(node: &Value, title: &str) -> bool {
-    node.get("name").and_then(Value::as_str) == Some(title)
-        || node.get("app_id").and_then(Value::as_str) == Some(title)
-        || node
-            .get("window_properties")
-            .and_then(|properties| properties.get("title"))
-            .and_then(Value::as_str)
-            == Some(title)
 }
 
 fn json_i32(value: &Value) -> Option<i32> {
@@ -237,16 +147,20 @@ fn json_i32(value: &Value) -> Option<i32> {
 mod tests {
     use super::{is_geometry_event, parse_tree, OUTPUT_EVENT, WINDOW_EVENT};
 
+    // Shape of the GET_TREE example in sway-ipc(7): workspaces have no `visible`.
     const TREE: &str = r#"{
         "type":"root",
         "nodes":[{
+            "type":"output",
+            "name":"__i3",
+            "nodes":[{"type":"workspace","name":"__i3_scratch","nodes":[]}]
+        },{
             "type":"output",
             "name":"DP-1",
             "active":true,
             "nodes":[{
                 "type":"workspace",
                 "name":"4",
-                "visible":true,
                 "nodes":[{
                     "type":"con",
                     "name":"DJMAX RESPECT V",
@@ -260,11 +174,13 @@ mod tests {
         }]
     }"#;
 
+    fn parse(title: &str, tree: &str) -> Option<super::GameGeometry> {
+        parse_tree(title, &serde_json::from_str(tree).unwrap())
+    }
+
     #[test]
     fn parses_visible_window_geometry_and_output() {
-        let geometry = parse_tree("DJMAX RESPECT V", TREE.as_bytes())
-            .unwrap()
-            .unwrap();
+        let geometry = parse("DJMAX RESPECT V", TREE).unwrap();
         assert_eq!(geometry.output, "DP-1");
         assert_eq!(geometry.rect.left, 320);
         assert_eq!(geometry.rect.top, 180);
@@ -274,40 +190,30 @@ mod tests {
 
     #[test]
     fn ignores_missing_hidden_and_ambiguous_windows() {
-        assert!(parse_tree("other", TREE.as_bytes()).unwrap().is_none());
+        assert!(parse("other", TREE).is_none());
         let hidden = TREE.replace("\"visible\":true", "\"visible\":false");
-        assert!(parse_tree("DJMAX RESPECT V", hidden.as_bytes())
-            .unwrap()
-            .is_none());
+        assert!(parse("DJMAX RESPECT V", &hidden).is_none());
         let duplicate = TREE.replace(
             "\"nodes\":[]",
             "\"nodes\":[{\"type\":\"con\",\"name\":\"DJMAX RESPECT V\",\"visible\":true,\"rect\":{\"x\":0,\"y\":0,\"width\":10,\"height\":10}}]",
         );
-        assert!(parse_tree("DJMAX RESPECT V", duplicate.as_bytes())
-            .unwrap()
-            .is_none());
+        assert!(parse("DJMAX RESPECT V", &duplicate).is_none());
     }
 
     #[test]
     fn parses_floating_window_client_area() {
         let floating = TREE.replace("\"type\":\"con\"", "\"type\":\"floating_con\"");
-        let geometry = parse_tree("DJMAX RESPECT V", floating.as_bytes())
-            .unwrap()
-            .unwrap();
+        let geometry = parse("DJMAX RESPECT V", &floating).unwrap();
         assert_eq!((geometry.rect.left, geometry.rect.top), (320, 180));
         assert_eq!((geometry.rect.width, geometry.rect.height), (1280, 720));
     }
 
     #[test]
-    fn requires_a_visible_output_and_valid_rectangle() {
-        let inactive = TREE.replace("\"active\":true", "\"active\":false");
-        assert!(parse_tree("DJMAX RESPECT V", inactive.as_bytes())
-            .unwrap()
-            .is_none());
+    fn requires_a_named_output_and_valid_rectangle() {
+        let unnamed = TREE.replace("\"name\":\"DP-1\"", "\"name\":\"\"");
+        assert!(parse("DJMAX RESPECT V", &unnamed).is_none());
         let invalid_rect = TREE.replace("\"width\":1280", "\"width\":0");
-        assert!(parse_tree("DJMAX RESPECT V", invalid_rect.as_bytes())
-            .unwrap()
-            .is_none());
+        assert!(parse("DJMAX RESPECT V", &invalid_rect).is_none());
     }
 
     #[test]

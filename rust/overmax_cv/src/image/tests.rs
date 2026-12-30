@@ -25,9 +25,9 @@ fn test_match_character_perfect_match() {
 
 #[test]
 fn test_match_character_rescaled() {
-    // 16x32 pattern scaled down to 8x16 input
+    // Template body (24 rows) scaled down to a cell half as large
     let mut mask = [0u8; 16 * 32];
-    for y in 0..32 {
+    for y in 4..28 {
         for x in 6..10 {
             mask[y * 16 + x] = 1;
         }
@@ -53,8 +53,8 @@ fn test_match_character_edge_cases() {
     let template = CvTemplate {
         char_val: 'A',
         width: 8,
-        height: 8,
-        mask: &[1u8; 64],
+        height: 32,
+        mask: &[1u8; 8 * 32],
     };
 
     // Empty / zero dimension cases
@@ -358,4 +358,101 @@ fn test_match_character_soft_vertical_normalization() {
         "Score for soft padded input should be >= 0.85, got {}",
         score
     );
+}
+
+#[test]
+fn bad_input_is_an_error_not_a_panic() {
+    let image = vec![0u8; 20 * 20 * 4];
+    let short = &image[..100];
+
+    assert!(detect_rect_edges(short, 20, 20, 8).is_err());
+    assert!(detect_rect_edges(&image, 20, 20, 0).is_err());
+    assert!(detect_rect_edges(&image, 20, 20, 1).is_err());
+    assert_eq!(detect_rect_edges(&image, 20, 20, 2).ok(), Some(0.0));
+
+    assert!(binarize_by_global_contrast(short, 20, 20, LumaMethod::Average).is_err());
+    assert!(adaptive_threshold_bradley_roth(short, 20, 20, LumaMethod::Average, 8, 0.03).is_err());
+
+    assert!(crate::compute_grid_histogram(short, 20, 20, 4).is_err());
+    assert!(crate::compute_grid_histogram(&image[..400], 20, 20, 1).is_err());
+    assert!(crate::compute_grid_histogram(&image[..36], 3, 3, 4).is_err());
+    assert!(crate::compute_grid_histogram(&image, 20, 20, 4).is_ok());
+}
+
+#[test]
+fn a_binarized_image_can_be_segmented() {
+    let mut image = vec![0u8; 30 * 10 * 4];
+    for y in 0..10 {
+        for x in 10..20 {
+            image[(y * 30 + x) * 4..][..3].fill(255);
+        }
+    }
+    let bin = binarize_by_global_contrast(&image, 30, 10, LumaMethod::MaxRGB).unwrap();
+    assert_eq!(segment_characters(&bin.binary, 30, 10), vec![(10, 20)]);
+}
+
+/// 소수점은 화면이 커지면 10px을 넘지만, 칸에 비해서는 여전히 작다.
+#[test]
+fn a_dot_stays_a_dot_on_a_large_screen() {
+    let mut dot = [0u8; 8 * 32];
+    let mut bar = [0u8; 8 * 32];
+    for y in 4..28 {
+        for x in 1..7 {
+            bar[y * 8 + x] = 1;
+            dot[y * 8 + x] = u8::from(y >= 22);
+        }
+    }
+    let template = |char_val, mask| CvTemplate {
+        char_val,
+        width: 8,
+        height: 32,
+        mask,
+    };
+    let templates = [template('.', &dot), template('1', &bar)];
+
+    for scale in 1..=4 {
+        let (w, h) = (8 * scale, 33 * scale);
+        let mut cell = vec![0u8; w * h];
+        for y in 22 * scale..28 * scale {
+            cell[y * w + scale..y * w + 7 * scale].fill(255);
+        }
+        let read = |m: Option<(char, f32)>| m.map(|m| m.0);
+        assert_eq!(
+            read(match_character(&cell, w, h, &templates)),
+            Some('.'),
+            "x{scale}"
+        );
+        assert_eq!(
+            read(match_character_soft(&cell, w, h, &templates)),
+            Some('.'),
+            "x{scale}"
+        );
+    }
+}
+
+/// 칸이 32px이라고 글자가 템플릿 크기인 것은 아니다. 몸통이 작으면 똑같이 맞춰야 한다.
+#[test]
+fn soft_matching_fits_the_body_in_a_32px_cell_too() {
+    let mut mask = [0u8; 16 * 32];
+    for y in 4..28 {
+        for x in 4..12 {
+            mask[y * 16 + x] = 1;
+        }
+    }
+    let template = CvTemplate {
+        char_val: 'I',
+        width: 16,
+        height: 32,
+        mask: &mask,
+    };
+
+    let score = |cell_h: usize| {
+        let mut cell = vec![20u8; 12 * cell_h];
+        for y in 3..21 {
+            cell[y * 12 + 3..y * 12 + 9].fill(240);
+        }
+        match_character_soft(&cell, 12, cell_h, &[template]).map(|m| m.1)
+    };
+    assert_eq!(score(32), score(31));
+    assert_eq!(score(32), score(33));
 }

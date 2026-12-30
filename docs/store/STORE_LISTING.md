@@ -45,7 +45,7 @@ Microsoft Store의 패키지 승인 정책에 따라, 매니페스트의 버전 
   Real-time companion overlay and intelligent recommendation utility for DJMAX RESPECT V players.
 - **Description**:
   Overmax is a lightweight, non-invasive companion utility designed specifically for DJMAX RESPECT V players. 
-  By seamlessly monitoring the in-game screen via native Windows Graphics Capture, Overmax provides real-time song identification, personalized difficulty recommendations based on your recent performance, and streamlined record tracking.
+  By seamlessly monitoring the in-game screen via standard Windows screen capture APIs, Overmax provides real-time song identification, personalized difficulty recommendations based on your recent performance, and streamlined record tracking.
 
   **Key Features**:
   - **Zero In-Game Overhead**: Utilizes pure screen capture without process injection or memory tampering, ensuring maximum FPS stability and zero anti-cheat conflict.
@@ -111,7 +111,7 @@ Overmax strictly adheres to non-invasive software architecture:
 1. It does NOT inject code or DLLs into the game process.
 2. It does NOT read, write, hook, or tamper with game memory.
 3. It does NOT modify any game files or network packets.
-All functionality is achieved solely through external screen capture (Windows Graphics Capture API) and local image analysis.
+All functionality is achieved solely through external screen capture (DXGI Desktop Duplication and GDI) and local image analysis.
 ```
 
 ---
@@ -121,7 +121,7 @@ All functionality is achieved solely through external screen capture (Windows Gr
 ### 🛡️ 1. 제한된 기능(Restricted Capabilities) 소명: `runFullTrust`
 Windows App Certification Kit(WACK) 심사 시 `runFullTrust` 권한에 대한 사유 작성 요구가 발생합니다:
 > **제출 설명문(Notes for Certification)**:
-> "Overmax is a desktop utility requiring full trust (`runFullTrust`) to utilize Windows Graphics Capture APIs and Win32 Desktop Bridge features for non-invasive game window tracking, global tray notifications, and low-latency local overlay rendering."
+> "Overmax is a desktop utility requiring full trust (`runFullTrust`) to utilize the DXGI Desktop Duplication and GDI screen capture APIs and Win32 Desktop Bridge features for non-invasive game window tracking, global tray notifications, and low-latency local overlay rendering."
 
 ### 🔞 2. 연령 등급(IARC) 설문
 - **앱 카테고리**: 유틸리티 및 도구 (Utilities & tools)

@@ -1,3 +1,22 @@
+//! 정규화 셰이더의 바이트코드 (Shader Model 5.0). 원본은 아래와 같다. 고치면
+//! `fxc /T vs_5_0 /E vs_main`, `fxc /T ps_5_0 /E ps_main`으로 다시 만든다.
+//!
+//! ```hlsl
+//! cbuffer UVOffsetBuffer : register(b0) { float4 uv_rect; }; // u_min, v_min, u_scale, v_scale
+//! Texture2D src_tex : register(t0);
+//! SamplerState samp : register(s0);
+//!
+//! // 정점 버퍼 없이 화면을 덮는 삼각형 하나를 그린다.
+//! void vs_main(uint id : SV_VertexID, out float4 pos : SV_POSITION, out float2 uv : TEXCOORD0) {
+//!     float2 corner = float2((id << 1) & 2, id & 2);
+//!     pos = float4(corner * float2(2, -2) + float2(-1, 1), 0, 1);
+//!     uv = corner * uv_rect.zw + uv_rect.xy;
+//! }
+//!
+//! float4 ps_main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
+//!     return src_tex.Sample(samp, uv);
+//! }
+//! ```
 pub const VS_BYTECODE: &[u8] = &[
     0x44, 0x58, 0x42, 0x43, 0xC4, 0xD5, 0x05, 0xC1, 0xA9, 0xB5, 0x1D, 0x77, 0xF3, 0x6D, 0x36, 0x96,
     0x17, 0x33, 0x0D, 0x04, 0x01, 0x00, 0x00, 0x00, 0xAC, 0x03, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00,

@@ -15,6 +15,8 @@ pub(super) struct PlatformState {
     pub(super) cached_window_id: Option<u64>,
     /// 캡처에 마지막으로 넘긴 오픈매치 결과창 패널 쪽 (아틀라스 원본 좌표 갱신용).
     pub(super) atlas_panel_side: overmax_core::PanelSide,
+    /// 로그에 마지막으로 남긴 DXGI 실패 이유.
+    logged_dxgi_failure: Option<String>,
 }
 
 impl PlatformState {
@@ -22,6 +24,7 @@ impl PlatformState {
         Self {
             cached_window_id: None,
             atlas_panel_side: overmax_core::PanelSide::Left,
+            logged_dxgi_failure: None,
         }
     }
 }
@@ -152,6 +155,7 @@ impl DetectionWorker {
         let cap_res = capturer.capture_bgra_inplace(rect, &mut self.frame_buffer);
         let cap_elapsed = cap_start.elapsed().as_micros() as u64;
         pipeline.stats.capture.update(cap_elapsed);
+        self.log_dxgi_failure_change(capturer.dxgi_failure());
 
         match cap_res {
             Ok(_) => {
@@ -213,6 +217,18 @@ impl DetectionWorker {
         }
     }
 
+    /// DXGI와 GDI 사이를 오갈 때 한 줄씩 남긴다.
+    fn log_dxgi_failure_change(&mut self, failure: Option<&str>) {
+        if self.platform.logged_dxgi_failure.as_deref() == failure {
+            return;
+        }
+        self.log(match failure {
+            Some(reason) => format!("[Detection] DXGI capture failed, using GDI: {reason}"),
+            None => "[Detection] DXGI capture works again".to_string(),
+        });
+        self.platform.logged_dxgi_failure = failure.map(str::to_string);
+    }
+
     fn on_window_missing(&mut self) {
         if self.was_found {
             self.send_detection_output(self.detecting_output(None, None, None));
@@ -229,12 +245,15 @@ mod tests {
     use super::*;
     use overmax_data::Settings;
     use std::sync::mpsc;
-    #[test]
-    fn windows_window_missing_emits_detecting_output() {
-        let (log_tx, _log_rx) = mpsc::channel();
+    fn worker() -> (
+        DetectionWorker,
+        mpsc::Receiver<String>,
+        mpsc::Receiver<DetectionOutput>,
+    ) {
+        let (log_tx, log_rx) = mpsc::channel();
         let (game_tx, _game_rx) = mpsc::channel();
         let (detection_tx, detection_rx) = mpsc::channel();
-        let mut worker = DetectionWorker::new(
+        let worker = DetectionWorker::new(
             std::path::PathBuf::new(),
             Settings::default(),
             std::sync::Arc::new(std::sync::Mutex::new(serde_json::Value::Null)),
@@ -245,6 +264,24 @@ mod tests {
             std::sync::Arc::new(std::sync::Mutex::new(None)),
             Box::new(|| {}),
         );
+        (worker, log_rx, detection_rx)
+    }
+
+    #[test]
+    fn dxgi_failures_are_logged_once_per_change() {
+        let (mut worker, log_rx, _detection_rx) = worker();
+        for failure in [None, Some("lost"), Some("lost"), Some("edge"), None, None] {
+            worker.log_dxgi_failure_change(failure);
+        }
+        let lines: Vec<_> = log_rx.try_iter().collect();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[0].ends_with("lost") && lines[1].ends_with("edge"));
+        assert!(lines[2].contains("works again"));
+    }
+
+    #[test]
+    fn windows_window_missing_emits_detecting_output() {
+        let (mut worker, _log_rx, detection_rx) = worker();
         worker.was_found = true;
         worker.on_window_missing();
 

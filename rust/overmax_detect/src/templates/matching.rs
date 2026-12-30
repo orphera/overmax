@@ -23,9 +23,7 @@ pub enum RateReading {
 
 /// Rate 영역을 템플릿 매칭 1회로 판독한다.
 pub fn read_rate(rate: &ImageView) -> RateReading {
-    let Ok((matched_str, _, _, _)) =
-        match_digits_template(rate, super::digit::DIGIT_TEMPLATES_RATE)
-    else {
+    let Some(matched_str) = match_digits_template(rate, super::digit::DIGIT_TEMPLATES_RATE) else {
         return RateReading::Unreadable;
     };
     classify_rate_text(&matched_str)
@@ -51,21 +49,16 @@ fn classify_rate_text(matched_str: &str) -> RateReading {
 pub fn detect_score(score: &ImageView) -> Option<u32> {
     let w = score.width;
     let h = score.height;
-    if w * h == 0 {
-        return None;
-    }
-
     let region = score.to_image_region();
-    let (binary, _, _, luma) = overmax_cv::binarize_by_global_contrast_with_luma(
+    let overmax_cv::Binarized { binary, luma } = overmax_cv::binarize_by_global_contrast(
         &region.bgra,
         w,
         h,
         overmax_cv::LumaMethod::MaxRGB,
-        255,
     )
     .ok()?;
 
-    let segments = overmax_cv::segment_characters(&binary, w, h).ok()?;
+    let segments = overmax_cv::segment_characters(&binary, w, h);
     if segments.len() != 6 && segments.len() != 7 {
         return None;
     }
@@ -88,8 +81,7 @@ pub fn detect_score(score: &ImageView) -> Option<u32> {
             char_w,
             char_h,
             super::digit::DIGIT_TEMPLATES_SCORE,
-        )
-        .ok()??;
+        )?;
 
         let digit = matched.0.to_digit(10)?;
         score_val = score_val * 10 + digit;
@@ -106,19 +98,15 @@ pub fn detect_score(score: &ImageView) -> Option<u32> {
 pub fn detect_freestyle_mode(mode_img: &ImageView) -> Option<Mode> {
     let w = mode_img.width;
     let h = mode_img.height;
-    if w * h == 0 {
-        return None;
-    }
-
     let region = mode_img.to_image_region();
-    let (binary, _, _) = overmax_cv::binarize_by_global_contrast(
+    let binary = overmax_cv::binarize_by_global_contrast(
         &region.bgra,
         w,
         h,
         overmax_cv::LumaMethod::Average,
-        1,
     )
-    .ok()?;
+    .ok()?
+    .binary;
     let fg_count = binary.iter().filter(|&&x| x == 1).count();
     if fg_count < 20 {
         return None;
@@ -143,19 +131,15 @@ pub fn detect_freestyle_mode(mode_img: &ImageView) -> Option<Mode> {
 pub fn detect_result_difficulty(diff_img: &ImageView) -> Option<Difficulty> {
     let w = diff_img.width;
     let h = diff_img.height;
-    if w * h == 0 {
-        return None;
-    }
-
     let region = diff_img.to_image_region();
-    let (binary, _, _) = overmax_cv::binarize_by_global_contrast(
+    let binary = overmax_cv::binarize_by_global_contrast(
         &region.bgra,
         w,
         h,
         overmax_cv::LumaMethod::Average,
-        1,
     )
-    .ok()?;
+    .ok()?
+    .binary;
     let fg_count = binary.iter().filter(|&&x| x == 1).count();
     if fg_count < 10 {
         return None;
@@ -180,10 +164,6 @@ pub fn detect_result_difficulty(diff_img: &ImageView) -> Option<Difficulty> {
 pub fn detect_openmatch_result_difficulty(diff_img: &ImageView) -> Option<Difficulty> {
     let w = diff_img.width;
     let h = diff_img.height;
-    if w * h == 0 {
-        return None;
-    }
-
     let region = diff_img.to_image_region();
     let binary = overmax_cv::adaptive_threshold_bradley_roth(
         &region.bgra,
@@ -192,8 +172,8 @@ pub fn detect_openmatch_result_difficulty(diff_img: &ImageView) -> Option<Diffic
         overmax_cv::LumaMethod::Average,
         80,
         0.03,
-        1,
-    );
+    )
+    .ok()?;
     let (target_w, target_h) = (106usize, 18usize);
     let mut resized_binary = [0u8; 106 * 18];
     overmax_cv::resize_binary_nearest_into(&binary, w, h, &mut resized_binary, target_w, target_h);
@@ -218,21 +198,21 @@ pub fn detect_openmatch_result_difficulty(diff_img: &ImageView) -> Option<Diffic
 pub fn match_digits_template(
     img: &ImageView,
     cv_templates: &[overmax_cv::CvTemplate],
-) -> Result<(String, Vec<u8>, u8, u8), String> {
+) -> Option<String> {
     let w = img.width;
     let h = img.height;
 
     let region = img.to_image_region();
-    let (binary, threshold, max_y) = overmax_cv::binarize_by_global_contrast(
+    let binary = overmax_cv::binarize_by_global_contrast(
         &region.bgra,
         w,
         h,
         overmax_cv::LumaMethod::MaxRGB,
-        255,
     )
-    .map_err(|e| e.to_string())?;
+    .ok()?
+    .binary;
 
-    let segments = overmax_cv::segment_characters(&binary, w, h).map_err(|e| e.to_string())?;
+    let segments = overmax_cv::segment_characters(&binary, w, h);
 
     let mut matched_str = String::with_capacity(segments.len());
     let mut char_bin = Vec::with_capacity(32 * h);
@@ -246,7 +226,7 @@ pub fn match_digits_template(
             }
         }
 
-        if let Ok(Some((ch, _score))) =
+        if let Some((ch, _score)) =
             overmax_cv::match_character(&char_bin, char_w, char_h, cv_templates)
         {
             if ch.is_ascii_digit() || ch == '.' || ch == '%' {
@@ -257,7 +237,7 @@ pub fn match_digits_template(
         }
     }
 
-    Ok((matched_str, binary, threshold, max_y))
+    Some(matched_str)
 }
 
 fn match_best_template<T: Copy + std::fmt::Display>(
@@ -377,9 +357,12 @@ mod tests {
             crate::templates::digit::DIGIT_TEMPLATES_RATE,
         ] {
             for t in template_set {
-                let res = overmax_cv::match_character(t.mask, t.width, t.height, template_set);
-                assert!(res.is_ok(), "Failed to call match_character: '{}'", t.char_val);
-                let matched = res.unwrap();
+                // CvTemplate의 규칙: 32행이고 위아래가 비어 있다
+                assert_eq!((t.height, t.mask.len()), (32, t.width * 32));
+                let blank = |y: usize| t.mask[y * t.width..][..t.width].iter().all(|&p| p == 0);
+                assert!(blank(0) && blank(31), "Template without padding: '{}'", t.char_val);
+
+                let matched = overmax_cv::match_character(t.mask, t.width, t.height, template_set);
                 assert!(matched.is_some(), "Failed to match digit template: '{}'", t.char_val);
                 let (matched_char, score) = matched.unwrap();
                 assert_eq!(matched_char, t.char_val, "Mismatched char for template '{}'", t.char_val);

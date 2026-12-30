@@ -7,10 +7,3 @@ use std::sync::{Mutex, MutexGuard};
 pub fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
-
-/// 정상 시 클론된 값, 포이즌 시 기본값(`T: Default`)을 반환한다.
-///
-/// `.lock().map(|g| g.clone()).unwrap_or_default()` 패턴을 대체한다.
-pub fn lock_clone_or_default<T: Clone + Default>(mutex: &Mutex<T>) -> T {
-    mutex.lock().map(|g| g.clone()).unwrap_or_default()
-}

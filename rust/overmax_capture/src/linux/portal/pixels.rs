@@ -10,7 +10,7 @@ use pipewire::spa::{
 /// call (including on error). No mapped pointers escape. Only a successful call
 /// produces a usable frame; failure clears the output, retaining its allocation.
 /// This does not establish freshness, target identity or detection verification.
-pub fn copy_mapped_frame(
+pub(super) fn copy_mapped_frame(
     format: &VideoInfoRaw,
     planes: &mut [Data],
     output: &mut CapturedFrame,

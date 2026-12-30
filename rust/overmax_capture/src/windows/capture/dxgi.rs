@@ -1,965 +1,499 @@
-use crate::capture_engine::CaptureEngine;
+use super::hdr_pipeline::{
+    convert_scrgb_fp16_to_bgra8_p3, detect_monitor_sdr_white_level, DEFAULT_SDR_WHITE_LEVEL,
+};
+use super::normalizer::{D3d11Normalizer, NORMALIZED_HEIGHT, NORMALIZED_WIDTH};
 use crate::window_tracker::WindowRect;
-use overmax_frame::AtlasLayout;
-use overmax_frame::CapturedFrame;
+use overmax_frame::{AtlasCopy, AtlasLayout, CapturedFrame};
 
 use windows::core::Interface;
 use windows::Win32::Foundation::{HMODULE, RECT};
-use windows::Win32::Graphics::Direct3D::{
-    D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0,
-};
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BOX,
-    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_FLAG, D3D11_MAP_READ, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_STAGING,
+    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_FLAG, D3D11_MAP_READ, D3D11_SDK_VERSION,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
-    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT,
+    DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIAdapter, IDXGIDevice, IDXGIFactory1, IDXGIOutput1, IDXGIOutput5,
-    IDXGIOutput6, IDXGIOutputDuplication, DXGI_OUTDUPL_FRAME_INFO,
+    CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput, IDXGIOutput1, IDXGIOutput5,
+    IDXGIOutput6, IDXGIOutputDuplication, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
+    DXGI_OUTPUT_DESC,
 };
-
+/// 모니터 하나를 받는 엔진. 창이 그 모니터를 벗어나면 새로 만든다([`Self::covers`]).
 pub struct DxgiCaptureEngine {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
-    adapter: IDXGIAdapter,
     duplication: IDXGIOutputDuplication,
-    staging_texture: Option<ID3D11Texture2D>,
-    staging_atlas_textures: [Option<ID3D11Texture2D>; 2],
-    atlas_write_idx: usize,
-    atlas_frames_captured: usize,
-    normalizer: Option<super::normalizer::D3d11Normalizer>,
-    enable_gpu_atlas: bool,
-    atlas_layout: Option<AtlasLayout>,
-    width: u32,
-    height: u32,
-    output_bounds: RECT,
-    is_hdr_format: bool,
+    /// 받는 화면의 형식과 크기.
+    format: DXGI_FORMAT,
+    desktop: (u32, u32),
+    /// 가상 화면에서 이 모니터의 자리.
+    bounds: RECT,
     device_name: [u16; 32],
-    detected_max_lum: Option<f32>,
-    configured_sdr_white_level: Option<f32>,
-    active_sdr_white_level: f32,
-    hdr_lut: std::sync::Arc<[u8; 65536]>,
+    /// 화면이 scRGB일 때 복원에 쓸 SDR 백색의 배율.
+    scrgb_white_level: Option<f32>,
+    atlas: Option<AtlasLayout>,
+    /// 아틀라스를 바꾸면 버리고 다시 만든다.
+    staging: Option<Staging>,
+    normalizer: Option<D3d11Normalizer>,
 }
 
-unsafe impl Send for DxgiCaptureEngine {}
-unsafe impl Sync for DxgiCaptureEngine {}
+fn contains(bounds: &RECT, rect: WindowRect) -> bool {
+    rect.is_valid()
+        && rect.left >= bounds.left
+        && rect.top >= bounds.top
+        && rect.left + rect.width <= bounds.right
+        && rect.top + rect.height <= bounds.bottom
+}
 
-unsafe fn create_device_and_adapter(
-) -> Result<(ID3D11Device, ID3D11DeviceContext, IDXGIAdapter), String> {
-    // 1. 실제 디스플레이 출력이 연결된 하드웨어 어댑터를 우선 탐색 (듀얼 GPU 환경: iGPU vs 외장 그래픽 충돌 방지)
-    if let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() {
-        let mut adapter_idx = 0;
-        while let Ok(adapter1) = factory.EnumAdapters1(adapter_idx) {
-            if adapter1.EnumOutputs(0).is_ok() {
-                let mut device = None;
-                let mut context = None;
-                let mut level = D3D_FEATURE_LEVEL_11_0;
-                let adapter: IDXGIAdapter = match adapter1.cast() {
-                    Ok(a) => a,
-                    Err(_) => {
-                        adapter_idx += 1;
-                        continue;
-                    }
-                };
-
-                let res = D3D11CreateDevice(
-                    &adapter,
-                    D3D_DRIVER_TYPE_UNKNOWN,
-                    HMODULE::default(),
-                    D3D11_CREATE_DEVICE_FLAG(0),
-                    Some(&[D3D_FEATURE_LEVEL_11_0]),
-                    windows::Win32::Graphics::Direct3D11::D3D11_SDK_VERSION,
-                    Some(&mut device),
-                    Some(&mut level),
-                    Some(&mut context),
-                );
-
-                if res.is_ok() {
-                    if let (Some(device), Some(context)) = (device, context) {
-                        return Ok((device, context, adapter));
-                    }
+/// `rect`가 온전히 들어 있는 출력과 그 출력이 달린 어댑터를 찾는다. 그래픽 카드가 둘이면
+/// 모니터마다 어댑터가 다를 수 있고, 다른 어댑터로는 그 모니터를 받을 수 없다.
+fn find_output(rect: WindowRect) -> Result<(IDXGIAdapter1, IDXGIOutput, DXGI_OUTPUT_DESC), String> {
+    unsafe {
+        let factory: IDXGIFactory1 =
+            CreateDXGIFactory1().map_err(|e| format!("CreateDXGIFactory1 failed: {e}"))?;
+        for adapter in (0..).map_while(|i| factory.EnumAdapters1(i).ok()) {
+            for output in (0..).map_while(|i| adapter.EnumOutputs(i).ok()) {
+                let desc = output
+                    .GetDesc()
+                    .map_err(|e| format!("Output GetDesc failed: {e}"))?;
+                if contains(&desc.DesktopCoordinates, rect) {
+                    return Ok((adapter, output, desc));
                 }
             }
-            adapter_idx += 1;
         }
     }
+    Err("the window is not inside one monitor".to_string())
+}
 
-    // 2. 어댑터 열거 실패 시 기본 어댑터로 폴백
+fn create_device(adapter: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceContext), String> {
     let mut device = None;
     let mut context = None;
-    let mut level = D3D_FEATURE_LEVEL_11_0;
-
-    D3D11CreateDevice(
-        None,
-        D3D_DRIVER_TYPE_HARDWARE,
-        HMODULE::default(),
-        D3D11_CREATE_DEVICE_FLAG(0),
-        Some(&[D3D_FEATURE_LEVEL_11_0]),
-        windows::Win32::Graphics::Direct3D11::D3D11_SDK_VERSION,
-        Some(&mut device),
-        Some(&mut level),
-        Some(&mut context),
-    )
+    unsafe {
+        D3D11CreateDevice(
+            adapter,
+            D3D_DRIVER_TYPE_UNKNOWN,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_FLAG(0),
+            Some(&[D3D_FEATURE_LEVEL_11_0]),
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )
+    }
     .map_err(|e| format!("D3D11CreateDevice failed: {e}"))?;
+    device
+        .zip(context)
+        .ok_or_else(|| "D3D11 device not created".to_string())
+}
 
-    let device = device.ok_or("D3D11 device not created")?;
-    let context = context.ok_or("D3D11 context not created")?;
-    let dxgi_device: IDXGIDevice = device
-        .cast()
-        .map_err(|e| format!("Query IDXGIDevice failed: {e}"))?;
-    let adapter = dxgi_device
-        .GetAdapter()
-        .map_err(|e| format!("GetAdapter failed: {e}"))?;
+/// 출력을 받기 시작한다. 받을 화면의 형식도 돌려준다.
+fn duplicate(
+    output: &IDXGIOutput,
+    device: &ID3D11Device,
+) -> Result<(IDXGIOutputDuplication, DXGI_FORMAT), String> {
+    // HDR인지는 색 공간으로만 정한다. 비트 수는 HDR과 관계가 없다: SDR로 쓰는
+    // 10비트 모니터도 많다.
+    let is_hdr = match unsafe { output.cast::<IDXGIOutput6>().and_then(|o| o.GetDesc1()) } {
+        Ok(desc) => {
+            eprintln!(
+                "[DXGI] ColorSpace: {:?}, BitsPerColor: {}, MaxLum: {} nits",
+                desc.ColorSpace, desc.BitsPerColor, desc.MaxLuminance
+            );
+            desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
+                || desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
+        }
+        Err(_) => false,
+    };
 
-    Ok((device, context, adapter))
+    // HDR 화면은 원래 형식(scRGB FP16)으로 받아 직접 복원하고, 그 밖에는 BGRA8로 받는다.
+    let formats: &[DXGI_FORMAT] = if is_hdr {
+        &[DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM]
+    } else {
+        &[DXGI_FORMAT_B8G8R8A8_UNORM]
+    };
+    if let Ok(output) = output.cast::<IDXGIOutput5>() {
+        for &format in formats {
+            match unsafe { output.DuplicateOutput1(device, 0, &[format]) } {
+                Ok(duplication) => return Ok((duplication, format)),
+                Err(e) => eprintln!("[DXGI] {format:?} refused: {e}"),
+            }
+        }
+    }
+    // 옛 API는 언제나 BGRA8을 준다.
+    let duplication = output
+        .cast::<IDXGIOutput1>()
+        .and_then(|output| unsafe { output.DuplicateOutput(device) })
+        .map_err(|e| format!("DuplicateOutput failed: {e}"))?;
+    Ok((duplication, DXGI_FORMAT_B8G8R8A8_UNORM))
+}
+
+fn resolve_sdr_white_level(configured: Option<f32>, device_name: &[u16; 32]) -> f32 {
+    let (level, source) = match configured.filter(|level| *level > 0.0) {
+        Some(level) => (level, "configured"),
+        None => match detect_monitor_sdr_white_level(Some(device_name)) {
+            Some(level) => (level, "detected"),
+            None => (DEFAULT_SDR_WHITE_LEVEL, "default"),
+        },
+    };
+    let nits = level * 80.0;
+    eprintln!("[DXGI] SDR white level: {level:.4} ({nits:.1} nits, {source})");
+    level
+}
+
+/// 범위를 벗어난 사각형을 GPU로 복사하면 결과가 정해져 있지 않다.
+fn check_layout(layout: &AtlasLayout) -> Result<(), String> {
+    let fits = |x: i32, y: i32, copy: &AtlasCopy, width: u32, height: u32| {
+        x >= 0
+            && y >= 0
+            && x + copy.src.width <= width as i32
+            && y + copy.src.height <= height as i32
+    };
+    let ok = layout.copies.iter().all(|c| {
+        fits(c.src.x, c.src.y, c, NORMALIZED_WIDTH, NORMALIZED_HEIGHT)
+            && fits(c.dst_x, c.dst_y, c, layout.width, layout.height)
+    });
+    ok.then_some(())
+        .ok_or_else(|| "the atlas layout has a rectangle out of range".to_string())
 }
 
 impl DxgiCaptureEngine {
-    pub fn new() -> Result<Self, String> {
-        unsafe {
-            let (device, context, adapter) = create_device_and_adapter()?;
-
-            let (
-                duplication,
-                width,
-                height,
-                output_bounds,
-                is_hdr_format,
-                device_name,
-                detected_max_lum,
-            ) = Self::find_output(&adapter, &device, None)?;
-
-            let active_sdr_white_level = if is_hdr_format {
-                let level = Self::resolve_sdr_white_level(None, &device_name);
-                super::hdr_pipeline::set_active_sdr_white_level(level);
-                level
-            } else {
-                1.0
-            };
-            let hdr_lut = std::sync::Arc::new(*super::hdr_pipeline::build_lut_table(
-                active_sdr_white_level,
-            ));
-
-            Ok(Self {
-                device,
-                context,
-                adapter,
-                duplication,
-                staging_texture: None,
-                staging_atlas_textures: [None, None],
-                atlas_write_idx: 0,
-                atlas_frames_captured: 0,
-                normalizer: None,
-                enable_gpu_atlas: false,
-                atlas_layout: None,
-                width,
-                height,
-                output_bounds,
-                is_hdr_format,
-                device_name,
-                detected_max_lum,
-                configured_sdr_white_level: None,
-                active_sdr_white_level,
-                hdr_lut,
-            })
-        }
+    /// `rect`가 온전히 들어 있는 모니터를 받는 엔진을 만든다. 그런 모니터가 없으면 실패한다.
+    pub fn new(
+        rect: WindowRect,
+        atlas: Option<AtlasLayout>,
+        sdr_white_level: Option<f32>,
+    ) -> Result<Self, String> {
+        let (adapter, output, desc) = find_output(rect)?;
+        let (device, context) = create_device(&adapter)?;
+        let (duplication, format) = duplicate(&output, &device)?;
+        let mode = unsafe { duplication.GetDesc() }.ModeDesc;
+        let scrgb_white_level = (format == DXGI_FORMAT_R16G16B16A16_FLOAT)
+            .then(|| resolve_sdr_white_level(sdr_white_level, &desc.DeviceName));
+        Ok(Self {
+            device,
+            context,
+            duplication,
+            format,
+            desktop: (mode.Width, mode.Height),
+            bounds: desc.DesktopCoordinates,
+            device_name: desc.DeviceName,
+            scrgb_white_level,
+            atlas,
+            staging: None,
+            normalizer: None,
+        })
     }
 
-    fn resolve_sdr_white_level(configured: Option<f32>, device_name: &[u16; 32]) -> f32 {
-        if let Some(cfg) = configured {
-            if cfg > 0.0 {
-                eprintln!(
-                    "[DXGI HDR] Using configured SDR White Level: {:.4} ({:.1} nits)",
-                    cfg,
-                    cfg * 80.0
-                );
-                return cfg;
-            }
-        }
-        #[cfg(windows)]
-        if let Some(level) = super::hdr_pipeline::detect_monitor_sdr_white_level(Some(device_name))
-        {
-            eprintln!(
-                "[DXGI HDR] Auto-detected OS SDR White Level via Win32 CCD: {:.4} ({:.1} nits)",
-                level,
-                level * 80.0
-            );
-            return level;
-        }
-        eprintln!(
-            "[DXGI HDR] OS SDR White Level fallback to default: {:.4} ({:.1} nits)",
-            super::hdr_pipeline::DEFAULT_SDR_WHITE_LEVEL,
-            super::hdr_pipeline::DEFAULT_SDR_WHITE_LEVEL * 80.0
-        );
-        super::hdr_pipeline::DEFAULT_SDR_WHITE_LEVEL
+    /// 이 엔진이 받는 모니터에 `rect`가 온전히 들어 있는가.
+    pub fn covers(&self, rect: WindowRect) -> bool {
+        contains(&self.bounds, rect)
     }
 
     pub fn set_hdr_sdr_white_level(&mut self, level: Option<f32>) {
-        if self.configured_sdr_white_level == level {
-            return;
-        }
-        self.configured_sdr_white_level = level;
-        if self.is_hdr_format {
-            let new_level = Self::resolve_sdr_white_level(level, &self.device_name);
-            self.active_sdr_white_level = new_level;
-            self.hdr_lut = std::sync::Arc::new(*super::hdr_pipeline::build_lut_table(new_level));
-            super::hdr_pipeline::set_active_sdr_white_level(new_level);
+        if let Some(current) = &mut self.scrgb_white_level {
+            *current = resolve_sdr_white_level(level, &self.device_name);
         }
     }
 
-    #[allow(dead_code)]
-    pub fn active_sdr_white_level(&self) -> f32 {
-        self.active_sdr_white_level
+    /// 화면에서 모아 올 사각형들. `None`이면 창 전체를 캡처한다.
+    pub fn set_atlas(&mut self, atlas: Option<AtlasLayout>) {
+        self.atlas = atlas;
+        self.staging = None;
     }
 
-    fn find_output(
-        adapter: &IDXGIAdapter,
-        device: &ID3D11Device,
-        rect_opt: Option<WindowRect>,
-    ) -> Result<
-        (
-            IDXGIOutputDuplication,
-            u32,
-            u32,
-            RECT,
-            bool,
-            [u16; 32],
-            Option<f32>,
-        ),
-        String,
-    > {
-        unsafe {
-            let mut best_output = None;
-            let mut first_output = None;
-
-            let mut i = 0;
-            while let Ok(output) = adapter.EnumOutputs(i) {
-                if let Ok(desc) = output.GetDesc() {
-                    let bounds = desc.DesktopCoordinates;
-                    if first_output.is_none() {
-                        first_output = Some((output.clone(), bounds, desc.DeviceName));
-                    }
-                    if let Some(rect) = rect_opt {
-                        let center_x = rect.left + rect.width / 2;
-                        let center_y = rect.top + rect.height / 2;
-                        if center_x >= bounds.left
-                            && center_x < bounds.right
-                            && center_y >= bounds.top
-                            && center_y < bounds.bottom
-                        {
-                            best_output = Some((output, bounds, desc.DeviceName));
-                            break;
-                        }
-                    }
-                }
-                i += 1;
-            }
-
-            let (output, bounds, device_name) =
-                best_output.or(first_output).ok_or("No DXGI output found")?;
-
-            // HDR 모니터 여부 및 피크 휘도(MaxLuminance) 감지 (DXGI 1.6 IDXGIOutput6::GetDesc1)
-            let (is_output_hdr, detected_max_lum) = if let Ok(output6) =
-                output.cast::<IDXGIOutput6>()
-            {
-                if let Ok(desc1) = output6.GetDesc1() {
-                    let hdr_active = desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
-                        || desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
-                        || desc1.BitsPerColor > 8;
-                    let max_lum = if desc1.MaxLuminance >= 100.0 {
-                        Some(desc1.MaxLuminance)
-                    } else {
-                        None
-                    };
-                    eprintln!(
-                        "[DXGI HDR] Monitor ColorSpace: {:?}, BitsPerColor: {}, is_hdr: {}, MaxLum: {:?} nits",
-                        desc1.ColorSpace, desc1.BitsPerColor, hdr_active, max_lum
-                    );
-                    (hdr_active, max_lum)
-                } else {
-                    (false, None)
-                }
-            } else {
-                (false, None)
-            };
-
-            // HDR/SDR 최적 포맷 협상: IDXGIOutput5::DuplicateOutput1
-            // HDR 모니터인 경우 scRGB FP16 우선, SDR 모니터인 경우 네이티브 B8G8R8A8 우선 요청하여
-            // 불필요한 DWM 변환 및 색 왜곡을 원천 차단함
-            let duplication = if let Ok(output5) = output.cast::<IDXGIOutput5>() {
-                let formats_to_try = if is_output_hdr {
-                    [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM]
-                } else {
-                    [DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT]
-                };
-
-                let mut dup_result = None;
-                for (fmt_idx, fmt) in formats_to_try.iter().enumerate() {
-                    match output5.DuplicateOutput1(device, 0, &[*fmt]) {
-                        Ok(dup) => {
-                            eprintln!(
-                                "[DXGI HDR] DuplicateOutput1 success with format {:?} (attempt #{})",
-                                fmt, fmt_idx
-                            );
-                            dup_result = Some(dup);
-                            break;
-                        }
-                        Err(e) => {
-                            eprintln!("[DXGI HDR] Format {:?} failed: 0x{:X}", fmt, e.code().0);
-                        }
-                    }
-                }
-
-                if let Some(dup) = dup_result {
-                    // DuplicateOutput1 성공
-                    dup
-                } else {
-                    // 모든 DuplicateOutput1 시도 실패 → IDXGIOutput1 폴백
-                    eprintln!("[DXGI HDR] All DuplicateOutput1 attempts failed, trying DuplicateOutput fallback");
-                    let output1: IDXGIOutput1 = output
-                        .cast()
-                        .map_err(|e| format!("Query IDXGIOutput1 failed: {e}"))?;
-                    output1
-                        .DuplicateOutput(device)
-                        .map_err(|e| format!("DuplicateOutput fallback failed: {e}"))?
-                }
-            } else {
-                // IDXGIOutput5 미지원 → 직접 IDXGIOutput1 사용
-                eprintln!("[DXGI HDR] IDXGIOutput5 not available, using IDXGIOutput1");
-                let output1: IDXGIOutput1 = output
-                    .cast()
-                    .map_err(|e| format!("Query IDXGIOutput1 failed: {e}"))?;
-                output1
-                    .DuplicateOutput(device)
-                    .map_err(|e| format!("DuplicateOutput failed: {e}"))?
-            };
-
-            let desc = duplication.GetDesc();
-            let is_hdr = desc.ModeDesc.Format.0 == DXGI_FORMAT_R16G16B16A16_FLOAT.0; // R16G16B16A16
-
-            Ok((
-                duplication,
-                desc.ModeDesc.Width,
-                desc.ModeDesc.Height,
-                bounds,
-                is_hdr,
-                device_name,
-                detected_max_lum,
-            ))
-        }
-    }
-
-    fn ensure_output_for_rect(&mut self, rect: WindowRect) -> Result<(), String> {
-        let center_x = rect.left + rect.width / 2;
-        let center_y = rect.top + rect.height / 2;
-        let inside = center_x >= self.output_bounds.left
-            && center_x < self.output_bounds.right
-            && center_y >= self.output_bounds.top
-            && center_y < self.output_bounds.bottom;
-
-        if !inside {
-            let (duplication, width, height, bounds, is_hdr, device_name, detected_max_lum) =
-                Self::find_output(&self.adapter, &self.device, Some(rect))
-                    .map_err(|e| format!("DXGI output swap for rect failed: {e}"))?;
-            self.duplication = duplication;
-            self.width = width;
-            self.height = height;
-            self.output_bounds = bounds;
-            self.is_hdr_format = is_hdr;
-            self.staging_texture = None;
-            self.staging_atlas_textures = [None, None];
-            self.normalizer = None;
-            self.atlas_frames_captured = 0;
-            self.atlas_write_idx = 0;
-            self.device_name = device_name;
-            self.detected_max_lum = detected_max_lum;
-            if is_hdr {
-                let level =
-                    Self::resolve_sdr_white_level(self.configured_sdr_white_level, &device_name);
-                self.active_sdr_white_level = level;
-                self.hdr_lut = std::sync::Arc::new(*super::hdr_pipeline::build_lut_table(level));
-                super::hdr_pipeline::set_active_sdr_white_level(level);
-            } else {
-                self.active_sdr_white_level = 1.0;
-            }
-        }
-        Ok(())
-    }
-
-    fn ensure_staging_texture(&mut self, width: u32, height: u32) -> Result<(), String> {
-        if self.staging_texture.is_none() {
-            unsafe {
-                let desc = D3D11_TEXTURE2D_DESC {
-                    Width: width,
-                    Height: height,
-                    MipLevels: 1,
-                    ArraySize: 1,
-                    Format: if self.is_hdr_format {
-                        DXGI_FORMAT_R16G16B16A16_FLOAT
-                    } else {
-                        DXGI_FORMAT_B8G8R8A8_UNORM
-                    },
-                    SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
-                        Count: 1,
-                        Quality: 0,
-                    },
-                    Usage: D3D11_USAGE_STAGING,
-                    BindFlags: 0,
-                    CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-                    MiscFlags: 0,
-                };
-                let mut texture = None;
-                self.device
-                    .CreateTexture2D(&desc, None, Some(&mut texture))
-                    .map_err(|e| format!("Create staging texture failed: {e}"))?;
-                self.staging_texture = Some(texture.ok_or("Staging texture is None")?);
-            }
-        }
-        Ok(())
-    }
-
-    pub fn set_enable_gpu_atlas(&mut self, enable: bool) {
-        self.enable_gpu_atlas = enable;
-    }
-
-    /// 아틀라스 모드에서 복사할 레이아웃을 정한다. `None`이면 아틀라스 모드를 켜도
-    /// 전체 프레임으로 캡처한다. 크기가 바뀌면 스테이징 텍스처를 다시 만든다.
-    pub fn set_atlas_layout(&mut self, layout: Option<AtlasLayout>) {
-        let size = |l: &Option<AtlasLayout>| l.as_ref().map(|l| (l.width, l.height));
-        if size(&self.atlas_layout) != size(&layout) {
-            self.staging_atlas_textures = [None, None];
-            self.atlas_frames_captured = 0;
-            self.atlas_write_idx = 0;
-        }
-        self.atlas_layout = layout;
-    }
-
-    #[allow(dead_code)]
-    pub fn enable_gpu_atlas(&self) -> bool {
-        self.enable_gpu_atlas
-    }
-
-    fn ensure_staging_atlas_textures(&mut self, width: u32, height: u32) -> Result<(), String> {
-        unsafe {
-            let desc = D3D11_TEXTURE2D_DESC {
-                Width: width,
-                Height: height,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: if self.is_hdr_format {
-                    DXGI_FORMAT_R16G16B16A16_FLOAT
-                } else {
-                    DXGI_FORMAT_B8G8R8A8_UNORM
-                },
-                SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                Usage: D3D11_USAGE_STAGING,
-                BindFlags: 0,
-                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-                MiscFlags: 0,
-            };
-            for slot in &mut self.staging_atlas_textures {
-                if slot.is_none() {
-                    let mut texture = None;
-                    self.device
-                        .CreateTexture2D(&desc, None, Some(&mut texture))
-                        .map_err(|e| format!("Create staging atlas texture failed: {e}"))?;
-                    *slot = Some(texture.ok_or("Staging atlas texture is None")?);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn ensure_normalizer(&mut self) -> Result<(), String> {
-        if self.normalizer.is_none() {
-            let format = if self.is_hdr_format {
-                DXGI_FORMAT_R16G16B16A16_FLOAT
-            } else {
-                DXGI_FORMAT_B8G8R8A8_UNORM
-            };
-            self.normalizer = Some(super::normalizer::D3d11Normalizer::new_with_format(
-                &self.device,
-                format,
-            )?);
-        }
-        Ok(())
-    }
-}
-
-impl CaptureEngine for DxgiCaptureEngine {
-    fn capture_bgra(&mut self, rect: WindowRect) -> Result<CapturedFrame, String> {
-        let mut frame = CapturedFrame {
-            width: 0,
-            height: 0,
-            bgra: Vec::new(),
-        };
-        self.capture_bgra_inplace(rect, &mut frame)?;
-        Ok(frame)
-    }
-
-    fn capture_bgra_inplace(
+    /// 화면을 받아 스테이징 텍스처로 옮기고, 스테이징 텍스처를 읽는다. 새 화면이 없으면
+    /// 마지막에 옮긴 것을 다시 읽는다. `rect`는 [`Self::covers`]가 참이어야 한다.
+    ///
+    /// `Ok(false)`면 아직 받은 화면이 하나도 없어 `out_frame`을 채우지 않은 것이다.
+    /// 엔진을 새로 만든 직후가 그렇다.
+    pub fn capture(
         &mut self,
         rect: WindowRect,
         out_frame: &mut CapturedFrame,
-    ) -> Result<(), String> {
-        if !rect.is_valid() {
-            return Err("Capture rect must have positive dimensions".to_string());
+    ) -> Result<bool, String> {
+        if !self.covers(rect) {
+            return Err("the window is not inside the captured monitor".to_string());
         }
+        let left = rect.left - self.bounds.left;
+        let top = rect.top - self.bounds.top;
 
-        // 출력 교체가 실패하면 옛 duplication 을 유지한 채 새 모니터 좌표로
-        // 크롭하게 되어 다른 모니터의 픽셀이 씬으로 유입된다. AcquireNextFrame
-        // 이 성공하면 Ok 가 반환되어 오염된 프레임이 정상 입력으로 처리되므로,
-        // 실패를 그대로 전파해 캡처를 중단시킨다.
-        self.ensure_output_for_rect(rect)?;
-
-        unsafe {
-            let atlas_size = self
-                .atlas_layout
-                .as_ref()
-                .filter(|_| self.enable_gpu_atlas)
-                .map(|l| (l.width, l.height));
-
-            if let Some((atlas_width, atlas_height)) = atlas_size {
-                self.ensure_staging_atlas_textures(atlas_width, atlas_height)?;
-                let is_1080p_exact = rect.width == 1920 && rect.height == 1080;
-                if !is_1080p_exact {
-                    self.ensure_normalizer()?;
+        let staging = match &mut self.staging {
+            Some(staging) => staging,
+            none => none.insert(match &self.atlas {
+                Some(atlas) => {
+                    check_layout(atlas)?;
+                    let size = (atlas.width, atlas.height);
+                    Staging::new(&self.device, self.format, size, 2)?
                 }
+                None => Staging::new(&self.device, self.format, self.desktop, 1)?,
+            }),
+        };
 
-                let mut resource = None;
-                let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
-                let timeout_ms = if out_frame.bgra.is_empty() { 50 } else { 0 };
-                let acquire_res =
-                    self.duplication
-                        .AcquireNextFrame(timeout_ms, &mut frame_info, &mut resource);
-
-                let write_idx = self.atlas_write_idx;
-                let prev_idx = 1 - write_idx;
-
-                match acquire_res {
-                    Ok(_) => {
-                        if let Some(res) = resource {
-                            let texture: ID3D11Texture2D = res
-                                .cast()
-                                .map_err(|e| format!("Query ID3D11Texture2D failed: {e}"))?;
-
-                            if self.atlas_frames_captured == 0 {
-                                let mut tex_desc = D3D11_TEXTURE2D_DESC::default();
-                                texture.GetDesc(&mut tex_desc);
-                                eprintln!(
-                                    "[CAPTURE SOURCE] {}x{} format={:?} misc=0x{:X} bind=0x{:X} usage={:?}",
-                                    tex_desc.Width,
-                                    tex_desc.Height,
-                                    tex_desc.Format,
-                                    tex_desc.MiscFlags,
-                                    tex_desc.BindFlags,
-                                    tex_desc.Usage,
-                                );
-                            }
-
-                            let staging_write = self.staging_atlas_textures[write_idx]
-                                .as_ref()
-                                .ok_or("Staging atlas texture missing")?;
-
-                            if is_1080p_exact {
-                                // Fast path: 1080p 1:1, zero draw call, direct copy from desktop texture
-                                let local_left = rect.left - self.output_bounds.left;
-                                let local_top = rect.top - self.output_bounds.top;
-                                copy_slots_to_atlas(
-                                    &self.context,
-                                    &texture,
-                                    staging_write,
-                                    local_left,
-                                    local_top,
-                                    self.width,
-                                    self.height,
-                                    self.atlas_layout.as_ref().ok_or("Atlas layout missing")?,
-                                );
-                            } else {
-                                // Normalizer path: GPU bilinear blit to 1920x1080 render target
-                                let normalizer = self.normalizer.as_mut().unwrap();
-                                let norm_tex = match normalizer.normalize(
-                                    &self.context,
-                                    &texture,
-                                    rect,
-                                    self.width,
-                                    self.height,
-                                    self.output_bounds,
-                                ) {
-                                    Ok(t) => t,
-                                    Err(e) => {
-                                        let _ = self.duplication.ReleaseFrame();
-                                        return Err(e);
-                                    }
-                                };
-                                copy_slots_to_atlas(
-                                    &self.context,
-                                    norm_tex,
-                                    staging_write,
-                                    0,
-                                    0,
-                                    super::normalizer::NORMALIZED_WIDTH,
-                                    super::normalizer::NORMALIZED_HEIGHT,
-                                    self.atlas_layout.as_ref().ok_or("Atlas layout missing")?,
-                                );
-                            }
-
-                            // GPU 명령 큐를 즉시 비동기 플러시하여 백그라운드 DMA 전송 시작
-                            self.context.Flush();
-                            let _ = self.duplication.ReleaseFrame();
-
-                            self.atlas_frames_captured += 1;
-                            if self.atlas_frames_captured == 1 {
-                                // 최초 1프레임: 아직 이전 버퍼가 없으므로 현재 버퍼 직접 맵핑 (1회 웜업)
-                                self.atlas_write_idx = prev_idx;
-                                return copy_atlas_to_buffer(
-                                    &self.context,
-                                    staging_write,
-                                    out_frame,
-                                    (atlas_width, atlas_height),
-                                    self.is_hdr_format,
-                                    self.active_sdr_white_level,
-                                );
-                            } else {
-                                // 2번째 프레임부터: 이미 지난 틱에 GPU 복사가 완료된 이전 버퍼를 맵핑 (0ms Stall!)
-                                self.atlas_write_idx = prev_idx;
-                                let staging_read =
-                                    self.staging_atlas_textures[prev_idx]
-                                        .as_ref()
-                                        .ok_or("Previous staging atlas texture missing")?;
-                                return copy_atlas_to_buffer(
-                                    &self.context,
-                                    staging_read,
-                                    out_frame,
-                                    (atlas_width, atlas_height),
-                                    self.is_hdr_format,
-                                    self.active_sdr_white_level,
-                                );
-                            }
-                        }
-                        let _ = self.duplication.ReleaseFrame();
+        let read = match AcquiredFrame::next(&self.duplication)? {
+            Some(frame) => {
+                let (write, read) = staging.next_slots();
+                let target = &staging.textures[write];
+                match &self.atlas {
+                    None => unsafe { self.context.CopyResource(target, &frame.texture) },
+                    // 1080p는 화면에서 바로 옮긴다 (그리기 호출 없음).
+                    Some(atlas) if (rect.width, rect.height) == (1920, 1080) => {
+                        copy_slots(&self.context, &frame.texture, (left, top), target, atlas);
                     }
-                    Err(err) => {
-                        let code = err.code().0 as u32;
-                        if code == 0x887A0027 {
-                            if out_frame.bgra.is_empty() {
-                                return Err("DXGI initial frame timeout".to_string());
-                            }
-                        } else {
-                            return Err(format!(
-                                "DXGI AcquireNextFrame failed with HRESULT 0x{:X}: {}",
-                                code, err
-                            ));
-                        }
-                    }
-                }
-
-                // 타임아웃(정적 화면) 시 가장 최근 완성된 버퍼를 맵핑
-                let read_idx = if self.atlas_frames_captured == 0 {
-                    write_idx
-                } else {
-                    prev_idx
-                };
-                let staging_read = self.staging_atlas_textures[read_idx]
-                    .as_ref()
-                    .ok_or("Staging atlas texture missing")?;
-                return copy_atlas_to_buffer(
-                    &self.context,
-                    staging_read,
-                    out_frame,
-                    (atlas_width, atlas_height),
-                    self.is_hdr_format,
-                    self.active_sdr_white_level,
-                );
-            }
-
-            self.ensure_staging_texture(self.width, self.height)?;
-
-            let mut resource = None;
-            let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
-
-            // 초기 프레임 미획득 시 50ms 대기하여 안정적으로 첫 프레임을 획득하고, 이후에는 0ms(논블로킹) 폴링
-            let timeout_ms = if out_frame.bgra.is_empty() { 50 } else { 0 };
-            let acquire_res =
-                self.duplication
-                    .AcquireNextFrame(timeout_ms, &mut frame_info, &mut resource);
-
-            let staging = self
-                .staging_texture
-                .as_ref()
-                .ok_or("Staging texture missing")?;
-
-            match acquire_res {
-                Ok(_) => {
-                    if let Some(res) = resource {
-                        let texture: ID3D11Texture2D = res
-                            .cast()
-                            .map_err(|e| format!("Query ID3D11Texture2D failed: {e}"))?;
-                        self.context.CopyResource(staging, &texture);
-                        let _ = self.duplication.ReleaseFrame();
-
-                        return crop_texture_to_buffer(
+                    Some(atlas) => {
+                        let normalizer = match &mut self.normalizer {
+                            Some(normalizer) => normalizer,
+                            none => none.insert(D3d11Normalizer::new(&self.device, self.format)?),
+                        };
+                        let source = normalizer.normalize(
                             &self.context,
-                            staging,
-                            self.width,
-                            self.height,
+                            &frame.texture,
                             rect,
-                            self.output_bounds,
-                            out_frame,
-                            self.is_hdr_format,
-                            self.active_sdr_white_level,
-                        );
-                    }
-                    let _ = self.duplication.ReleaseFrame();
-                }
-                Err(err) => {
-                    let code = err.code().0 as u32;
-                    if code == 0x887A0027 {
-                        if out_frame.bgra.is_empty() {
-                            return Err("DXGI initial frame timeout".to_string());
-                        }
-                    } else {
-                        return Err(format!(
-                            "DXGI AcquireNextFrame failed with HRESULT 0x{:X}: {}",
-                            code, err
-                        ));
+                            self.desktop.0,
+                            self.desktop.1,
+                            self.bounds,
+                        )?;
+                        copy_slots(&self.context, source, (0, 0), target, atlas);
                     }
                 }
+                // 옮기기를 바로 시작시켜 다음 틱에 기다리지 않고 읽게 한다.
+                unsafe { self.context.Flush() };
+                staging.newest = Some(write);
+                read
             }
+            None => match staging.newest {
+                Some(newest) => newest,
+                None => return Ok(false),
+            },
+        };
 
-            crop_texture_to_buffer(
-                &self.context,
-                staging,
-                self.width,
-                self.height,
-                rect,
-                self.output_bounds,
-                out_frame,
-                self.is_hdr_format,
-                self.active_sdr_white_level,
-            )
-        }
+        let area = match &self.atlas {
+            Some(atlas) => (0, 0, atlas.width as usize, atlas.height as usize),
+            None => (
+                left as usize,
+                top as usize,
+                rect.width as usize,
+                rect.height as usize,
+            ),
+        };
+        let texture = &staging.textures[read];
+        read_texture(
+            &self.context,
+            texture,
+            area,
+            self.scrgb_white_level,
+            out_frame,
+        )?;
+        Ok(true)
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-unsafe fn crop_texture_to_buffer(
-    context: &ID3D11DeviceContext,
-    staging: &ID3D11Texture2D,
-    desktop_width: u32,
-    desktop_height: u32,
-    rect: WindowRect,
-    output_bounds: RECT,
-    out_frame: &mut CapturedFrame,
-    is_hdr: bool,
-    white_level: f32,
-) -> Result<(), String> {
-    let mut mapped = Default::default();
-    context
-        .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
-        .map_err(|e| format!("Map texture failed: {e}"))?;
-
-    let row_pitch = mapped.RowPitch as usize;
-    let data_ptr = mapped.pData as *const u8;
-
-    let local_left = rect.left - output_bounds.left;
-    let local_top = rect.top - output_bounds.top;
-
-    let start_x = local_left.clamp(0, desktop_width as i32) as usize;
-    let start_y = local_top.clamp(0, desktop_height as i32) as usize;
-    let crop_width = (rect.width as usize).min(desktop_width as usize - start_x);
-    let crop_height = (rect.height as usize).min(desktop_height as usize - start_y);
-
-    let len = crop_width * crop_height * 4;
-    out_frame.width = crop_width as i32;
-    out_frame.height = crop_height as i32;
-    out_frame.bgra.resize(len, 0);
-
-    let src_bpp = if is_hdr { 8 } else { 4 };
-    for y in 0..crop_height {
-        let src_offset = (start_y + y) * row_pitch + start_x * src_bpp;
-        let dst_offset = y * crop_width * 4;
-        let src_row = data_ptr.add(src_offset);
-        let dst_row = out_frame.bgra.as_mut_ptr().add(dst_offset);
-
-        if is_hdr {
-            super::hdr_pipeline::convert_scrgb_fp16_to_bgra8_p3(
-                src_row,
-                dst_row,
-                crop_width,
-                white_level,
-            );
-        } else {
-            // 기존 B8G8R8A8 복사
-            std::ptr::copy_nonoverlapping(src_row, dst_row, crop_width * 4);
-        }
-    }
-
-    context.Unmap(staging, 0);
-    Ok(())
+/// CPU가 읽을 수 있는 같은 크기의 텍스처들.
+///
+/// 전체 프레임은 하나를 쓴다. 아틀라스는 둘을 번갈아 쓴다: GPU가 이번 화면을 옮기는 동안
+/// 지난 화면을 읽으므로 기다리지 않는다.
+struct Staging {
+    textures: Vec<ID3D11Texture2D>,
+    /// 마지막으로 옮긴 텍스처.
+    newest: Option<usize>,
 }
 
-#[allow(clippy::too_many_arguments)]
-unsafe fn copy_slots_to_atlas(
+impl Staging {
+    fn new(
+        device: &ID3D11Device,
+        format: DXGI_FORMAT,
+        (width, height): (u32, u32),
+        count: usize,
+    ) -> Result<Self, String> {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: format,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            MiscFlags: 0,
+        };
+        let create = |_| {
+            let mut texture = None;
+            unsafe { device.CreateTexture2D(&desc, None, Some(&mut texture)) }
+                .map_err(|e| format!("Create staging texture failed: {e}"))?;
+            texture.ok_or_else(|| "Staging texture is None".to_string())
+        };
+        Ok(Self {
+            textures: (0..count).map(create).collect::<Result<_, _>>()?,
+            newest: None,
+        })
+    }
+
+    /// 새 화면을 옮길 칸과 이번에 읽을 칸. 읽을 칸은 지난번에 옮긴 것이고, 처음이면
+    /// 지금 옮기는 것이다.
+    fn next_slots(&self) -> (usize, usize) {
+        let write = self.newest.map_or(0, |n| (n + 1) % self.textures.len());
+        (write, self.newest.unwrap_or(write))
+    }
+}
+
+/// 받아 온 화면. 버리면 돌려준다: 돌려주지 않으면 다음 화면을 받을 수 없다.
+struct AcquiredFrame<'a> {
+    texture: ID3D11Texture2D,
+    _held: HeldFrame<'a>,
+}
+
+struct HeldFrame<'a>(&'a IDXGIOutputDuplication);
+
+impl Drop for HeldFrame<'_> {
+    fn drop(&mut self) {
+        let _ = unsafe { self.0.ReleaseFrame() };
+    }
+}
+
+impl<'a> AcquiredFrame<'a> {
+    /// 기다리지 않는다. `None`은 지난번 뒤로 화면이 바뀌지 않았다는 뜻이다.
+    fn next(duplication: &'a IDXGIOutputDuplication) -> Result<Option<Self>, String> {
+        let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+        let mut resource = None;
+        match unsafe { duplication.AcquireNextFrame(0, &mut info, &mut resource) } {
+            Ok(()) => {}
+            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(None),
+            Err(e) => return Err(format!("AcquireNextFrame failed: {e}")),
+        }
+        let held = HeldFrame(duplication);
+        // 화면이 아니라 마우스만 바뀐 것이다. 엔진을 만든 뒤 처음 받는 것도 이런데, 그때는
+        // 그림이 새까맣다.
+        if info.LastPresentTime == 0 {
+            return Ok(None);
+        }
+        let texture = resource
+            .ok_or("AcquireNextFrame gave no texture")?
+            .cast()
+            .map_err(|e| format!("Query ID3D11Texture2D failed: {e}"))?;
+        Ok(Some(Self {
+            texture,
+            _held: held,
+        }))
+    }
+}
+
+/// `layout`의 사각형들을 `source`의 (`left`, `top`)을 원점으로 삼아 `target`으로 옮긴다.
+fn copy_slots(
     context: &ID3D11DeviceContext,
-    src_texture: &ID3D11Texture2D,
-    staging_atlas: &ID3D11Texture2D,
-    local_left: i32,
-    local_top: i32,
-    desktop_width: u32,
-    desktop_height: u32,
+    source: &ID3D11Texture2D,
+    (left, top): (i32, i32),
+    target: &ID3D11Texture2D,
     layout: &AtlasLayout,
 ) {
     for copy in &layout.copies {
-        let src_rect = copy.src;
-        if copy.dst_x < 0
-            || copy.dst_y < 0
-            || (copy.dst_x as u32 + src_rect.width as u32) > layout.width
-            || (copy.dst_y as u32 + src_rect.height as u32) > layout.height
-        {
-            continue;
-        }
-        let src_x = local_left + src_rect.x;
-        let src_y = local_top + src_rect.y;
-
-        if src_x < 0
-            || src_y < 0
-            || (src_x as u32 + src_rect.width as u32) > desktop_width
-            || (src_y as u32 + src_rect.height as u32) > desktop_height
-        {
-            continue;
-        }
-
-        let box_src = D3D11_BOX {
-            left: src_x as u32,
-            top: src_y as u32,
+        let src = copy.src;
+        let (x, y) = (left + src.x, top + src.y);
+        let area = D3D11_BOX {
+            left: x as u32,
+            top: y as u32,
             front: 0,
-            right: (src_x + src_rect.width) as u32,
-            bottom: (src_y + src_rect.height) as u32,
+            right: (x + src.width) as u32,
+            bottom: (y + src.height) as u32,
             back: 1,
         };
-
-        context.CopySubresourceRegion(
-            staging_atlas,
-            0,
-            copy.dst_x as u32,
-            copy.dst_y as u32,
-            0,
-            src_texture,
-            0,
-            Some(&box_src),
-        );
+        let (dst_x, dst_y) = (copy.dst_x as u32, copy.dst_y as u32);
+        unsafe {
+            context.CopySubresourceRegion(target, 0, dst_x, dst_y, 0, source, 0, Some(&area));
+        }
     }
 }
 
-unsafe fn copy_atlas_to_buffer(
+/// 스테이징 텍스처에서 `area`(x, y, 너비, 높이)를 BGRA8로 읽는다. `area`는 텍스처 안이어야 한다.
+///
+/// `scrgb_white_level`이 있으면 텍스처는 scRGB FP16이고 그 SDR 백색으로 복원한다.
+fn read_texture(
     context: &ID3D11DeviceContext,
-    staging_atlas: &ID3D11Texture2D,
+    texture: &ID3D11Texture2D,
+    (x, y, width, height): (usize, usize, usize, usize),
+    scrgb_white_level: Option<f32>,
     out_frame: &mut CapturedFrame,
-    (atlas_width, atlas_height): (u32, u32),
-    is_hdr: bool,
-    white_level: f32,
 ) -> Result<(), String> {
-    let mut mapped = Default::default();
+    out_frame.width = width as i32;
+    out_frame.height = height as i32;
+    out_frame.bgra.resize(width * height * 4, 0);
 
-    context
-        .Map(staging_atlas, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
-        .map_err(|e| format!("Map atlas texture failed: {e}"))?;
-
-    let row_pitch = mapped.RowPitch as usize;
-    let data_ptr = mapped.pData as *const u8;
-
-    let w = atlas_width as usize;
-    let h = atlas_height as usize;
-
-    let row_bytes = w * 4;
-    let len = row_bytes * h;
-
-    out_frame.width = atlas_width as i32;
-    out_frame.height = atlas_height as i32;
-    out_frame.bgra.resize(len, 0);
-
-    let dst_ptr = out_frame.bgra.as_mut_ptr();
-
-    if is_hdr {
-        // R16G16B16A16_FLOAT → BGRA8 (DCI-P3 광색역 역변환 적용)
-        for y in 0..h {
-            let src_row = data_ptr.add(y * row_pitch);
-            let dst_row = dst_ptr.add(y * row_bytes);
-
-            super::hdr_pipeline::convert_scrgb_fp16_to_bgra8_p3(src_row, dst_row, w, white_level);
-        }
-    } else {
-        // SDR: B8G8R8A8_UNORM → BGRA8
-        if row_pitch == row_bytes {
-            std::ptr::copy_nonoverlapping(data_ptr, dst_ptr, len);
-        } else {
-            for y in 0..h {
-                let src_row = data_ptr.add(y * row_pitch);
-                let dst_row = dst_ptr.add(y * row_bytes);
-
-                std::ptr::copy_nonoverlapping(src_row, dst_row, row_bytes);
+    unsafe {
+        let mut mapped = Default::default();
+        context
+            .Map(texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+            .map_err(|e| format!("Map texture failed: {e}"))?;
+        let pixels = mapped.pData as *const u8;
+        let pitch = mapped.RowPitch as usize;
+        for (row, dst) in out_frame.bgra.chunks_exact_mut(width * 4).enumerate() {
+            let line = pixels.add((y + row) * pitch);
+            match scrgb_white_level {
+                Some(level) => {
+                    let (src, dst) = (line.add(x * 8), dst.as_mut_ptr());
+                    convert_scrgb_fp16_to_bgra8_p3(src, dst, width, level);
+                }
+                None => std::ptr::copy_nonoverlapping(line.add(x * 4), dst.as_mut_ptr(), dst.len()),
             }
         }
+        context.Unmap(texture, 0);
     }
-
-    context.Unmap(staging_atlas, 0);
-
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::Graphics::Dxgi::IDXGIOutput6;
+    use overmax_frame::RawRoiRect;
 
     #[test]
-    fn test_dxgi_output6_check() {
-        use windows::Win32::Graphics::Dxgi::Common::{
-            DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
-            DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
+    fn a_monitor_contains_only_whole_windows() {
+        // The second monitor, to the left of the first.
+        let bounds = RECT {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1080,
         };
-        unsafe {
-            if let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() {
-                let mut adapter_idx = 0;
-                while let Ok(adapter) = factory.EnumAdapters1(adapter_idx) {
-                    let mut out_idx = 0;
-                    while let Ok(output) = adapter.EnumOutputs(out_idx) {
-                        if let Ok(desc) = output.GetDesc() {
-                            let dev_name = String::from_utf16_lossy(&desc.DeviceName);
-                            println!("Adapter {} Output {}: {}", adapter_idx, out_idx, dev_name);
-                            if let Ok(output6) = output.cast::<IDXGIOutput6>() {
-                                if let Ok(desc1) = output6.GetDesc1() {
-                                    let is_hdr = desc1.ColorSpace
-                                        == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
-                                        || desc1.ColorSpace
-                                            == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
-                                        || desc1.BitsPerColor > 8;
-                                    let is_sdr =
-                                        desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-                                    println!(
-                                        "  is_hdr: {}, is_sdr: {}, BitsPerColor: {}, MaxLum: {}",
-                                        is_hdr, is_sdr, desc1.BitsPerColor, desc1.MaxLuminance
-                                    );
-                                    assert!(
-                                        desc1.BitsPerColor >= 8,
-                                        "BitsPerColor should be at least 8"
-                                    );
-                                }
-                            }
-                        }
-                        out_idx += 1;
-                    }
-                    adapter_idx += 1;
-                }
-            }
-        }
+        let window = |left, top, width, height| WindowRect {
+            left,
+            top,
+            width,
+            height,
+        };
+        assert!(contains(&bounds, window(-1920, 0, 1920, 1080)));
+        assert!(contains(&bounds, window(-1500, 100, 1280, 720)));
+        assert!(!contains(&bounds, window(-1919, 0, 1920, 1080)));
+        assert!(!contains(&bounds, window(-1920, -1, 1920, 1080)));
+        assert!(!contains(&bounds, window(0, 0, 1920, 1080)));
+        assert!(!contains(&bounds, window(-1000, 0, 0, 0)));
+    }
+
+    #[test]
+    fn an_atlas_layout_has_to_stay_in_range() {
+        let layout = |x, dst_x| AtlasLayout {
+            width: 64,
+            height: 64,
+            copies: vec![AtlasCopy {
+                src: RawRoiRect {
+                    x,
+                    y: 0,
+                    width: 32,
+                    height: 32,
+                },
+                dst_x,
+                dst_y: 0,
+            }],
+        };
+        assert!(check_layout(&layout(1888, 32)).is_ok());
+        assert!(check_layout(&layout(1889, 32)).is_err());
+        assert!(check_layout(&layout(1888, 33)).is_err());
+        assert!(check_layout(&layout(-1, 0)).is_err());
     }
 }

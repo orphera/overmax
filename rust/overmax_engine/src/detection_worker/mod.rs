@@ -3,7 +3,7 @@
 use crate::DetectionPipeline;
 use overmax_capture::{AdaptiveCaptureEngine, CaptureEngine, CaptureErrorAction};
 #[cfg(target_os = "linux")]
-use overmax_capture::{FocusObservation, FocusSource, FocusState, PresentationObservation};
+use overmax_capture::{FocusState, PresentationObservation};
 use overmax_capture::{SharedPresentationObservation, WindowTracker};
 use overmax_core::GameSessionState;
 use overmax_data::{DataCompatibility, ImageIndexDb, Settings};

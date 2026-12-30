@@ -1,4 +1,3 @@
-use crate::capture_engine::CaptureEngine;
 use crate::window_tracker::WindowRect;
 use overmax_frame::CapturedFrame;
 use std::ptr::null_mut;
@@ -8,101 +7,78 @@ use windows_sys::Win32::Graphics::Gdi::{
     SRCCOPY,
 };
 
+/// Copies the screen with BitBlt. The bitmap is kept while the size stays the same.
+#[derive(Default)]
 pub struct GdiCaptureEngine {
-    screen_dc: Option<HDC>,
-    memory_dc: Option<HDC>,
-    hbitmap: Option<HBITMAP>,
+    bitmap: Option<ScreenBitmap>,
+}
+
+/// A bitmap of one size and the device contexts to copy the screen into it.
+struct ScreenBitmap {
+    screen_dc: HDC,
+    memory_dc: HDC,
+    hbitmap: HBITMAP,
     bits: *mut u8,
     width: i32,
     height: i32,
 }
 
-unsafe impl Send for GdiCaptureEngine {}
-unsafe impl Sync for GdiCaptureEngine {}
-
-impl GdiCaptureEngine {
-    pub fn new() -> Result<Self, String> {
-        Ok(Self {
-            screen_dc: None,
-            memory_dc: None,
-            hbitmap: None,
+impl ScreenBitmap {
+    fn new(width: i32, height: i32) -> Result<Self, String> {
+        // Dropping a half-made value on an early return releases what exists so far:
+        // the release functions do nothing with a null handle.
+        let mut this = Self {
+            screen_dc: null_mut(),
+            memory_dc: null_mut(),
+            hbitmap: null_mut(),
             bits: null_mut(),
-            width: 0,
-            height: 0,
-        })
-    }
-
-    fn init_resources(&mut self, width: i32, height: i32) -> Result<(), String> {
+            width,
+            height,
+        };
         unsafe {
-            let screen_dc = GetDC(null_mut());
-            if screen_dc.is_null() {
+            this.screen_dc = GetDC(null_mut());
+            if this.screen_dc.is_null() {
                 return Err("GetDC failed".to_string());
             }
-            self.screen_dc = Some(screen_dc);
-
-            let memory_dc = CreateCompatibleDC(screen_dc);
-            if memory_dc.is_null() {
-                ReleaseDC(null_mut(), screen_dc);
-                self.screen_dc = None;
+            this.memory_dc = CreateCompatibleDC(this.screen_dc);
+            if this.memory_dc.is_null() {
                 return Err("CreateCompatibleDC failed".to_string());
             }
-            self.memory_dc = Some(memory_dc);
-
             let mut bits = null_mut();
             let info = bitmap_info(width, height);
-            let hbitmap =
-                CreateDIBSection(memory_dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-            if hbitmap.is_null() || bits.is_null() {
-                DeleteDC(memory_dc);
-                ReleaseDC(null_mut(), screen_dc);
-                self.screen_dc = None;
-                self.memory_dc = None;
+            this.hbitmap = CreateDIBSection(
+                this.memory_dc,
+                &info,
+                DIB_RGB_COLORS,
+                &mut bits,
+                null_mut(),
+                0,
+            );
+            if this.hbitmap.is_null() || bits.is_null() {
                 return Err("CreateDIBSection failed".to_string());
             }
-            self.hbitmap = Some(hbitmap);
-            self.bits = bits.cast();
-            self.width = width;
-            self.height = height;
-
-            let previous = SelectObject(memory_dc, hbitmap);
-            if previous.is_null() {
-                self.release_resources();
+            this.bits = bits.cast();
+            if SelectObject(this.memory_dc, this.hbitmap).is_null() {
                 return Err("SelectObject failed".to_string());
             }
         }
-        Ok(())
+        Ok(this)
     }
+}
 
-    fn release_resources(&mut self) {
+impl Drop for ScreenBitmap {
+    fn drop(&mut self) {
         unsafe {
-            if let Some(hbitmap) = self.hbitmap.take() {
-                DeleteObject(hbitmap);
-            }
-            if let Some(memory_dc) = self.memory_dc.take() {
-                DeleteDC(memory_dc);
-            }
-            if let Some(screen_dc) = self.screen_dc.take() {
-                ReleaseDC(null_mut(), screen_dc);
-            }
-            self.bits = null_mut();
-            self.width = 0;
-            self.height = 0;
+            // The bitmap is selected into memory_dc, so the DC goes first.
+            DeleteDC(self.memory_dc);
+            DeleteObject(self.hbitmap);
+            ReleaseDC(null_mut(), self.screen_dc);
         }
     }
 }
 
-impl CaptureEngine for GdiCaptureEngine {
-    fn capture_bgra(&mut self, rect: WindowRect) -> Result<CapturedFrame, String> {
-        let mut frame = CapturedFrame {
-            width: 0,
-            height: 0,
-            bgra: Vec::new(),
-        };
-        self.capture_bgra_inplace(rect, &mut frame)?;
-        Ok(frame)
-    }
-
-    fn capture_bgra_inplace(
+impl GdiCaptureEngine {
+    pub fn capture(
         &mut self,
         rect: WindowRect,
         out_frame: &mut CapturedFrame,
@@ -111,53 +87,40 @@ impl CaptureEngine for GdiCaptureEngine {
             return Err("capture rect must have positive dimensions".to_string());
         }
 
-        if self.width != rect.width || self.height != rect.height || self.hbitmap.is_none() {
-            self.release_resources();
-            self.init_resources(rect.width, rect.height)?;
-        }
-
-        let screen_dc = self.screen_dc.ok_or("Screen DC not initialized")?;
-        let memory_dc = self.memory_dc.ok_or("Memory DC not initialized")?;
+        let same_size = |b: &ScreenBitmap| (b.width, b.height) == (rect.width, rect.height);
+        let bitmap = match self.bitmap.take().filter(same_size) {
+            Some(bitmap) => bitmap,
+            None => ScreenBitmap::new(rect.width, rect.height)?,
+        };
+        let bitmap = self.bitmap.insert(bitmap);
 
         let ok = unsafe {
             BitBlt(
-                memory_dc,
+                bitmap.memory_dc,
                 0,
                 0,
                 rect.width,
                 rect.height,
-                screen_dc,
+                bitmap.screen_dc,
                 rect.left,
                 rect.top,
                 SRCCOPY,
             )
         };
-
         if ok == 0 {
             return Err("BitBlt failed".to_string());
         }
 
         let len = (rect.width as usize) * (rect.height as usize) * 4;
-
         out_frame.width = rect.width;
         out_frame.height = rect.height;
         out_frame.bgra.resize(len, 0);
-
-        unsafe {
-            let src_slice = std::slice::from_raw_parts(self.bits, len);
-            out_frame.bgra.copy_from_slice(src_slice);
-        }
-
+        // `bits` points at the bitmap's own width * height * 4 bytes.
+        let pixels = unsafe { std::slice::from_raw_parts(bitmap.bits, len) };
+        out_frame.bgra.copy_from_slice(pixels);
         Ok(())
     }
 }
-
-impl Drop for GdiCaptureEngine {
-    fn drop(&mut self) {
-        self.release_resources();
-    }
-}
-
 fn bitmap_info(width: i32, height: i32) -> BITMAPINFO {
     BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
@@ -175,20 +138,17 @@ fn bitmap_info(width: i32, height: i32) -> BITMAPINFO {
 
 #[cfg(test)]
 mod tests {
-    use super::GdiCaptureEngine;
-    use crate::capture_engine::CaptureEngine;
-    use crate::window_tracker::WindowRect;
+    use super::*;
 
     #[test]
     fn rejects_invalid_capture_rect() {
-        let mut capturer = GdiCaptureEngine::new().unwrap();
-        let result = capturer.capture_bgra(WindowRect {
+        let rect = WindowRect {
             left: 0,
             top: 0,
             width: 0,
             height: 10,
-        });
-
+        };
+        let result = GdiCaptureEngine::default().capture(rect, &mut CapturedFrame::default());
         assert!(result.is_err());
     }
 }

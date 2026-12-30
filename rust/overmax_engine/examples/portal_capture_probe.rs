@@ -21,7 +21,7 @@ fn main() -> Result<(), String> {
         if let Some(stamp) = capture.take_frame(&mut frame) {
             eprintln!(
                 "frame={} generation={} size={}x{} bytes={}",
-                stamp.sequence,
+                received + 1,
                 stamp.format_generation,
                 frame.width,
                 frame.height,

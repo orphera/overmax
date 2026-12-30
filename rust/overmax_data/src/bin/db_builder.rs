@@ -147,7 +147,8 @@ fn process_image(path: &Path) -> Result<ProcessResult, String> {
         overmax_cv::compute_image_hashes(&bgra, 64, 64, 4).map_err(|e| format!("{:?}", e))?;
 
     // 4. Compute Grid Histogram (4x4 RGB, 동일한 64x64 해상도의 정규화 공간에서 추출)
-    let grid_hist = overmax_cv::compute_grid_histogram(&bgra, 64, 64, 4);
+    let grid_hist =
+        overmax_cv::compute_grid_histogram(&bgra, 64, 64, 4).map_err(|e| format!("{:?}", e))?;
 
     // 5. Compute HOG Feature (구버전 클라이언트 및 외부 파이프라인과의 하위 호환성을 위해 1764차원 HOG 계산)
     let hog = overmax_cv::compute_image_hog(&bgra, 64, 64, 4).map_err(|e| format!("{:?}", e))?;

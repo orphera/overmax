@@ -6,8 +6,6 @@ mod pixels;
 mod receiver;
 mod session;
 
-pub use pixels::copy_mapped_frame;
-
 use overmax_frame::CapturedFrame;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -23,12 +21,14 @@ pub enum PortalStatus {
     Failed(String),
 }
 
+/// A frame older than this no longer shows the current screen.
+const STALE_AFTER: Duration = Duration::from_secs(2);
+
 pub(super) struct Mailbox {
     status: PortalStatus,
     frame: CapturedFrame,
-    ready: bool,
+    /// When the waiting frame arrived; `None` when no frame is waiting.
     received: Option<Instant>,
-    sequence: u64,
     format_generation: u64,
     accepting: bool,
 }
@@ -38,16 +38,13 @@ impl Mailbox {
         Self {
             status: PortalStatus::Selecting,
             frame: CapturedFrame::default(),
-            ready: false,
             received: None,
-            sequence: 0,
             format_generation: 0,
             accepting: true,
         }
     }
 
     fn invalidate(&mut self) {
-        self.ready = false;
         self.received = None;
     }
 
@@ -60,17 +57,15 @@ impl Mailbox {
     }
 
     fn take(&mut self, output: &mut CapturedFrame, now: Instant) -> Option<FrameStamp> {
-        if self.status != PortalStatus::Streaming || !self.ready || !self.accepting {
+        if self.status != PortalStatus::Streaming || !self.accepting {
             return None;
         }
-        self.ready = false;
-        let received = self.received?;
-        if now.saturating_duration_since(received) > Duration::from_secs(2) {
+        let received = self.received.take()?;
+        if now.saturating_duration_since(received) > STALE_AFTER {
             return None;
         }
         std::mem::swap(&mut self.frame, output);
         Some(FrameStamp {
-            sequence: self.sequence,
             format_generation: self.format_generation,
             received,
         })
@@ -81,7 +76,6 @@ impl Mailbox {
 /// require the caller to reset detection history before using the new frame.
 #[derive(Clone, Copy, Debug)]
 pub struct FrameStamp {
-    pub sequence: u64,
     pub format_generation: u64,
     pub received: Instant,
 }
@@ -205,9 +199,7 @@ mod tests {
                 height: 1,
                 bgra: vec![1, 2, 3, 255],
             },
-            ready: true,
             received: Some(Instant::now()),
-            sequence: 7,
             format_generation: 2,
             accepting: true,
         }
@@ -218,7 +210,6 @@ mod tests {
         let mut mailbox = delivered();
         let mut frame = CapturedFrame::default();
         let stamp = mailbox.take(&mut frame, Instant::now()).unwrap();
-        assert_eq!(stamp.sequence, 7);
         assert_eq!(stamp.format_generation, 2);
         assert_eq!(frame.bgra, [1, 2, 3, 255]);
         assert!(mailbox.take(&mut frame, Instant::now()).is_none());

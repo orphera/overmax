@@ -35,15 +35,15 @@ impl LinuxFocusPolicy {
 
     pub(super) fn update(
         &mut self,
-        observation: FocusObservation,
+        state: FocusState,
         committed_at: Instant,
         now: Instant,
     ) -> (bool, Option<LinuxFocusLoss>) {
-        if self.observed != Some(observation.state) {
-            self.observed = Some(observation.state);
+        if self.observed != Some(state) {
+            self.observed = Some(state);
             self.observed_since = Some(committed_at.min(now));
         }
-        if observation.state == FocusState::Focused {
+        if state == FocusState::Focused {
             self.foreground = true;
             return (true, None);
         }
@@ -51,7 +51,7 @@ impl LinuxFocusPolicy {
             return (false, None);
         }
         let elapsed = now.saturating_duration_since(self.observed_since.unwrap_or(now));
-        let loss = match observation.state {
+        let loss = match state {
             FocusState::Focused => None,
             FocusState::Background if elapsed >= BACKGROUND_DEBOUNCE => {
                 Some(LinuxFocusLoss::Background)
@@ -82,14 +82,10 @@ pub(super) fn capture_target_resized(
 }
 
 pub(super) fn effective_focus(
-    x11: FocusObservation,
+    x11: FocusState,
     presentation: Option<PresentationObservation>,
-) -> FocusObservation {
-    presentation.map_or(x11, |presentation| FocusObservation {
-        state: presentation.focus,
-        source: FocusSource::WaylandForeignToplevel,
-        generation: presentation.generation,
-    })
+) -> FocusState {
+    presentation.map_or(x11, |presentation| presentation.focus)
 }
 
 pub(super) fn initialize_winrt(_log_tx: &Sender<String>) {}
@@ -100,7 +96,7 @@ pub(super) struct PlatformState {
     #[cfg(feature = "portal-capture")]
     pub(super) portal: Option<PortalConnection>,
     pub(super) window_snapshot: Option<WindowSnapshot>,
-    pub(super) focus_observation: Option<FocusObservation>,
+    pub(super) focus_observation: Option<FocusState>,
     pub(super) focus_policy: LinuxFocusPolicy,
 }
 
@@ -218,7 +214,7 @@ impl DetectionWorker {
                 self.request_repaint();
             }
             if poll.handling {
-                if let Some((_stamp, observed)) = poll.frame {
+                if let Some(observed) = poll.frame {
                     let current = self
                         .presentation_observation
                         .lock()
@@ -514,21 +510,13 @@ mod tests {
     use super::*;
     use crate::detection_worker::tests::snapshot;
     use overmax_capture::{CaptureEngine, CaptureErrorAction};
-    use overmax_capture::{FocusObservation, FocusSource, FocusState, PresentationObservation};
+    use overmax_capture::{FocusState, PresentationObservation};
     use overmax_data::ImageIndexDb;
     use overmax_data::Settings;
     use overmax_frame::CapturedFrame;
     use overmax_frame::WindowRect;
     use std::sync::mpsc;
     struct FailedCapture(CaptureErrorAction);
-
-    fn focus(state: FocusState, generation: u64) -> FocusObservation {
-        FocusObservation {
-            state,
-            source: FocusSource::EwmhActiveWindow,
-            generation,
-        }
-    }
 
     impl CaptureEngine for FailedCapture {
         fn capture_bgra(&mut self, _rect: WindowRect) -> Result<CapturedFrame, String> {
@@ -577,13 +565,13 @@ mod tests {
         let mut policy = LinuxFocusPolicy::new();
 
         assert_eq!(
-            policy.update(focus(FocusState::Focused, 1), start, start),
+            policy.update(FocusState::Focused, start, start),
             (true, None)
         );
         let background_commit = start + std::time::Duration::from_millis(100);
         assert_eq!(
             policy.update(
-                focus(FocusState::Background, 2),
+                FocusState::Background,
                 background_commit,
                 background_commit + std::time::Duration::from_millis(299)
             ),
@@ -591,7 +579,7 @@ mod tests {
         );
         assert_eq!(
             policy.update(
-                focus(FocusState::Background, 2),
+                FocusState::Background,
                 background_commit,
                 background_commit + std::time::Duration::from_millis(300)
             ),
@@ -599,7 +587,7 @@ mod tests {
         );
         assert_eq!(
             policy.update(
-                focus(FocusState::Background, 2),
+                FocusState::Background,
                 background_commit,
                 start + std::time::Duration::from_secs(2)
             ),
@@ -608,25 +596,17 @@ mod tests {
 
         let focused_commit = start + std::time::Duration::from_secs(3);
         assert_eq!(
-            policy.update(
-                focus(FocusState::Focused, 3),
-                focused_commit,
-                focused_commit
-            ),
+            policy.update(FocusState::Focused, focused_commit, focused_commit),
             (true, None)
         );
         let unknown_commit = focused_commit + std::time::Duration::from_millis(100);
         assert_eq!(
-            policy.update(
-                focus(FocusState::Unknown, 4),
-                unknown_commit,
-                unknown_commit
-            ),
+            policy.update(FocusState::Unknown, unknown_commit, unknown_commit),
             (true, None)
         );
         assert_eq!(
             policy.update(
-                focus(FocusState::Unknown, 4),
+                FocusState::Unknown,
                 unknown_commit,
                 unknown_commit + std::time::Duration::from_millis(999)
             ),
@@ -634,7 +614,7 @@ mod tests {
         );
         assert_eq!(
             policy.update(
-                focus(FocusState::Unknown, 4),
+                FocusState::Unknown,
                 unknown_commit,
                 unknown_commit + std::time::Duration::from_secs(1)
             ),
@@ -642,7 +622,7 @@ mod tests {
         );
         assert_eq!(
             policy.update(
-                focus(FocusState::Unknown, 4),
+                FocusState::Unknown,
                 unknown_commit,
                 unknown_commit + std::time::Duration::from_secs(2)
             ),
@@ -655,7 +635,7 @@ mod tests {
         let now = std::time::Instant::now();
         for state in [FocusState::Background, FocusState::Unknown] {
             let mut policy = LinuxFocusPolicy::new();
-            assert_eq!(policy.update(focus(state, 1), now, now), (false, None));
+            assert_eq!(policy.update(state, now, now), (false, None));
         }
     }
 
@@ -695,23 +675,18 @@ mod tests {
 
     #[test]
     fn wayland_focus_overrides_x11_fallback() {
-        let x11 = focus(FocusState::Background, 4);
+        let x11 = FocusState::Background;
         let presentation = PresentationObservation {
             target_epoch: 1,
             focus: FocusState::Focused,
             fullscreen: Some(true),
-            generation: 7,
             committed_at: std::time::Instant::now(),
         };
 
         assert_eq!(effective_focus(x11, None), x11);
         assert_eq!(
             effective_focus(x11, Some(presentation)),
-            FocusObservation {
-                state: FocusState::Focused,
-                source: FocusSource::WaylandForeignToplevel,
-                generation: 7,
-            }
+            FocusState::Focused
         );
     }
 

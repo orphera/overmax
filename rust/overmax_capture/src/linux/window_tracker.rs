@@ -1,22 +1,5 @@
 use crate::window_tracker::{FocusState, WindowRect, WindowSnapshot};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FocusSource {
-    WaylandForeignToplevel,
-    EwmhFocusedState,
-    EwmhActiveWindow,
-    XInputFocus,
-    None,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FocusObservation {
-    pub state: FocusState,
-    pub source: FocusSource,
-    pub generation: u64,
-}
-
-use std::cell::Cell;
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyError;
 use x11rb::protocol::xproto::{
@@ -46,7 +29,6 @@ struct TrackerConnection {
     root: Window,
     atoms: Atoms,
     supported_atoms: Vec<Atom>,
-    last_focus: Cell<Option<FocusObservation>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,12 +42,6 @@ struct WindowSearch {
     target: Option<Window>,
     #[cfg_attr(not(any(debug_assertions, feature = "telemetry")), allow(dead_code))]
     client_list: Option<Vec<Window>>,
-}
-
-struct RawFocusObservation {
-    focus: FocusObservation,
-    #[cfg_attr(not(any(debug_assertions, feature = "telemetry")), allow(dead_code))]
-    active_window: Option<Window>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -94,7 +70,7 @@ impl WindowTracker {
         }
     }
 
-    pub fn game_snapshot(&self) -> Result<Option<(WindowSnapshot, FocusObservation)>, String> {
+    pub fn game_snapshot(&self) -> Result<Option<(WindowSnapshot, FocusState)>, String> {
         self.connection
             .as_ref()
             .map_err(Clone::clone)
@@ -107,7 +83,7 @@ impl WindowTracker {
         &self,
     ) -> Result<
         (
-            Option<(WindowSnapshot, FocusObservation)>,
+            Option<(WindowSnapshot, FocusState)>,
             Option<WindowFocusTelemetry>,
         ),
         String,
@@ -138,7 +114,6 @@ impl TrackerConnection {
             root,
             atoms,
             supported_atoms,
-            last_focus: Cell::new(None),
         })
     }
 
@@ -147,7 +122,7 @@ impl TrackerConnection {
         title: &[u8],
     ) -> Result<
         (
-            Option<(WindowSnapshot, FocusObservation)>,
+            Option<(WindowSnapshot, FocusState)>,
             Option<WindowFocusTelemetry>,
         ),
         String,
@@ -183,16 +158,39 @@ impl TrackerConnection {
         if !rect.is_valid() {
             return Ok((None, None));
         }
-        let focus = self.focus_observation(window, search.client_list.as_deref())?;
-        let Some(fullscreen) = self.is_fullscreen(window)? else {
+        let Some(state) = reply_or_window_gone(
+            self.conn
+                .get_property(
+                    false,
+                    window,
+                    self.atoms._NET_WM_STATE,
+                    AtomEnum::ATOM,
+                    0,
+                    32,
+                )
+                .map_err(|error| error.to_string())?
+                .reply(),
+        )?
+        else {
             return Ok((None, None));
         };
+        let state = parse_atom_list(&state).unwrap_or_default();
+        let fullscreen = state.contains(&self.atoms._NET_WM_STATE_FULLSCREEN);
+        let focused_state = self.supports(self.atoms._NET_WM_STATE)
+            && self.supports(self.atoms._NET_WM_STATE_FOCUSED)
+            && state.contains(&self.atoms._NET_WM_STATE_FOCUSED);
+        #[cfg_attr(
+            not(any(debug_assertions, feature = "telemetry")),
+            allow(unused_variables)
+        )]
+        let (focus, active_window) =
+            self.focus(window, focused_state, search.client_list.as_deref())?;
         #[cfg(any(debug_assertions, feature = "telemetry"))]
         let focus_telemetry = Some(WindowFocusTelemetry {
             target_xid: u64::from(window),
-            active_xid: focus.active_window.map(u64::from),
+            active_xid: active_window.map(u64::from),
             active_in_client_list: active_window_membership(
-                focus.active_window,
+                active_window,
                 search.client_list.as_deref(),
             ),
         });
@@ -203,10 +201,10 @@ impl TrackerConnection {
                 WindowSnapshot {
                     window: u64::from(window),
                     rect,
-                    foreground: focus.focus.state == FocusState::Focused,
+                    foreground: focus == FocusState::Focused,
                     fullscreen,
                 },
-                focus.focus,
+                focus,
             )),
             focus_telemetry,
         ))
@@ -293,84 +291,43 @@ impl TrackerConnection {
             && wm_name.value == title)
     }
 
-    fn focus_observation(
+    /// The focus state and the active window it was judged from.
+    fn focus(
         &self,
         target: Window,
+        target_focused_state: bool,
         client_list: Option<&[Window]>,
-    ) -> Result<RawFocusObservation, String> {
+    ) -> Result<(FocusState, Option<Window>), String> {
         let active_window = if self.supports(self.atoms._NET_ACTIVE_WINDOW) {
             self.property_window(self.root, self.atoms._NET_ACTIVE_WINDOW)?
         } else {
             None
         };
-        let input_window = match self
-            .conn
-            .get_input_focus()
-            .map_err(|error| error.to_string())?
-            .reply()
-        {
-            Ok(reply) => Some(reply.focus),
-            Err(ReplyError::X11Error(_)) => None,
-            Err(ReplyError::ConnectionError(error)) => return Err(error.to_string()),
-        };
-        let target_focused_state = self.supports(self.atoms._NET_WM_STATE)
-            && self.supports(self.atoms._NET_WM_STATE_FOCUSED)
-            && self.window_has_atom(
-                target,
-                self.atoms._NET_WM_STATE,
-                self.atoms._NET_WM_STATE_FOCUSED,
-            )?;
+        let input_window = reply_or_refused(
+            self.conn
+                .get_input_focus()
+                .map_err(|error| error.to_string())?
+                .reply(),
+        )?
+        .map(|reply| reply.focus);
         let evidence = FocusEvidence {
             active: self.normalize_managed_client(active_window, target, client_list)?,
             input: self.normalize_managed_client(input_window, target, client_list)?,
             target_focused_state,
         };
-        let (state, source) = decide_focus(evidence);
-        Ok(RawFocusObservation {
-            focus: self.commit_focus(state, source),
-            active_window,
-        })
+        Ok((decide_focus(evidence), active_window))
     }
 
     fn property_window(&self, window: Window, property: Atom) -> Result<Option<Window>, String> {
-        let reply = self
-            .conn
-            .get_property(false, window, property, AtomEnum::WINDOW, 0, 1)
-            .map_err(|error| error.to_string())?
-            .reply();
-        let reply = match reply {
-            Ok(reply) => reply,
-            Err(ReplyError::X11Error(_)) => return Ok(None),
-            Err(ReplyError::ConnectionError(error)) => return Err(error.to_string()),
-        };
-        Ok(
-            (reply.type_ == u32::from(AtomEnum::WINDOW) && reply.format == 32)
-                .then(|| reply.value32().and_then(|mut values| values.next()))
-                .flatten(),
-        )
-    }
-
-    fn window_has_atom(
-        &self,
-        window: Window,
-        property: Atom,
-        expected: Atom,
-    ) -> Result<bool, String> {
-        let reply = self
-            .conn
-            .get_property(false, window, property, AtomEnum::ATOM, 0, 32)
-            .map_err(|error| error.to_string())?
-            .reply();
-        let reply = match reply {
-            Ok(reply) => reply,
-            Err(ReplyError::X11Error(_)) => return Ok(false),
-            Err(ReplyError::ConnectionError(error)) => return Err(error.to_string()),
-        };
-        Ok(reply.type_ == u32::from(AtomEnum::ATOM)
-            && reply.format == 32
-            && reply
-                .value32()
-                .is_some_and(|atoms| atoms.into_iter().any(|atom| atom == expected)))
+        let reply = reply_or_refused(
+            self.conn
+                .get_property(false, window, property, AtomEnum::WINDOW, 0, 1)
+                .map_err(|error| error.to_string())?
+                .reply(),
+        )?;
+        Ok(reply
+            .filter(|reply| reply.type_ == u32::from(AtomEnum::WINDOW) && reply.format == 32)
+            .and_then(|reply| reply.value32()?.next()))
     }
 
     fn normalize_managed_client(
@@ -392,15 +349,14 @@ impl TrackerConnection {
             if client_list.is_some_and(|clients| clients.contains(&window)) {
                 return Ok(Some(ManagedClient::Other));
             }
-            let tree = match self
-                .conn
-                .query_tree(window)
-                .map_err(|error| error.to_string())?
-                .reply()
-            {
-                Ok(tree) => tree,
-                Err(ReplyError::X11Error(_)) => return Ok(None),
-                Err(ReplyError::ConnectionError(error)) => return Err(error.to_string()),
+            let tree = reply_or_refused(
+                self.conn
+                    .query_tree(window)
+                    .map_err(|error| error.to_string())?
+                    .reply(),
+            )?;
+            let Some(tree) = tree else {
+                return Ok(None);
             };
             if tree.parent == x11rb::NONE || tree.parent == window {
                 return Ok(None);
@@ -410,52 +366,8 @@ impl TrackerConnection {
         Ok(None)
     }
 
-    fn commit_focus(&self, state: FocusState, source: FocusSource) -> FocusObservation {
-        if let Some(previous) = self.last_focus.get() {
-            if previous.state == state && previous.source == source {
-                return previous;
-            }
-        }
-        let generation = self
-            .last_focus
-            .get()
-            .map_or(1, |previous| previous.generation.wrapping_add(1));
-        let observation = FocusObservation {
-            state,
-            source,
-            generation,
-        };
-        self.last_focus.set(Some(observation));
-        observation
-    }
-
     fn supports(&self, atom: Atom) -> bool {
         self.supported_atoms.contains(&atom)
-    }
-
-    fn is_fullscreen(&self, window: Window) -> Result<Option<bool>, String> {
-        let reply = reply_or_window_gone(
-            self.conn
-                .get_property(
-                    false,
-                    window,
-                    self.atoms._NET_WM_STATE,
-                    AtomEnum::ATOM,
-                    0,
-                    32,
-                )
-                .map_err(|error| error.to_string())?
-                .reply(),
-        )?;
-        Ok(reply.map(|reply| {
-            reply.type_ == u32::from(AtomEnum::ATOM)
-                && reply.format == 32
-                && reply.value32().is_some_and(|atoms| {
-                    atoms
-                        .into_iter()
-                        .any(|atom| atom == self.atoms._NET_WM_STATE_FULLSCREEN)
-                })
-        }))
     }
 
     fn activate(&self, window: Window) -> Result<(), String> {
@@ -493,30 +405,17 @@ pub fn restore_foreground_by_title(title: &str) -> bool {
         .is_ok_and(|connection| connection.activate(window).is_ok())
 }
 
-fn decide_focus(evidence: FocusEvidence) -> (FocusState, FocusSource) {
-    let target = matches!(evidence.active, Some(ManagedClient::Target))
-        || matches!(evidence.input, Some(ManagedClient::Target));
-    let other = matches!(evidence.active, Some(ManagedClient::Other))
-        || matches!(evidence.input, Some(ManagedClient::Other));
-    if (target && other) || (evidence.target_focused_state && other) {
-        return (FocusState::Unknown, FocusSource::None);
+/// Focus is known only when the evidence agrees: some of it names a window, and all of it
+/// names the same side. The state property alone never proves focus, but it can object.
+fn decide_focus(evidence: FocusEvidence) -> FocusState {
+    let seen = [evidence.active, evidence.input];
+    let target = seen.contains(&Some(ManagedClient::Target));
+    let other = seen.contains(&Some(ManagedClient::Other));
+    match (target, other) {
+        (true, false) => FocusState::Focused,
+        (false, true) if !evidence.target_focused_state => FocusState::Background,
+        _ => FocusState::Unknown,
     }
-    if matches!(evidence.active, Some(ManagedClient::Target)) {
-        return (FocusState::Focused, FocusSource::EwmhActiveWindow);
-    }
-    if matches!(evidence.input, Some(ManagedClient::Target)) {
-        return (FocusState::Focused, FocusSource::XInputFocus);
-    }
-    if matches!(evidence.active, Some(ManagedClient::Other)) {
-        return (FocusState::Background, FocusSource::EwmhActiveWindow);
-    }
-    if matches!(evidence.input, Some(ManagedClient::Other)) {
-        return (FocusState::Background, FocusSource::XInputFocus);
-    }
-    if evidence.target_focused_state {
-        return (FocusState::Unknown, FocusSource::EwmhFocusedState);
-    }
-    (FocusState::Unknown, FocusSource::None)
 }
 
 fn query_supported_atoms(
@@ -524,15 +423,14 @@ fn query_supported_atoms(
     root: Window,
     property: Atom,
 ) -> Result<Vec<Atom>, String> {
-    let reply = conn
-        .get_property(false, root, property, AtomEnum::ATOM, 0, u32::MAX)
-        .map_err(|error| error.to_string())?
-        .reply();
-    match reply {
-        Ok(reply) => Ok(parse_atom_list(&reply).unwrap_or_default()),
-        Err(ReplyError::X11Error(_)) => Ok(Vec::new()),
-        Err(ReplyError::ConnectionError(error)) => Err(error.to_string()),
-    }
+    let reply = reply_or_refused(
+        conn.get_property(false, root, property, AtomEnum::ATOM, 0, u32::MAX)
+            .map_err(|error| error.to_string())?
+            .reply(),
+    )?;
+    Ok(reply
+        .and_then(|reply| parse_atom_list(&reply))
+        .unwrap_or_default())
 }
 
 fn parse_atom_list(reply: &GetPropertyReply) -> Option<Vec<Atom>> {
@@ -581,6 +479,16 @@ fn unique_window(windows: &[Window]) -> Option<Window> {
     }
 }
 
+/// For optional evidence: any X11 error means there is none. Only a lost connection fails.
+fn reply_or_refused<T>(reply: Result<T, ReplyError>) -> Result<Option<T>, String> {
+    match reply {
+        Ok(reply) => Ok(Some(reply)),
+        Err(ReplyError::X11Error(_)) => Ok(None),
+        Err(ReplyError::ConnectionError(error)) => Err(error.to_string()),
+    }
+}
+
+/// For the game window itself: `None` only when it is gone. Any other error fails.
 fn reply_or_window_gone<T>(reply: Result<T, ReplyError>) -> Result<Option<T>, String> {
     match reply {
         Ok(reply) => Ok(Some(reply)),
@@ -591,7 +499,6 @@ fn reply_or_window_gone<T>(reply: Result<T, ReplyError>) -> Result<Option<T>, St
 
 #[cfg(test)]
 mod tests {
-    use super::FocusSource;
     use super::{
         active_window_membership, decide_focus, parse_window_list, reply_or_window_gone,
         restore_foreground_by_title, unique_window, Atoms, FocusEvidence, ManagedClient,
@@ -669,7 +576,7 @@ mod tests {
                 input: None,
                 target_focused_state: false,
             }),
-            (FocusState::Unknown, FocusSource::None)
+            FocusState::Unknown
         );
     }
 
@@ -681,7 +588,7 @@ mod tests {
                 input: None,
                 target_focused_state: false,
             }),
-            (FocusState::Focused, FocusSource::EwmhActiveWindow)
+            FocusState::Focused
         );
         assert_eq!(
             decide_focus(FocusEvidence {
@@ -689,7 +596,7 @@ mod tests {
                 input: None,
                 target_focused_state: false,
             }),
-            (FocusState::Background, FocusSource::EwmhActiveWindow)
+            FocusState::Background
         );
         assert_eq!(
             decide_focus(FocusEvidence {
@@ -697,7 +604,7 @@ mod tests {
                 input: Some(ManagedClient::Target),
                 target_focused_state: false,
             }),
-            (FocusState::Focused, FocusSource::XInputFocus)
+            FocusState::Focused
         );
         assert_eq!(
             decide_focus(FocusEvidence {
@@ -705,7 +612,7 @@ mod tests {
                 input: None,
                 target_focused_state: true,
             }),
-            (FocusState::Unknown, FocusSource::None)
+            FocusState::Unknown
         );
         assert_eq!(
             decide_focus(FocusEvidence {
@@ -713,7 +620,7 @@ mod tests {
                 input: None,
                 target_focused_state: true,
             }),
-            (FocusState::Unknown, FocusSource::EwmhFocusedState)
+            FocusState::Unknown
         );
     }
 

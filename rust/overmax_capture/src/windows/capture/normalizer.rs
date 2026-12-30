@@ -26,9 +26,6 @@ pub struct D3d11Normalizer {
     viewport: D3D11_VIEWPORT,
 }
 
-unsafe impl Send for D3d11Normalizer {}
-unsafe impl Sync for D3d11Normalizer {}
-
 /// Calculates normalized UV coordinates [u_min, v_min, u_scale, v_scale]
 /// for sampling the active 16:9 game area from the captured desktop texture.
 pub fn calculate_uv_rect(
@@ -77,7 +74,7 @@ pub fn calculate_uv_rect(
 }
 
 impl D3d11Normalizer {
-    pub fn new_with_format(
+    pub fn new(
         device: &ID3D11Device,
         format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT,
     ) -> Result<Self, String> {
@@ -180,7 +177,9 @@ impl D3d11Normalizer {
         }
     }
 
-    /// Normalizes any resolution/aspect game window to 1920x1080 Bilinear intermediate texture.
+    /// Normalizes any resolution/aspect game window to a 1920x1080 intermediate texture.
+    ///
+    /// Point sampling is deliberate: bilinear filtering made the readers take 8 for 3.
     pub fn normalize(
         &mut self,
         context: &ID3D11DeviceContext,

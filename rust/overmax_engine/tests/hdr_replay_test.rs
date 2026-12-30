@@ -286,7 +286,7 @@ fn analyze_single_snapshot(
 #[cfg(windows)]
 #[test]
 fn test_scale_sweep() {
-    use overmax_capture::hdr_pipeline::{build_lut_table, convert_scrgb_fp16_to_bgra8_with_lut};
+    use overmax_capture::hdr_pipeline::convert_scrgb_fp16_to_bgra8_p3;
 
     let db_path = Path::new("../../cache/image_index.db");
     let fallback_db_path = Path::new("cache/image_index.db");
@@ -320,14 +320,13 @@ fn test_scale_sweep() {
     println!("\n=== SCALE SWEEP TEST: hdr_snapshot_1788930865.raw ===");
     for scale_int in (10..=60).step_by(5) {
         let scale = scale_int as f32 / 10.0;
-        let lut = build_lut_table(scale);
         let mut bgra = vec![0u8; WIDTH * HEIGHT * 4];
 
         for y in 0..HEIGHT {
             let src_row = unsafe { bytes.as_ptr().add(y * WIDTH * 8) };
             let dst_row = unsafe { bgra.as_mut_ptr().add(y * WIDTH * 4) };
             unsafe {
-                convert_scrgb_fp16_to_bgra8_with_lut(src_row, dst_row, WIDTH, &lut);
+                convert_scrgb_fp16_to_bgra8_p3(src_row, dst_row, WIDTH, scale);
             }
         }
 
@@ -349,7 +348,7 @@ fn test_scale_sweep() {
 
         let (q_phash, q_dhash, q_ahash) =
             overmax_cv::compute_image_hashes(&fs_jacket, 64, 60, 4).unwrap();
-        let q_grid_hist = overmax_cv::compute_grid_histogram(&fs_jacket, 64, 60, 4);
+        let q_grid_hist = overmax_cv::compute_grid_histogram(&fs_jacket, 64, 60, 4).unwrap();
 
         let entry = db.entries().iter().find(|e| e.image_id == "246").unwrap();
         let p_dist = (entry.phash ^ q_phash).count_ones();
@@ -398,7 +397,7 @@ fn test_scale_sweep() {
         }
         let (q_phash, q_dhash, q_ahash) =
             overmax_cv::compute_image_hashes(&fs_jacket, 64, 60, 4).unwrap();
-        let q_grid_hist = overmax_cv::compute_grid_histogram(&fs_jacket, 64, 60, 4);
+        let q_grid_hist = overmax_cv::compute_grid_histogram(&fs_jacket, 64, 60, 4).unwrap();
 
         let entry = db.entries().iter().find(|e| e.image_id == "246").unwrap();
         let p_dist = (entry.phash ^ q_phash).count_ones();
@@ -457,7 +456,7 @@ fn test_scale_sweep() {
         }
         let (q_phash, q_dhash, q_ahash) =
             overmax_cv::compute_image_hashes(&om_jacket, 60, 60, 4).unwrap();
-        let q_grid_hist = overmax_cv::compute_grid_histogram(&om_jacket, 60, 60, 4);
+        let q_grid_hist = overmax_cv::compute_grid_histogram(&om_jacket, 60, 60, 4).unwrap();
 
         let mut all_sims = Vec::new();
         for entry in db.entries().iter() {
@@ -729,7 +728,7 @@ fn test_diagnose_unknown_snapshots() {
         "hdr_snapshot_1788931261.raw",
     ];
 
-    use overmax_capture::hdr_pipeline::convert_scrgb_fp16_to_bgra8;
+    use overmax_capture::hdr_pipeline::{convert_scrgb_fp16_to_bgra8_p3, DEFAULT_SDR_WHITE_LEVEL};
 
     let _ = std::fs::create_dir_all("scratch/unknown_jackets");
 
@@ -748,7 +747,7 @@ fn test_diagnose_unknown_snapshots() {
             let src_row = unsafe { bytes.as_ptr().add(y * WIDTH * 8) };
             let dst_row = unsafe { bgra_lut.as_mut_ptr().add(y * WIDTH * 4) };
             unsafe {
-                convert_scrgb_fp16_to_bgra8(src_row, dst_row, WIDTH);
+                convert_scrgb_fp16_to_bgra8_p3(src_row, dst_row, WIDTH, DEFAULT_SDR_WHITE_LEVEL);
             }
         }
 
@@ -1579,36 +1578,34 @@ fn test_diagnose_score_rate_anomalies() {
                     img.width,
                     img.height,
                     overmax_cv::LumaMethod::Average,
-                    255,
                 );
-                if let Ok((bin, thresh, max_y)) = b_res {
-                    let segs = overmax_cv::segment_characters(&bin, img.width, img.height);
-                    let det = templates::detect_rate(&img);
+                if let Ok(overmax_cv::Binarized { binary: bin, luma }) = b_res {
+                    let s = overmax_cv::segment_characters(&bin, img.width, img.height);
                     println!(
-                        "  [Rate] detect_rate: {:?}, thresh: {}, max_y: {}",
-                        det, thresh, max_y
+                        "  [Rate] detect_rate: {:?}, luma: {:?}..{:?}",
+                        templates::detect_rate(&img),
+                        luma.iter().min(),
+                        luma.iter().max()
                     );
-                    if let Ok(s) = segs {
-                        println!("  [Rate] segments count: {}, ranges: {:?}", s.len(), s);
-                        for (i, &(x1, x2)) in s.iter().enumerate() {
-                            let cw = x2 - x1;
-                            let mut cbin = vec![0u8; cw * img.height];
-                            for y in 0..img.height {
-                                for x in 0..cw {
-                                    cbin[y * cw + x] = bin[y * img.width + (x1 + x)];
-                                }
+                    println!("  [Rate] segments count: {}, ranges: {:?}", s.len(), s);
+                    for (i, &(x1, x2)) in s.iter().enumerate() {
+                        let cw = x2 - x1;
+                        let mut cbin = vec![0u8; cw * img.height];
+                        for y in 0..img.height {
+                            for x in 0..cw {
+                                cbin[y * cw + x] = bin[y * img.width + (x1 + x)];
                             }
-                            let m = overmax_cv::match_character(
-                                &cbin,
-                                cw,
-                                img.height,
-                                templates::digit::DIGIT_TEMPLATES_RATE,
-                            );
-                            println!(
-                                "    rate char #{}: [{}..{}] (w={}) -> {:?}",
-                                i, x1, x2, cw, m
-                            );
                         }
+                        let m = overmax_cv::match_character(
+                            &cbin,
+                            cw,
+                            img.height,
+                            templates::digit::DIGIT_TEMPLATES_RATE,
+                        );
+                        println!(
+                            "    rate char #{}: [{}..{}] (w={}) -> {:?}",
+                            i, x1, x2, cw, m
+                        );
                     }
                 }
             }
@@ -1660,38 +1657,37 @@ fn test_diagnose_score_rate_anomalies() {
                         img.width,
                         img.height,
                         overmax_cv::LumaMethod::Average,
-                        255,
                     );
                     let det = templates::detect_score(&img);
-                    if let Ok((bin, thresh, max_y)) = b_res {
+                    if let Ok(overmax_cv::Binarized { binary: bin, luma }) = b_res {
                         let segs = overmax_cv::segment_characters(&bin, img.width, img.height);
-                        let seg_cnt = segs.as_ref().map(|s| s.len()).unwrap_or(0);
                         let seg_chars: Vec<Option<char>> = segs
-                            .ok()
-                            .map(|s| {
-                                s.iter()
-                                    .map(|&(x1, x2)| {
-                                        let cw = x2 - x1;
-                                        let mut cbin = vec![0u8; cw * img.height];
-                                        for y in 0..img.height {
-                                            for x in 0..cw {
-                                                cbin[y * cw + x] = bin[y * img.width + (x1 + x)];
-                                            }
-                                        }
-                                        overmax_cv::image::match_character(
-                                            &cbin,
-                                            cw,
-                                            img.height,
-                                            templates::digit::DIGIT_TEMPLATES_SCORE,
-                                        )
-                                        .map(|m| m.0)
-                                    })
-                                    .collect()
+                            .iter()
+                            .map(|&(x1, x2)| {
+                                let cw = x2 - x1;
+                                let mut cbin = vec![0u8; cw * img.height];
+                                for y in 0..img.height {
+                                    for x in 0..cw {
+                                        cbin[y * cw + x] = bin[y * img.width + (x1 + x)];
+                                    }
+                                }
+                                overmax_cv::match_character(
+                                    &cbin,
+                                    cw,
+                                    img.height,
+                                    templates::digit::DIGIT_TEMPLATES_SCORE,
+                                )
+                                .map(|m| m.0)
                             })
-                            .unwrap_or_default();
+                            .collect();
                         println!(
-                            "    [{}] Score={:?}, thresh={}, max_y={}, segs={}, chars={:?}",
-                            mode_desc.0, det, thresh, max_y, seg_cnt, seg_chars
+                            "    [{}] Score={:?}, luma={:?}..{:?}, segs={}, chars={:?}",
+                            mode_desc.0,
+                            det,
+                            luma.iter().min(),
+                            luma.iter().max(),
+                            segs.len(),
+                            seg_chars
                         );
                     }
                 }
@@ -2067,23 +2063,7 @@ fn test_benchmark_2stage_latency() {
     }
     let p3_ms = start_p3.elapsed().as_secs_f64() * 1000.0 / iterations as f64;
 
-    // 2. 64KB LUT
-    let lut = overmax_capture::hdr_pipeline::build_lut_table(4.88);
-    let start_lut = std::time::Instant::now();
-    for _ in 0..iterations {
-        for y in 0..HEIGHT {
-            let src_row = unsafe { bytes.as_ptr().add(y * WIDTH * 8) };
-            let dst_row = unsafe { bgra.as_mut_ptr().add(y * WIDTH * 4) };
-            unsafe {
-                overmax_capture::hdr_pipeline::convert_scrgb_fp16_to_bgra8_with_lut(
-                    src_row, dst_row, WIDTH, &lut,
-                );
-            }
-        }
-    }
-    let lut_ms = start_lut.elapsed().as_secs_f64() * 1000.0 / iterations as f64;
-
-    // 3. 2-Stage Rational Tone Mapping (Naive)
+    // 2. 2-Stage Rational Tone Mapping (Naive)
     let start_2s = std::time::Instant::now();
     for _ in 0..iterations {
         for y in 0..HEIGHT {
@@ -2104,7 +2084,7 @@ fn test_benchmark_2stage_latency() {
     }
     let s2_ms = start_2s.elapsed().as_secs_f64() * 1000.0 / iterations as f64;
 
-    // 4. 2-Stage Rational + Fast OETF LUT (1KB)
+    // 3. 2-Stage Rational + Fast OETF LUT (1KB)
     let oetf_table = {
         let mut t = [0u8; 1025];
         for (i, item) in t.iter_mut().enumerate() {
@@ -2131,10 +2111,6 @@ fn test_benchmark_2stage_latency() {
     println!(
         "  Current Linear P3 (convert_scrgb_fp16_to_bgra8_p3): {:.4} ms",
         p3_ms
-    );
-    println!(
-        "  64KB Fast LUT (convert_scrgb_fp16_to_bgra8_with_lut): {:.4} ms",
-        lut_ms
     );
     println!("  2-Stage Rational Naive (powf in loop): {:.4} ms", s2_ms);
     println!(

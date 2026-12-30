@@ -42,7 +42,7 @@ pub fn compute_image_hashes(
 ) -> Result<(u64, u64, u64), error::CvError> {
     image::validate_image(data, width, height, channels, "compute_image_hashes")?;
     let mut gray = image::to_gray(data, channels);
-    image::stretch_contrast(&mut gray, width, height);
+    image::stretch_contrast(&mut gray);
     let (phash, dhash, ahash) = image::compute_hashes(&gray, width, height);
     Ok((phash, dhash, ahash))
 }
@@ -69,107 +69,30 @@ pub fn make_thumbnail_bgra_32(
     Ok(image::resize_area_u8(&gray, width, height, 32, 32))
 }
 
-pub fn detect_rect_edges(
-    data: &[u8],
-    width: usize,
-    height: usize,
-    margin: usize,
-) -> Result<f32, error::CvError> {
-    image::validate_image(data, width, height, 4, "detect_rect_edges")?;
-    Ok(image::detect_rect_edges(data, width, height, margin))
-}
-
-pub use image::CvTemplate;
-
-pub fn segment_characters(
-    binary: &[u8],
-    width: usize,
-    height: usize,
-) -> Result<Vec<(usize, usize)>, error::CvError> {
-    Ok(image::segment_characters(binary, width, height))
-}
-
-pub fn match_character(
-    char_bin: &[u8],
-    char_w: usize,
-    char_h: usize,
-    templates: &[CvTemplate],
-) -> Result<Option<(char, f32)>, error::CvError> {
-    Ok(image::match_character(char_bin, char_w, char_h, templates))
-}
-
-pub fn match_character_soft(
-    char_luma: &[u8],
-    char_w: usize,
-    char_h: usize,
-    templates: &[CvTemplate],
-) -> Result<Option<(char, f32)>, error::CvError> {
-    Ok(image::match_character_soft(
-        char_luma, char_w, char_h, templates,
-    ))
-}
-
-pub fn binarize_by_global_contrast(
-    data: &[u8],
-    width: usize,
-    height: usize,
-    method: LumaMethod,
-    foreground_value: u8,
-) -> Result<(Vec<u8>, u8, u8), error::CvError> {
-    image::validate_image(data, width, height, 4, "binarize_by_global_contrast")?;
-    Ok(image::binarize_by_global_contrast(
-        data,
-        width,
-        height,
-        method,
-        foreground_value,
-    ))
-}
-
-pub fn binarize_by_global_contrast_with_luma(
-    data: &[u8],
-    width: usize,
-    height: usize,
-    method: LumaMethod,
-    foreground_value: u8,
-) -> Result<(Vec<u8>, u8, u8, Vec<u8>), error::CvError> {
-    image::validate_image(
-        data,
-        width,
-        height,
-        4,
-        "binarize_by_global_contrast_with_luma",
-    )?;
-    Ok(image::binarize_by_global_contrast_with_luma(
-        data,
-        width,
-        height,
-        method,
-        foreground_value,
-    ))
-}
-
 pub use image::{
-    adaptive_threshold_bradley_roth, binarize_by_luminance, resize_binary_nearest_into,
-    stretch_contrast, to_gray, LumaMethod,
+    adaptive_threshold_bradley_roth, binarize_by_global_contrast, detect_rect_edges,
+    match_character, match_character_soft, resize_binary_nearest_into, segment_characters,
+    stretch_contrast, to_gray, Binarized, CvTemplate, LumaMethod,
 };
-
 /// 4x4 그리드 × RGB 3채널 × 8-bin 히스토그램 (총 384바이트).
 ///
-/// - 입력: BGRA 4채널 이미지 데이터 (channels=4)
+/// - 입력: 가로세로 4px 이상인 BGR 또는 BGRA 이미지 (channels=3, 4)
 /// - 출력: `[u8; 384]` — 각 셀(16개)에 대해 [B_bins(8), G_bins(8), R_bins(8)] 순서로 배열
 /// - 정규화: 각 채널별 8개 bin의 합이 64가 되도록 L1 정규화
-/// - L1 매칭 시 최대 이론 거리: 64 × 384 = 24576, 실용 정규화 상수: 3072
+/// - 두 히스토그램의 최대 L1 거리: 16셀 × 3채널 × 64 × 2 = 6144
 pub fn compute_grid_histogram(
     data: &[u8],
     width: usize,
     height: usize,
     channels: usize,
-) -> [u8; 384] {
-    let mut grid_hist = [0u8; 384];
+) -> Result<[u8; 384], error::CvError> {
+    image::validate_image(data, width, height, channels, "compute_grid_histogram")?;
     if width < 4 || height < 4 || channels < 3 {
-        return grid_hist;
+        return Err(error::CvError::new(
+            "compute_grid_histogram needs a color image of 4x4 or more",
+        ));
     }
+    let mut grid_hist = [0u8; 384];
 
     let cell_w = width / 4;
     let cell_h = height / 4;
@@ -202,15 +125,12 @@ pub fn compute_grid_histogram(
             }
 
             let cell_idx = (gy * 4 + gx) * 24; // 24 = 3ch × 8bins
-            #[allow(clippy::manual_checked_ops)]
-            if count > 0 {
-                for i in 0..8 {
-                    grid_hist[cell_idx + i] = ((b_bins[i] * 64) / count) as u8;
-                    grid_hist[cell_idx + 8 + i] = ((g_bins[i] * 64) / count) as u8;
-                    grid_hist[cell_idx + 16 + i] = ((r_bins[i] * 64) / count) as u8;
-                }
+            for i in 0..8 {
+                grid_hist[cell_idx + i] = ((b_bins[i] * 64) / count) as u8;
+                grid_hist[cell_idx + 8 + i] = ((g_bins[i] * 64) / count) as u8;
+                grid_hist[cell_idx + 16 + i] = ((r_bins[i] * 64) / count) as u8;
             }
         }
     }
-    grid_hist
+    Ok(grid_hist)
 }

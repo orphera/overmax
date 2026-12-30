@@ -350,11 +350,6 @@ impl<J: JacketIndex> DetectionPipeline<J> {
                     side,
                     song_id,
                 }) => {
-                    self.current_song_id = Some(song_id);
-                    self.last_jacket_match_ts = now;
-                    if let Some(thumb) = self.rois.and_then_roi(frame, "jacket", make_thumbnail) {
-                        self.last_jacket_thumb = Some(thumb);
-                    }
                     debug_println!(
                         "    [detect_scene_if_due] now={}, static_scene={:?}",
                         now,
@@ -362,7 +357,12 @@ impl<J: JacketIndex> DetectionPipeline<J> {
                     );
                     final_scene = self.commit_scene(scene);
                     if final_scene == scene {
+                        // 화면을 찾으며 자켓도 찾았다. 새 자리의 썸네일을 떠 두어 다시 찾지 않게 한다
                         self.rois.set_scene_with_side(scene, side);
+                        self.current_song_id = Some(song_id);
+                        self.last_jacket_match_ts = now;
+                        self.last_jacket_thumb =
+                            self.rois.and_then_roi(frame, "jacket", make_thumbnail);
                     }
                 }
                 Err(reason) => {

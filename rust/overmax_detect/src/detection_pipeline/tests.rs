@@ -222,19 +222,56 @@ fn ingame_scenes_share_result_commitment_and_break_on_misses() {
     assert_eq!(pipeline.commit_scene(SceneType::Paused), SceneType::Unknown);
 }
 
-/// 어떤 그림이든 7번 곡으로 아는 인덱스.
-struct OneSongIndex;
+/// 어떤 그림이든 7번 곡으로 아는 인덱스. 찾은 횟수를 센다.
+#[derive(Default)]
+struct OneSongIndex {
+    searches: std::cell::Cell<u32>,
+}
 
 impl JacketIndex for OneSongIndex {
     fn is_ready(&self) -> bool {
         true
     }
     fn match_jacket(&self, _: &overmax_frame::ImageRegion) -> Option<JacketHit> {
+        self.searches.set(self.searches.get() + 1);
         Some(JacketHit {
             song_id: 7,
             similarity: 1.0,
         })
     }
+}
+
+/// 4B 색 띠가 있어 프리스타일 결과창으로 읽히는 화면.
+fn result_frame() -> CapturedFrame {
+    let mut frame = blank_frame();
+    for y in 0..96 {
+        for x in 60..66 {
+            let i = (y * 1920 + x) * 4;
+            frame.bgra[i..i + 3].copy_from_slice(&[0x76, 0xD4, 0x34]);
+        }
+    }
+    // 자켓 자리는 다른 화면의 자켓 자리와 달라 보여야 한다
+    for y in 14..74 {
+        for x in 705..765 {
+            frame.bgra[(y * 1920 + x) * 4 + 1] = 200;
+        }
+    }
+    frame
+}
+
+/// 화면을 찾을 때 자켓도 찾았으므로, 확정된 뒤 같은 자켓을 또 찾지 않는다.
+#[test]
+fn a_new_screen_does_not_search_its_jacket_again() {
+    let result = result_frame();
+    let mut pipeline = DetectionPipeline::with_jacket_index(OneSongIndex::default());
+    pipeline.detect(&result, 10.0);
+    pipeline.detect(&result, 11.0);
+    let searches = pipeline.jacket_index.searches.get();
+    let out = pipeline.detect(&result, 11.5);
+    assert!(out.is_result);
+    assert_eq!(out.jacket_status, JacketMatchStatus::Unchanged);
+    assert_eq!(pipeline.jacket_index.searches.get(), searches);
+    assert_eq!(searches, 2, "화면을 찾은 두 번뿐이어야 한다");
 }
 
 /// 처음 들어간 결과창은 두 번 확인하지만, 잠깐 가려졌다 돌아온 결과창은 바로 이어 간다.
@@ -243,17 +280,11 @@ impl JacketIndex for OneSongIndex {
 fn a_result_screen_hidden_for_a_moment_needs_no_second_look() {
     use overmax_core::SceneType;
     let hidden = blank_frame();
-    let mut result = blank_frame();
-    for y in 0..96 {
-        for x in 60..66 {
-            let i = (y * 1920 + x) * 4;
-            result.bgra[i..i + 3].copy_from_slice(&[0x76, 0xD4, 0x34]); // 4B 색 띠
-        }
-    }
+    let result = result_frame();
 
     // (못 본 횟수, 돌아온 첫 화면에서 바로 인정하는가)
     for (misses, at_once) in [(1, true), (2, true), (3, false)] {
-        let mut pipeline = DetectionPipeline::with_jacket_index(OneSongIndex);
+        let mut pipeline = DetectionPipeline::with_jacket_index(OneSongIndex::default());
         let mut now = 10.0;
         let mut look = |pipeline: &mut DetectionPipeline<OneSongIndex>, frame| {
             now += 2.1; // 가장 긴 폴링 주기(2초)보다 길어 매번 화면을 새로 본다

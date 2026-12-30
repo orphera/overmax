@@ -8,7 +8,8 @@ pub(crate) const REASON_THRESHOLD: f64 = 1.5;
 pub(crate) fn unplayed_score(trend: Option<SessionTrend>) -> f64 {
     match trend {
         None | Some(SessionTrend::Steady) => 5.0,
-        Some(SessionTrend::Climbing) => 1.375,
+        // 상승세일 때 새 곡에 도전하기 가장 좋다.
+        Some(SessionTrend::Climbing) => 5.5,
         Some(SessionTrend::Recovery) => 0.0,
     }
 }

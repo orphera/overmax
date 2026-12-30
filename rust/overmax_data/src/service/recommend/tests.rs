@@ -996,10 +996,10 @@ fn test_candidate_ranking_integration_multi_signal_hierarchy() {
         [
             (2, Some(RecommendReasonKind::Retry)),
             (1, Some(RecommendReasonKind::Top50Attack)),
+            (6, Some(RecommendReasonKind::Unplayed)),
+            (7, Some(RecommendReasonKind::Unplayed)),
             (3, Some(RecommendReasonKind::Retry)),
             (4, Some(RecommendReasonKind::Climbing)),
-            (6, None),
-            (7, None),
             (5, None),
         ]
     );

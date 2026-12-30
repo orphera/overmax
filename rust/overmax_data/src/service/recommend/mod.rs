@@ -9,10 +9,7 @@ mod tests;
 
 pub use composite::{CompositeRecommender, ProviderCacheReader, Recommender};
 pub use local::LocalFloorRecommender;
-pub use scoring::{
-    calculate_performance_rating, is_base_bundle_dlc, SessionPlayInfo, SessionTrend,
-    SessionTrendState,
-};
+pub use scoring::{calculate_performance_rating, SessionPlayInfo, SessionTrend, SessionTrendState};
 pub use types::{
     FloorCacheKey, FloorRateSummary, LocalRecommendFooter, RecommendBundle, RecommendContext,
     RecommendEntry, RecommendPanel, RecommendReason, RecommendReasonKind, RecommendResult,

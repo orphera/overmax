@@ -31,6 +31,6 @@ pub use service::recommend::{
     SourceStatus, VaryDim,
 };
 
-pub use service::record_manager::{RecordManager, RecordSource};
+pub use service::record_manager::RecordManager;
 pub use store::image_index::{ImageEntry, ImageIndexDb, ImageMatch};
 pub use store::record_db::{needs_upload, RecordDB, UploadHistoryRecord, UPLOAD_HISTORY_LIMIT};

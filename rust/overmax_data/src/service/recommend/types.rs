@@ -108,10 +108,6 @@ impl RecommendStrategy {
             Self::Classic
         }
     }
-
-    pub fn is_smart(&self) -> bool {
-        matches!(self, Self::Smart)
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -127,12 +123,6 @@ pub struct RecommendContext {
     pub target_rate: f64,
 }
 
-impl RecommendContext {
-    pub fn smart_recommend(&self) -> bool {
-        self.strategy.is_smart()
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VaryDim {
@@ -146,7 +136,6 @@ pub enum VaryDim {
 pub enum SourceStatus {
     Ok,
     Stale,
-    Skipped,
     Error,
 }
 

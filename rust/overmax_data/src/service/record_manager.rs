@@ -4,11 +4,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-pub trait RecordSource {
-    fn is_ready(&self) -> bool;
-    fn get_rate_map(&self, song_ids: &[i32]) -> HashMap<RecordKey, RecordValue>;
-}
-
 pub struct RecordManager {
     record_db: Arc<RecordDB>,
     varchive_cache: Mutex<HashMap<RecordKey, RecordValue>>,
@@ -29,12 +24,7 @@ impl RecordManager {
     }
 
     /// VerifiedPlayEvent를 수신하여 기록을 갱신하고, 신규/개선 여부를 반환합니다.
-    pub fn handle_verified_play(&self, event: &VerifiedPlayEvent) -> bool {
-        self.try_handle_verified_play(event).unwrap_or(false)
-    }
-
-    /// `handle_verified_play`와 같되 저장 실패를 `Err`로 구분한다.
-    /// `Ok(false)`는 기록이 바뀌지 않았음(개선 아님·지울 기록 없음)을 뜻한다.
+    /// 저장 실패는 `Err`, `Ok(false)`는 기록이 바뀌지 않았음(개선 아님·지울 기록 없음)을 뜻한다.
     pub fn try_handle_verified_play(&self, event: &VerifiedPlayEvent) -> Result<bool, String> {
         let key = event.record_key();
         if event.is_result_screen {
@@ -91,27 +81,6 @@ impl RecordManager {
         result
     }
 
-    pub fn upsert(
-        &self,
-        song_id: i32,
-        button_mode: Mode,
-        difficulty: Difficulty,
-        rate: f32,
-        is_max_combo: bool,
-        only_if_improved: bool,
-    ) -> bool {
-        self.try_upsert(
-            song_id,
-            button_mode,
-            difficulty,
-            rate,
-            is_max_combo,
-            only_if_improved,
-        )
-        .unwrap_or(false)
-    }
-
-    /// `upsert`와 같되 저장 실패를 `Err`로 구분한다.
     pub fn try_upsert(
         &self,
         song_id: i32,
@@ -138,12 +107,6 @@ impl RecordManager {
         Ok(false)
     }
 
-    pub fn delete(&self, song_id: i32, button_mode: Mode, difficulty: Difficulty) -> bool {
-        self.try_delete(song_id, button_mode, difficulty)
-            .unwrap_or(false)
-    }
-
-    /// `delete`와 같되 삭제 실패를 `Err`로 구분한다.
     pub fn try_delete(
         &self,
         song_id: i32,
@@ -178,6 +141,17 @@ impl RecordManager {
             std::mem::swap(&mut *guard, &mut keys);
         }
         (full_dirty, keys)
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.record_db.is_ready
+    }
+
+    /// 로컬 기록과 V-Archive 기록 가운데 더 좋은 것.
+    pub fn get_rate_map(&self, song_ids: &[i32]) -> HashMap<RecordKey, RecordValue> {
+        let mut result = self.record_db.get_rate_map(song_ids);
+        self.merge_varchive_cache(&mut result, song_ids);
+        result
     }
 
     pub fn get_local_record(
@@ -306,28 +280,6 @@ impl RecordManager {
                 })
                 .or_insert((v_rate, v_mc));
         }
-    }
-}
-
-impl RecordSource for RecordDB {
-    fn is_ready(&self) -> bool {
-        self.is_ready
-    }
-
-    fn get_rate_map(&self, song_ids: &[i32]) -> HashMap<RecordKey, RecordValue> {
-        RecordDB::get_rate_map(self, song_ids)
-    }
-}
-
-impl RecordSource for RecordManager {
-    fn is_ready(&self) -> bool {
-        self.record_db.is_ready
-    }
-
-    fn get_rate_map(&self, song_ids: &[i32]) -> HashMap<RecordKey, RecordValue> {
-        let mut result = self.record_db.get_rate_map(song_ids);
-        self.merge_varchive_cache(&mut result, song_ids);
-        result
     }
 }
 
@@ -593,14 +545,9 @@ mod tests {
         let manager = RecordManager::new(db);
 
         // 1. 과거 오인식으로 잘못 들어간 레코드 (90.0%)
-        assert!(manager.upsert(
-            77,
-            overmax_core::Mode::B4,
-            overmax_core::Difficulty::SC,
-            90.0,
-            false,
-            false
-        ));
+        manager
+            .try_upsert(77, Mode::B4, Difficulty::SC, 90.0, false, false)
+            .unwrap();
         assert_eq!(
             manager.get_local_record(77, overmax_core::Mode::B4, overmax_core::Difficulty::SC),
             Some((90.0, false))
@@ -615,7 +562,7 @@ mod tests {
             is_max_combo: false,
             is_result_screen: false,
         };
-        assert!(manager.handle_verified_play(&event));
+        assert_eq!(manager.try_handle_verified_play(&event), Ok(true));
 
         // 3. 로컬 DB에서 삭제 확인
         assert_eq!(
@@ -637,10 +584,9 @@ mod tests {
             is_result_screen: true,
         };
 
-        // 초기화되지 않은 DB: 기존 API는 false, try_ API는 실패로 구분한다.
+        // 초기화되지 않은 DB
         let dir = test_dir("record-manager-try-not-ready");
         let unready = RecordManager::new(Arc::new(RecordDB::new(dir.join("record.db"), None)));
-        assert!(!unready.handle_verified_play(&event));
         assert!(unready.try_handle_verified_play(&event).is_err());
 
         let dir = test_dir("record-manager-try-ready");
@@ -672,7 +618,7 @@ mod tests {
         };
 
         // 결과창 이벤트 처리 시 records UPSERT + play_events INSERT 동시 진행
-        assert!(manager.handle_verified_play(&event));
+        assert_eq!(manager.try_handle_verified_play(&event), Ok(true));
 
         // get_recent_records를 통해 play_events에서 정상 조회되는지 확인
         let recent = manager.get_recent_records(overmax_core::Mode::B6, 5);

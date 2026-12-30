@@ -26,29 +26,19 @@ impl NativeApp {
                 .ok()
                 .and_then(|g| g.iter().find(|c| c.matches_key(&key)).cloned());
             if let Some(c) = cand {
-                if self
-                    .record_manager
-                    .delete(c.song_id, c.button_mode, c.difficulty)
-                {
-                    debug_ui::push_log(
-                        &self.debug_state.log_lines,
-                        self.max_log_lines(),
-                        format!(
-                            "[Sync] 로컬 기록 삭제 완료: {} ({} {})",
-                            c.song_name, c.button_mode, c.difficulty
-                        ),
-                    );
+                let pattern = format!("{} ({} {})", c.song_name, c.button_mode, c.difficulty);
+                let deleted =
+                    self.record_manager
+                        .try_delete(c.song_id, c.button_mode, c.difficulty);
+                let line = match &deleted {
+                    Ok(true) => format!("[Sync] 로컬 기록 삭제 완료: {pattern}"),
+                    Ok(false) => format!("[Sync] 지울 로컬 기록이 없음: {pattern}"),
+                    Err(e) => format!("[Sync] 로컬 기록 삭제 실패: {pattern}: {e}"),
+                };
+                debug_ui::push_log(&self.debug_state.log_lines, self.max_log_lines(), line);
+                if deleted == Ok(true) {
                     self.spawn_scan(ctx.clone());
                     self.refresh_overlay_data();
-                } else {
-                    debug_ui::push_log(
-                        &self.debug_state.log_lines,
-                        self.max_log_lines(),
-                        format!(
-                            "[Sync] 로컬 기록 삭제 실패: {} ({} {})",
-                            c.song_name, c.button_mode, c.difficulty
-                        ),
-                    );
                 }
             }
         }

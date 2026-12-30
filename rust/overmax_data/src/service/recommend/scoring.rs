@@ -1,24 +1,6 @@
 use super::types::{RecommendReason, RecommendReasonKind};
 use overmax_core::Difficulty;
 
-/// 기본 번들 팩(RESPECT 본편, Portable 1/2, Guilty Gear)인지 확인한다.
-pub fn is_base_bundle_dlc(dlc_code: &str) -> bool {
-    let dlc = dlc_code.to_lowercase().replace(char::is_whitespace, "");
-    matches!(
-        dlc.as_str(),
-        "r" | "rv"
-            | "respect"
-            | "respect/v"
-            | "p1"
-            | "portable1"
-            | "p2"
-            | "portable2"
-            | "gg"
-            | "guiltygear"
-            | "guilty gear"
-    )
-}
-
 /// 미플레이 신규 도전 추천 기본 최대 보너스
 pub(crate) const UNPLAYED_MAX_BONUS: f64 = 5.5;
 /// 추천 사유 뱃지 부여를 위한 최소 점수 임계값
@@ -211,8 +193,6 @@ pub struct SessionPlayInfo {
 pub struct SessionTrendState {
     pub trend: SessionTrend,
     pub avg_rating: f64,
-    pub last_floor: f64,
-    pub last_diff: Difficulty,
 }
 
 impl SessionTrend {
@@ -289,17 +269,7 @@ impl SessionTrend {
             }
         };
 
-        Some(SessionTrendState {
-            trend,
-            avg_rating,
-            last_floor: last_play.floor,
-            last_diff: last_play.diff,
-        })
-    }
-
-    /// 레거시 호환 래퍼
-    pub fn from_session_plays(session_plays: &[SessionPlayInfo], now_unix: i64) -> Option<Self> {
-        Self::analyze_session(session_plays, now_unix).map(|s| s.trend)
+        Some(SessionTrendState { trend, avg_rating })
     }
 }
 
@@ -428,16 +398,6 @@ impl GaussianSkill {
     pub fn is_recovery_zone(&self, floor: f64) -> bool {
         floor <= (self.mu - 0.8 * self.sigma)
     }
-
-    /// 주어진 난이도(Floor)가 상위 도전 구간에 해당하는지 확인 (mu <= Floor <= mu + 1.2 * sigma)
-    pub fn is_climbing_zone(&self, floor: f64) -> bool {
-        floor >= self.mu && floor <= (self.mu + 1.2 * self.sigma)
-    }
-
-    /// 주어진 난이도(Floor)가 주력 재도전 적정 범위에 해당하는지 확인 (|Floor - mu| <= 1.0 * sigma)
-    pub fn is_core_zone(&self, floor: f64) -> bool {
-        (floor - self.mu).abs() <= 1.0 * self.sigma
-    }
 }
 
 /// 버튼 모드별 SC 및 일반(Pad) 2-Track 실력 프로필
@@ -445,15 +405,6 @@ impl GaussianSkill {
 pub struct SkillProfile {
     pub sc: GaussianSkill,
     pub pad: GaussianSkill,
-}
-
-impl Default for SkillProfile {
-    fn default() -> Self {
-        Self {
-            sc: GaussianSkill::DEFAULT_SC,
-            pad: GaussianSkill::DEFAULT_PAD,
-        }
-    }
 }
 
 impl SkillProfile {
@@ -467,8 +418,8 @@ impl SkillProfile {
 }
 
 /// Top 50 요약 정보로부터 SC 및 일반(Pad) 2-Track 실력 프로필을 산출한다.
-/// - 각 곡의 실제 성과(Performance Rating / V-Archive Rating)를 기준 적정 달성률(99.0%) 기준의
-///   환산 실력 난이도(Effective Floor)로 역산하여, 단순 액면 난이도 대신 실질 실력 분포를 추정한다.
+/// - 각 곡의 난이도와 정확도를 기준 적정 달성률(99.0%) 기준의 환산 실력 난이도(Effective Floor)로
+///   바꾸어, 단순 액면 난이도 대신 실질 실력 분포를 추정한다.
 ///   (예: SC 12 100% -> 12.63층 상향 인정, SC 15 95% -> 10.26층 하향 환산)
 /// - 샘플이 부족할 경우 Cross-Track Fallback을 통해 상호 보완한다.
 pub(crate) fn derive_skill_profile<F>(
@@ -487,37 +438,12 @@ where
     for &(sid, m, d) in top50.rank_map.keys() {
         if m == button_mode {
             let floor = find_floor(sid, m, d);
-            let eff_floor = if floor > 0.0 {
-                if let Some(&raw_rate) = top50.rate_map.get(&(sid, m, d)) {
-                    let rate = if raw_rate > 100.0 {
-                        raw_rate / 10000.0
-                    } else {
-                        raw_rate
-                    };
-                    if rate > 0.0 && target_ratio > 0.0 {
-                        (floor * (rate_to_rate_ratio(rate) / target_ratio)).clamp(1.0, 17.0)
-                    } else {
-                        floor
-                    }
-                } else if let Some(&rating) = top50.rating_map.get(&(sid, m, d)) {
-                    if rating > 0.0 {
-                        rating_to_effective_floor(rating, target_rate)
-                    } else {
-                        floor
-                    }
-                } else {
-                    floor
-                }
-            } else if let Some(&rating) = top50.rating_map.get(&(sid, m, d)) {
-                if rating > 0.0 {
-                    rating_to_effective_floor(rating, target_rate)
-                } else {
-                    0.0
-                }
+            let rate = top50.rate_map.get(&(sid, m, d)).copied().unwrap_or(0.0);
+            let eff_floor = if floor > 0.0 && rate > 0.0 {
+                (floor * (rate_to_rate_ratio(rate) / target_ratio)).clamp(1.0, 17.0)
             } else {
                 0.0
             };
-
             if eff_floor > 0.0 {
                 if d.is_sc() {
                     sc_floors.push(eff_floor);
@@ -568,42 +494,6 @@ where
         sc: sc_skill,
         pad: pad_skill,
     }
-}
-
-/// V-Archive Top 50 곡들 중 현재 난이도 계열(SC vs 일반)에 해당하는 패턴들의 중앙값(Median Floor)을 기본 실력대 앵커로 산출한다.
-/// 최상위 한계곡(Peak)에 편향되지 않고 플레이어의 주력 난이도 허리를 가장 정직하게 대변한다.
-#[cfg(test)]
-pub(crate) fn derive_top50_base_floor<F>(
-    top50: &crate::store::record_db::VArchiveTop50Summary,
-    find_floor: &F,
-    button_mode: overmax_core::Mode,
-    is_sc: bool,
-) -> Option<f64>
-where
-    F: Fn(i32, overmax_core::Mode, Difficulty) -> f64,
-{
-    let mut floors: Vec<f64> = top50
-        .rank_map
-        .keys()
-        .filter(|&(_, m, d)| *m == button_mode && (d.is_sc() == is_sc))
-        .map(|&(sid, m, d)| find_floor(sid, m, d))
-        .filter(|&f| f > 0.0)
-        .collect();
-
-    if floors.is_empty() {
-        return None;
-    }
-
-    floors.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-
-    let len = floors.len();
-    let median = if len % 2 == 1 {
-        floors[len / 2]
-    } else {
-        (floors[(len / 2) - 1] + floors[len / 2]) / 2.0
-    };
-
-    Some(median)
 }
 
 /// SkillProfile 기반 장기 실력대 및 최근 세션 모멘텀을 결합하여 인게임 공식 레벨 라벨(예: "SC 13", "12")을 도출한다.
@@ -753,7 +643,7 @@ pub(crate) fn derive_recommend_reason(
     varchive_rank: Option<usize>,
     trend: Option<SessionTrend>,
     cand_floor: f64,
-    skill: Option<&GaussianSkill>,
+    skill: &GaussianSkill,
 ) -> Option<RecommendReason> {
     // 1. Top-50 수성 / 돌파 (레인 A) - 절대적 1순위
     if top50_score >= REASON_THRESHOLD && top50_score >= retry_score && top50_score >= flow_score {
@@ -777,12 +667,8 @@ pub(crate) fn derive_recommend_reason(
     if flow_score >= REASON_THRESHOLD && flow_score >= retry_score {
         match trend {
             Some(SessionTrend::Climbing) => {
-                // Climbing zone (mu <= Floor <= mu + 1.2*sigma) 가드
-                // 실력 프로필이 아직 없는 경우 기본 기준(DEFAULT_SC.mu = 5.0) 이상의 상위 층에만 부여
-                let is_valid = skill.map_or(cand_floor >= GaussianSkill::DEFAULT_SC.mu, |s| {
-                    s.is_climbing_zone(cand_floor) || cand_floor >= s.mu
-                });
-                if is_valid {
+                // 내 실력(mu) 이상의 층에만 부여
+                if cand_floor >= skill.mu {
                     return Some(RecommendReason {
                         kind: RecommendReasonKind::Climbing,
                         detail: "세션 상승 모멘텀 상위 난이도 도전".to_string(),
@@ -793,11 +679,7 @@ pub(crate) fn derive_recommend_reason(
             Some(SessionTrend::Recovery) => {
                 // Recovery zone (Floor <= mu - 0.8*sigma) 필수 가드!
                 // 고난도(Floor > mu - 0.8*sigma)에는 절대로 REST 뱃지를 달지 않는다!
-                // 실력 프로필이 아직 없는 경우 기본 기준(DEFAULT_SC.mu = 5.0) 이하의 저난도에만 부여
-                let is_valid = skill.map_or(cand_floor <= GaussianSkill::DEFAULT_SC.mu, |s| {
-                    s.is_recovery_zone(cand_floor)
-                });
-                if is_valid {
+                if skill.is_recovery_zone(cand_floor) {
                     return Some(RecommendReason {
                         kind: RecommendReasonKind::Recovery,
                         detail: "세션 회복/손풀기 적정 난이도".to_string(),

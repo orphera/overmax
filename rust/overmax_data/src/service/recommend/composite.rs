@@ -6,7 +6,7 @@ use overmax_core::{Difficulty, Mode};
 
 use crate::community::client::VArchiveDB;
 use crate::gateway::recommend_provider::parse_recommendations;
-use crate::service::record_manager::{RecordManager, RecordSource};
+use crate::service::record_manager::RecordManager;
 
 use super::local::LocalFloorRecommender;
 use super::types::{
@@ -171,10 +171,6 @@ impl CompositeRecommender {
             local: Arc::new(LocalFloorRecommender::new(new_vdb, self.local.rdb.clone())),
             provider: self.provider.clone(),
         }
-    }
-
-    pub fn local(&self) -> &Arc<LocalFloorRecommender> {
-        &self.local
     }
 
     pub fn recommend_panel(&self, ctx: &RecommendContext) -> RecommendPanel {

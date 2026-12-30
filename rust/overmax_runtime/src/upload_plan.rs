@@ -41,7 +41,7 @@ pub fn prepare_pattern_upload(
     }
 
     if overmax_rate > 0.0 || overmax_mc {
-        record_manager.upsert(song_id, mode, diff, overmax_rate, overmax_mc, true);
+        let _ = record_manager.try_upsert(song_id, mode, diff, overmax_rate, overmax_mc, true);
     }
 
     let (v_rate, v_mc) = match varchive {

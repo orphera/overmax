@@ -142,7 +142,7 @@ impl RecommendStrategy {
                             rank,
                             session_trend,
                             c.floor,
-                            Some(skill),
+                            skill,
                         );
                     } else {
                         let unplayed_score = unplayed_challenge_score(

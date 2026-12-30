@@ -1,13 +1,12 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 
 use overmax_core::{Difficulty, Mode, RecordKey};
 
 use crate::community::client::VArchiveDB;
-use crate::service::record_manager::{RecordManager, RecordSource};
+use crate::service::record_manager::RecordManager;
 
-use super::scoring::is_base_bundle_dlc;
 use super::types::{
     CandidateSearchParams, FloorCacheKey, FloorRateSummary, LocalRecommendFooter, RawCandidate,
     RecommendBundle, RecommendContext, RecommendationSource, SourceStatus, StrategyFooterParams,
@@ -131,14 +130,8 @@ impl LocalFloorRecommender {
     }
 
     /// 기본 5개 번들 팩 및 사용자의 플레이 이력에 존재하는 DLC 코드 집합을 추출한다.
-    pub fn get_owned_dlc_set(&self) -> std::collections::HashSet<String> {
-        let mut owned = std::collections::HashSet::new();
-        // 기본 5개 번들 팩은 무조건 보유 인정
-        owned.insert("r".to_string());
-        owned.insert("rv".to_string());
-        owned.insert("p1".to_string());
-        owned.insert("p2".to_string());
-        owned.insert("gg".to_string());
+    pub fn get_owned_dlc_set(&self) -> HashSet<String> {
+        let mut owned: HashSet<String> = ["r", "rv", "p1", "p2", "gg"].map(String::from).into();
 
         if self.rdb.is_ready() {
             let recorded_ids = self.rdb.get_all_recorded_song_ids();
@@ -526,7 +519,7 @@ impl RecommendationSource for LocalFloorRecommender {
                 .dlc_code
                 .to_lowercase()
                 .replace(char::is_whitespace, "");
-            is_base_bundle_dlc(&dlc_norm) || owned_dlcs.contains(&dlc_norm)
+            owned_dlcs.contains(&dlc_norm)
         });
 
         let now_unix = Self::now_unix();

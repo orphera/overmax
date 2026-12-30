@@ -7,9 +7,8 @@ use overmax_core::{Difficulty, Mode};
 use crate::community::client::VArchiveDB;
 use crate::service::recommend::scoring::{
     calculate_performance_rating, derive_recommend_reason, derive_recommended_level,
-    derive_skill_profile, derive_top50_base_floor, retry_priority, session_flow_score,
-    top50_boundary_score, GaussianSkill, SessionPlayInfo, SessionTrend, SessionTrendState,
-    SkillProfile,
+    derive_skill_profile, retry_priority, session_flow_score, top50_boundary_score, GaussianSkill,
+    SessionPlayInfo, SessionTrend, SessionTrendState, SkillProfile,
 };
 use crate::service::recommend::{
     CompositeRecommender, LocalFloorRecommender, ProviderCacheReader, RecommendContext,
@@ -292,8 +291,6 @@ fn test_derive_recommended_level() {
     let warmup_single_state = SessionTrendState {
         trend: SessionTrend::Steady,
         avg_rating: 66.0,
-        last_floor: 5.0,
-        last_diff: Difficulty::SC,
     };
     let rec_level_warmup_guard = derive_recommended_level(
         Some(&warmup_single_state),
@@ -330,8 +327,6 @@ fn test_derive_recommended_level() {
     let mixed_state = SessionTrendState {
         trend: SessionTrend::Steady,
         avg_rating: 180.0,
-        last_floor: 14.0,
-        last_diff: Difficulty::SC,
     };
     assert_eq!(
         derive_recommended_level(
@@ -382,8 +377,6 @@ fn test_derive_recommended_level() {
     let climbing_state = SessionTrendState {
         trend: SessionTrend::Climbing,
         avg_rating: 174.8,
-        last_floor: 13.8,
-        last_diff: Difficulty::SC,
     };
     assert_eq!(
         derive_recommended_level(
@@ -430,64 +423,6 @@ fn test_derive_recommended_level() {
         derive_recommended_level(None, &normal_play_8, Difficulty::HD, &empty_profile, 99.0),
         Some("8".to_string())
     );
-}
-
-#[test]
-fn test_derive_top50_base_floor() {
-    let mut rank_map = std::collections::HashMap::new();
-    // SC 패턴들: 101 -> 15.0, 102 -> 14.5, 103 -> 14.0
-    rank_map.insert((101, Mode::B4, Difficulty::SC), 1);
-    rank_map.insert((102, Mode::B4, Difficulty::SC), 2);
-    rank_map.insert((103, Mode::B4, Difficulty::SC), 3);
-    // 일반 패턴들: 201 -> 12.0
-    rank_map.insert((201, Mode::B4, Difficulty::MX), 4);
-
-    let summary = crate::store::record_db::VArchiveTop50Summary {
-        cutoff_rating: 150.0,
-        rank_map: rank_map.clone(),
-        rating_map: HashMap::new(),
-        rate_map: HashMap::new(),
-        total_recorded_count: 4,
-    };
-
-    let find_floor = |sid: i32, _m: Mode, _d: Difficulty| match sid {
-        101 => 15.0,
-        102 => 14.5,
-        103 => 14.0,
-        201 => 12.0,
-        _ => 0.0,
-    };
-
-    // SC 계열: [14.0, 14.5, 15.0] (홀수 개수) -> 중앙값 14.5
-    let sc_floor = derive_top50_base_floor(&summary, &find_floor, Mode::B4, true);
-    assert!(sc_floor.is_some());
-    assert!((sc_floor.unwrap() - 14.5).abs() < 1e-6);
-
-    // 짝수 개수 SC 케이스: [12.0, 14.0, 14.5, 15.0] -> 중앙값 (14.0 + 14.5) / 2 = 14.25
-    rank_map.insert((104, Mode::B4, Difficulty::SC), 5);
-    let summary_even = crate::store::record_db::VArchiveTop50Summary {
-        cutoff_rating: 140.0,
-        rank_map: rank_map.clone(),
-        rating_map: HashMap::new(),
-        rate_map: HashMap::new(),
-        total_recorded_count: 5,
-    };
-    let find_floor_even = |sid: i32, m: Mode, d: Difficulty| match sid {
-        104 => 12.0,
-        _ => find_floor(sid, m, d),
-    };
-    let sc_floor_even = derive_top50_base_floor(&summary_even, &find_floor_even, Mode::B4, true);
-    assert!(sc_floor_even.is_some());
-    assert!((sc_floor_even.unwrap() - 14.25).abs() < 1e-6);
-
-    // 일반 계열: [12.0] -> 중앙값 12.0
-    let mx_floor = derive_top50_base_floor(&summary, &find_floor, Mode::B4, false);
-    assert!(mx_floor.is_some());
-    assert!((mx_floor.unwrap() - 12.0).abs() < 1e-6);
-
-    // 없는 모드
-    let b5_floor = derive_top50_base_floor(&summary, &find_floor, Mode::B5, true);
-    assert!(b5_floor.is_none());
 }
 
 #[test]
@@ -556,20 +491,14 @@ fn test_session_flow_score_and_timeout() {
     let steady_state = SessionTrendState {
         trend: SessionTrend::Steady,
         avg_rating: 160.0,
-        last_floor: 13.0,
-        last_diff: Difficulty::SC,
     };
     let climbing_state = SessionTrendState {
         trend: SessionTrend::Climbing,
         avg_rating: 160.0,
-        last_floor: 13.0,
-        last_diff: Difficulty::SC,
     };
     let recovery_state = SessionTrendState {
         trend: SessionTrend::Recovery,
         avg_rating: 160.0,
-        last_floor: 13.0,
-        last_diff: Difficulty::SC,
     };
 
     assert_eq!(session_flow_score(13.0, None, 13.0, None), 0.0);
@@ -618,7 +547,7 @@ fn test_recommend_reason_multi_signal_convergence() {
         None,
         Some(SessionTrend::Climbing),
         12.5,
-        Some(&skill),
+        &skill,
     );
     assert_eq!(
         r_attack.map(|r| r.kind),
@@ -632,7 +561,7 @@ fn test_recommend_reason_multi_signal_convergence() {
         Some(45),
         Some(SessionTrend::Climbing),
         12.5,
-        Some(&skill),
+        &skill,
     );
     assert_eq!(
         r_defend.map(|r| r.kind),
@@ -646,7 +575,7 @@ fn test_recommend_reason_multi_signal_convergence() {
         None,
         Some(SessionTrend::Steady),
         12.0,
-        Some(&skill),
+        &skill,
     );
     assert_eq!(r_retry.map(|r| r.kind), Some(RecommendReasonKind::Retry));
 
@@ -657,7 +586,7 @@ fn test_recommend_reason_multi_signal_convergence() {
         None,
         Some(SessionTrend::Climbing),
         12.5,
-        Some(&skill),
+        &skill,
     );
     assert_eq!(r_climb.map(|r| r.kind), Some(RecommendReasonKind::Climbing));
 
@@ -669,7 +598,7 @@ fn test_recommend_reason_multi_signal_convergence() {
         None,
         Some(SessionTrend::Recovery),
         10.0,
-        Some(&skill),
+        &skill,
     );
     assert_eq!(
         r_recovery.map(|r| r.kind),
@@ -683,7 +612,7 @@ fn test_recommend_reason_multi_signal_convergence() {
         None,
         Some(SessionTrend::Steady),
         12.0,
-        Some(&skill),
+        &skill,
     );
     assert_eq!(r_none, None);
 }
@@ -692,14 +621,13 @@ fn test_recommend_reason_multi_signal_convergence() {
 fn test_derive_recommend_reason() {
     let skill = GaussianSkill::new(12.0, 1.0, 50);
 
-    let top_attack_reason = derive_recommend_reason(0.0, 5.0, 0.0, None, None, 12.0, Some(&skill));
+    let top_attack_reason = derive_recommend_reason(0.0, 5.0, 0.0, None, None, 12.0, &skill);
     assert_eq!(
         top_attack_reason.as_ref().map(|r| r.kind),
         Some(RecommendReasonKind::Top50Attack)
     );
 
-    let top_defend_reason =
-        derive_recommend_reason(0.0, 4.0, 0.0, Some(45), None, 12.0, Some(&skill));
+    let top_defend_reason = derive_recommend_reason(0.0, 4.0, 0.0, Some(45), None, 12.0, &skill);
     assert_eq!(
         top_defend_reason.as_ref().map(|r| r.kind),
         Some(RecommendReasonKind::Top50Defend)
@@ -712,7 +640,7 @@ fn test_derive_recommend_reason() {
         None,
         Some(SessionTrend::Climbing),
         12.5,
-        Some(&skill),
+        &skill,
     );
     assert_eq!(
         climbing_reason.as_ref().map(|r| r.kind),
@@ -727,20 +655,20 @@ fn test_derive_recommend_reason() {
         None,
         Some(SessionTrend::Recovery),
         10.0,
-        Some(&skill),
+        &skill,
     );
     assert_eq!(
         recovery_reason.as_ref().map(|r| r.kind),
         Some(RecommendReasonKind::Recovery)
     );
 
-    let retry_reason = derive_recommend_reason(5.0, 0.0, 0.0, None, None, 12.0, Some(&skill));
+    let retry_reason = derive_recommend_reason(5.0, 0.0, 0.0, None, None, 12.0, &skill);
     assert_eq!(
         retry_reason.as_ref().map(|r| r.kind),
         Some(RecommendReasonKind::Retry)
     );
 
-    let low_score_reason = derive_recommend_reason(1.0, 1.2, 0.5, None, None, 12.0, Some(&skill));
+    let low_score_reason = derive_recommend_reason(1.0, 1.2, 0.5, None, None, 12.0, &skill);
     assert_eq!(low_score_reason, None);
 }
 
@@ -758,7 +686,7 @@ fn test_recovery_reason_gating_blocks_high_floor_rest_badge() {
         None,                         // rank
         Some(SessionTrend::Recovery), // trend = Recovery
         14.0,                         // cand_floor (고난도!)
-        Some(&skill),
+        &skill,
     );
     assert_eq!(
         high_floor_reason_no_retry, None,
@@ -773,7 +701,7 @@ fn test_recovery_reason_gating_blocks_high_floor_rest_badge() {
         None,                         // rank
         Some(SessionTrend::Recovery), // trend = Recovery
         14.0,                         // cand_floor
-        Some(&skill),
+        &skill,
     );
     assert_eq!(
         high_floor_reason_with_retry.map(|r| r.kind),
@@ -804,8 +732,6 @@ fn test_score_scale_ranges_and_dominance() {
     let climbing_state = SessionTrendState {
         trend: SessionTrend::Climbing,
         avg_rating: 160.0,
-        last_floor: 13.0,
-        last_diff: Difficulty::SC,
     };
     let max_flow = session_flow_score(13.25, None, 13.0, Some(&climbing_state));
     assert!((max_flow - 4.0).abs() < 1e-6);
@@ -1046,6 +972,10 @@ fn test_candidate_ranking_integration_multi_signal_hierarchy() {
         serde_json::from_value(make_song(998, "Session Core 10", Some("10.0"), "RV")).unwrap(),
         serde_json::from_value(make_song(997, "Session Warmup 7", Some("7.0"), "RV")).unwrap(),
     ];
+    vdb.songs
+        .extend((101..=149).map(|id| {
+            serde_json::from_value(make_song(id, "Top 50", Some("12.0"), "RV")).unwrap()
+        }));
 
     let temp_dir = tempfile::tempdir().unwrap();
     let db_path = temp_dir.path().join("rec_ranking_integration.db");
@@ -1202,38 +1132,23 @@ fn test_gaussian_skill_zones() {
     assert!(skill.is_recovery_zone(10.0));
     assert!(!skill.is_recovery_zone(11.3));
     assert!(!skill.is_recovery_zone(14.0)); // 고난도는 절대 recovery 아님!
-
-    // Climbing: 12.0 <= Floor <= 12.0 + 1.2*1.0 = 13.2
-    assert!(skill.is_climbing_zone(12.0));
-    assert!(skill.is_climbing_zone(12.5));
-    assert!(skill.is_climbing_zone(13.2));
-    assert!(!skill.is_climbing_zone(11.9));
-    assert!(!skill.is_climbing_zone(13.5));
-
-    // Core: |Floor - 12.0| <= 1.0 -> 11.0 ~ 13.0
-    assert!(skill.is_core_zone(11.0));
-    assert!(skill.is_core_zone(12.0));
-    assert!(skill.is_core_zone(13.0));
-    assert!(!skill.is_core_zone(10.9));
-    assert!(!skill.is_core_zone(13.1));
 }
 
 #[test]
 fn test_skill_profile_estimation_and_cross_track_fallback() {
-    use std::collections::HashMap;
-
     let mut rank_map = HashMap::new();
     // 4B SC 5곡 (Floor: 12.0, 12.2, 12.4, 12.6, 12.8) -> Mean = 12.4
     for i in 1..=5 {
         rank_map.insert((i, Mode::B4, Difficulty::SC), i as usize);
     }
+    let rate_map = rank_map.keys().map(|key| (*key, 99.0)).collect();
 
     let top50 = crate::store::record_db::VArchiveTop50Summary {
         total_recorded_count: 5,
         cutoff_rating: 175.0,
         rank_map,
         rating_map: HashMap::new(),
-        rate_map: HashMap::new(),
+        rate_map,
     };
 
     let find_floor = |sid: i32, _m: Mode, _d: Difficulty| -> f64 {
@@ -1302,7 +1217,7 @@ fn test_8b_end_of_moonlight_scenario_gating_and_footer() {
     let top_records = [(118, 142.0), (119, 141.0), (156, 155.0), (136, 153.0)];
     for (sid, rating) in top_records {
         let json = serde_json::json!({
-            "score": 990000,
+            "score": 99.0,
             "maxCombo": true,
             "updatedAt": "2026-08-01T00:00:00.000Z",
             "rating": rating,
@@ -1432,7 +1347,7 @@ fn test_pad_patterns_maintain_consistent_footer_level_across_nm_hd_mx() {
     let conn = db.open_conn().unwrap();
     // Top 50에 SC 12.2 기록 (Rating 154.5) -> SC 실력 mu ~ 12.2, Pad 실력 mu ~ 13.2
     let json = serde_json::json!({
-        "score": 995000,
+        "score": 99.5,
         "maxCombo": true,
         "updatedAt": "2026-08-01T00:00:00.000Z",
         "rating": 154.5,
@@ -1662,7 +1577,7 @@ fn test_varchive_records_take_precedence_over_local_records_in_top50() {
 
     // V-Archive records에는 Song 2 (Rating 195.0) 저장
     let varchive_json = serde_json::json!({
-        "score": 998000,
+        "score": 99.8,
         "maxCombo": true,
         "updatedAt": "2026-08-01T00:00:00.000Z",
         "rating": 195.0,
@@ -1695,62 +1610,28 @@ fn test_varchive_records_take_precedence_over_local_records_in_top50() {
 }
 
 #[test]
-fn test_derive_recommend_reason_when_skill_is_none_blocks_high_floor_rest() {
-    // 1. skill이 None이고 Recovery 추세일 때
-    // 고난도 곡(Floor = 14.0)은 REST 뱃지가 차단되어야 함
-    let reason_high = derive_recommend_reason(
-        0.0,
-        0.0,
-        3.5, // flow_score >= REASON_THRESHOLD
-        None,
-        Some(SessionTrend::Recovery),
-        14.0,
-        None, // skill profile 없음
-    );
-    assert_eq!(
-        reason_high, None,
-        "skill이 None일 때 고난도 곡에 REST 뱃지가 붙지 않아야 함"
-    );
-
-    // 2. 저난도 곡(Floor = 4.0 <= DEFAULT_SC.mu)은 REST 뱃지가 안전하게 허용됨
-    let reason_low = derive_recommend_reason(
-        0.0,
-        0.0,
-        3.5,
-        None,
-        Some(SessionTrend::Recovery),
-        4.0,
-        None, // skill profile 없음
-    );
-    assert!(reason_low.is_some());
-    assert_eq!(reason_low.unwrap().kind, RecommendReasonKind::Recovery);
-}
-
-#[test]
 fn test_skill_profile_estimation_uses_effective_floor_from_performance_rating() {
-    use std::collections::HashMap;
-
     let mut rank_map = HashMap::new();
-    let mut rating_map = HashMap::new();
+    let mut rate_map = HashMap::new();
 
     // 1. SC 12 (12.0층) 100.0% 달성 -> Rating = 160.0 -> Effective Floor = 12.63
     rank_map.insert((1, Mode::B4, Difficulty::SC), 1);
-    rating_map.insert((1, Mode::B4, Difficulty::SC), 160.0);
+    rate_map.insert((1, Mode::B4, Difficulty::SC), 100.0);
 
     // 2. SC 15 (15.0층) 95.0% 달성 -> Rating = 130.0 -> Effective Floor = 10.26 (판정 붕괴곡 하향 환산)
     rank_map.insert((2, Mode::B4, Difficulty::SC), 2);
-    rating_map.insert((2, Mode::B4, Difficulty::SC), 130.0);
+    rate_map.insert((2, Mode::B4, Difficulty::SC), 95.0);
 
     // 3. SC 11 (11.0층) 99.5% 달성 -> Rating = 143.0 -> Effective Floor = 11.29 (주력 성과 인정)
     rank_map.insert((3, Mode::B4, Difficulty::SC), 3);
-    rating_map.insert((3, Mode::B4, Difficulty::SC), 143.0);
+    rate_map.insert((3, Mode::B4, Difficulty::SC), 99.5);
 
     let top50 = crate::store::record_db::VArchiveTop50Summary {
         total_recorded_count: 3,
         cutoff_rating: 130.0,
         rank_map,
-        rating_map,
-        rate_map: HashMap::new(),
+        rating_map: HashMap::new(),
+        rate_map,
     };
 
     let find_floor = |sid: i32, _m: Mode, _d: Difficulty| match sid {
@@ -1808,7 +1689,10 @@ fn test_varchive_unofficial_floor_offsets_and_pad_integration() {
     assert_eq!(sc_floor_to_pad_equivalent(2.3), 12);
 
     // 3. 푸터 권장 난이도 포맷팅 검증
-    let empty_profile = SkillProfile::default();
+    let empty_profile = SkillProfile {
+        sc: GaussianSkill::DEFAULT_SC,
+        pad: GaussianSkill::DEFAULT_PAD,
+    };
 
     // 패드 14 플레이 시 -> "14 (SC 7)"
     let play_14 = vec![SessionPlayInfo {
@@ -1860,8 +1744,6 @@ fn test_recommended_level_with_different_target_rates() {
         calculate_performance_rating, derive_recommended_level, derive_skill_profile,
         rating_to_effective_floor,
     };
-    use std::collections::HashMap;
-
     // SC 13 (13.0층) 99.0% 달성 시 Rating = 13.0 * (200 / 15) * 0.95 = 164.6667
     let rating = calculate_performance_rating(13.0, 99.0);
     assert!((rating - 164.6667).abs() < 0.01);
@@ -1885,17 +1767,17 @@ fn test_recommended_level_with_different_target_rates() {
 
     // Top 50 기반 SkillProfile 생성 및 derive_recommended_level 전체 흐름 검증
     let mut rank_map = HashMap::new();
-    let mut rating_map = HashMap::new();
+    let mut rate_map = HashMap::new();
     for i in 1..=5 {
         rank_map.insert((i, Mode::B4, Difficulty::SC), i as usize);
-        rating_map.insert((i, Mode::B4, Difficulty::SC), rating);
+        rate_map.insert((i, Mode::B4, Difficulty::SC), 99.0);
     }
     let top50 = crate::store::record_db::VArchiveTop50Summary {
         total_recorded_count: 5,
         cutoff_rating: rating,
         rank_map,
-        rating_map,
-        rate_map: HashMap::new(),
+        rating_map: HashMap::new(),
+        rate_map,
     };
     let find_floor = |_: i32, _: Mode, _: Difficulty| 13.0;
 
@@ -1930,8 +1812,6 @@ fn test_recommended_level_with_different_target_rates() {
 
 #[test]
 fn test_skill_profile_calibration_with_real_rate_map() {
-    use std::collections::HashMap;
-
     // 실제 Floor 12.0인 SC 곡에서 99.8%를 기록한 케이스 5개
     let mut rank_map = HashMap::new();
     let mut rate_map = HashMap::new();

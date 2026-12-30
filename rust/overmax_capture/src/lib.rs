@@ -9,7 +9,7 @@
 //!   고르고 실패 시 전환. HDR(scRGB) 화면은 SDR BGRA로 복원(`hdr_pipeline`)하며, 이때는 프로세스가
 //!   모니터별 DPI 인식 v2여야 한다. 창 추적은 `WindowTracker`, `find_hwnd_by_title`.
 //! - Linux: `AdaptiveCaptureEngine` — XWayland 창을 XComposite + MIT-SHM으로 캡처.
-//!   `portal-capture` feature로 XDG Desktop Portal(PipeWire) 캡처, `GameGeometrySource`로
+//!   `portal-capture` feature로 XDG Desktop Portal(PipeWire) 캡처, `spawn_game_geometry_source`로
 //!   Wayland 컴포지터(Hyprland/niri/sway) 기준 창 위치를 얻는다.
 //!
 //! 공통 인터페이스는 [`CaptureEngine`] 트레이트다.
@@ -55,9 +55,8 @@ pub use linux::portal::{
 };
 #[cfg(target_os = "linux")]
 pub use linux::{
-    restore_foreground_by_title, select_geometry_source, spawn_game_geometry_source,
-    AdaptiveCaptureEngine, FocusObservation, FocusSource, GameGeometry, GameGeometrySource,
-    GeometryChangedCallback, NoGeometrySource, SharedGameGeometry, WindowTracker,
+    restore_foreground_by_title, spawn_game_geometry_source, AdaptiveCaptureEngine,
+    FocusObservation, FocusSource, GameGeometry, SharedGameGeometry, WindowTracker,
 };
 #[cfg(target_os = "windows")]
 pub use windows::{

@@ -57,7 +57,7 @@ overmax_tools      개발 도구 (DJMAX 판독기·ROI로 스크린샷 크롭, �
 | `overmax_detect` | `RuntimeTelemetry`, `PipelineStatsCollector`, `PipelineTelemetrySnapshot`, `DetectionDeliveryTelemetry`, `TimingAggregator`, `format_duration_us`, `current_timestamp_str` | 감지·전달 텔레메트리 |
 | `overmax_capture` | `CaptureEngine`, `CaptureErrorAction`, `AdaptiveCaptureEngine`, `PreferredCaptureEngine` (Windows), `hdr_pipeline` (Windows) | 화면 캡처 엔진 |
 | `overmax_capture` | `WindowTracker`, `FocusState`, `PresentationObservation`, `SharedPresentationObservation`, `restore_foreground_by_title`, `encode_wide`·`find_hwnd_by_title` (Windows), `FocusObservation`·`FocusSource` (Linux) | 게임 창 추적 |
-| `overmax_capture` (Linux) | `GameGeometrySource`, `NoGeometrySource`, `select_geometry_source`, `spawn_game_geometry_source`, `SharedGameGeometry`, `GameGeometry`, `GeometryChangedCallback` | 컴포지터 좌표의 게임 창 위치 소스 (§3.2) |
+| `overmax_capture` (Linux) | `spawn_game_geometry_source`, `SharedGameGeometry`, `GameGeometry` | 컴포지터 좌표의 게임 창 위치 소스 (§3.2) |
 | `overmax_capture` (Linux, `portal-capture`) | `PortalCapture`, `PortalStatus`, `PortalConnection`, `PortalControl`, `ConnectionStatus`, `Confirmation`, `ResetScope` | XDG Desktop Portal 캡처 |
 | `overmax_engine` | `detection_worker` (모듈), `DetectionPipeline` (= `overmax_detect::DetectionPipeline<ImageIndexJacket>`), `ImageIndexJacket` | 캡처+감지를 묶는 워커, data 이미지 인덱스 기반 자켓 인덱스 |
 
@@ -94,7 +94,7 @@ pub trait GameGeometrySource: Send {
   2. `start`는 자기 스레드를 띄우고 즉시 반환한다. IPC 이벤트를 구독해 `sink`에 쓴다 (폴링 지양).
   3. `GameGeometry`의 `rect`는 컴포지터 **전역 논리 좌표**, `output`은 `wl_output` 이름이다.
   4. 추적 상실·복수 매칭·보이지 않는 workspace·IPC 끊김이면 `sink`를 `None`으로 비운다 (fail-closed).
-- 등록: `select_geometry_source()`에 환경 변수 감지로 분기를 추가한다. 감지되지 않으면 `NoGeometrySource`를 유지한다.
+- 등록: `geometry_source.rs`의 `Compositor`와 `detect()`에 환경 변수를 추가하고, `spawn_game_geometry_source()`에서 연결한다. 감지되지 않으면 아무것도 시작하지 않는다. 트레이트는 크레이트 안에서만 쓴다.
 - 오버레이는 창 모드이고 `output`이 현재 대상 출력과 같을 때만 값을 쓴다. 위치 갱신 시 오버레이를 깨우는 경로는 TASKS 12.3에서 추가 예정이다.
 
 ### 3.3 `JacketIndex`

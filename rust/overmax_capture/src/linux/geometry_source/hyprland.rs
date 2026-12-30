@@ -18,8 +18,7 @@ pub(super) struct HyprlandGeometrySource {
 }
 
 impl HyprlandGeometrySource {
-    pub(super) fn new(runtime_dir: PathBuf, signature: String) -> Self {
-        let instance_dir = runtime_dir.join("hypr").join(signature);
+    pub(super) fn new(instance_dir: PathBuf) -> Self {
         Self {
             command_socket: instance_dir.join(".socket.sock"),
             event_socket: instance_dir.join(".socket2.sock"),
@@ -28,10 +27,6 @@ impl HyprlandGeometrySource {
 }
 
 impl GameGeometrySource for HyprlandGeometrySource {
-    fn name(&self) -> &'static str {
-        "hyprland"
-    }
-
     fn start(
         self: Box<Self>,
         title: &str,

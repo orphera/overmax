@@ -31,10 +31,6 @@ impl SwayGeometrySource {
 }
 
 impl GameGeometrySource for SwayGeometrySource {
-    fn name(&self) -> &'static str {
-        "sway"
-    }
-
     fn start(
         self: Box<Self>,
         title: &str,

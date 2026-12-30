@@ -4,6 +4,8 @@
 //! publish the game window rect here. Contract: docs/plans/2026-10-28-linux-window-geometry-sources.md
 
 use crate::window_tracker::WindowRect;
+use std::ffi::OsString;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 mod hyprland;
@@ -38,9 +40,7 @@ pub struct GameGeometry {
 pub type SharedGameGeometry = Arc<Mutex<Option<GameGeometry>>>;
 pub type GeometryChangedCallback = Arc<dyn Fn() + Send + Sync>;
 
-pub trait GameGeometrySource: Send {
-    fn name(&self) -> &'static str;
-
+trait GameGeometrySource: Send {
     /// Starts publishing geometry for `title`; call `on_change` after a changed value is
     /// published and the slot lock has been released.
     fn start(
@@ -51,106 +51,54 @@ pub trait GameGeometrySource: Send {
     ) -> Result<(), String>;
 }
 
-/// Default for compositors without a position IPC: never publishes, so the overlay keeps
-/// its current manual placement.
-pub struct NoGeometrySource;
-
-impl GameGeometrySource for NoGeometrySource {
-    fn name(&self) -> &'static str {
-        "none"
-    }
-
-    fn start(
-        self: Box<Self>,
-        _title: &str,
-        _sink: SharedGameGeometry,
-        _on_change: GeometryChangedCallback,
-    ) -> Result<(), String> {
-        Ok(())
-    }
+/// The compositor of this session and where its IPC listens.
+#[derive(Debug, Eq, PartialEq)]
+enum Compositor {
+    /// Directory holding both Hyprland sockets.
+    Hyprland(PathBuf),
+    Sway(PathBuf),
+    Niri(PathBuf),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum SourceSelection {
-    None,
-    Hyprland,
-    Niri,
-    Sway,
-    Ambiguous,
-}
-
-fn source_selection(has_hyprland: bool, has_sway: bool, has_niri: bool) -> SourceSelection {
-    match (has_hyprland, has_sway, has_niri) {
-        (true, false, false) => SourceSelection::Hyprland,
-        (false, true, false) => SourceSelection::Sway,
-        (false, false, true) => SourceSelection::Niri,
-        (false, false, false) => SourceSelection::None,
-        _ => SourceSelection::Ambiguous,
-    }
-}
-
-/// Picks a source from compositor-provided session environment variables.
-pub fn select_geometry_source() -> Box<dyn GameGeometrySource> {
-    let hyprland_signature =
-        std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").filter(|value| !value.is_empty());
-    let sway_socket = std::env::var_os("SWAYSOCK").filter(|value| !value.is_empty());
-    let niri_socket = std::env::var_os("NIRI_SOCKET").filter(|value| !value.is_empty());
-    match source_selection(
-        hyprland_signature.is_some(),
-        sway_socket.is_some(),
-        niri_socket.is_some(),
+/// Reads the environment variables compositors set for their sessions. `None` when none
+/// of them has a position IPC: the overlay then keeps its manual placement.
+fn detect(var: impl Fn(&str) -> Option<OsString>) -> Result<Option<Compositor>, String> {
+    let var = |name| var(name).filter(|value| !value.is_empty());
+    match (
+        var("HYPRLAND_INSTANCE_SIGNATURE"),
+        var("SWAYSOCK"),
+        var("NIRI_SOCKET"),
     ) {
-        SourceSelection::Hyprland => {
-            let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
-                eprintln!("[GeometrySource] XDG_RUNTIME_DIR is required for Hyprland IPC");
-                return Box::new(NoGeometrySource);
-            };
-            let Some(signature) = hyprland_signature else {
-                eprintln!("[GeometrySource] HYPRLAND_INSTANCE_SIGNATURE is unavailable");
-                return Box::new(NoGeometrySource);
-            };
-            let Some(signature) = signature.to_str() else {
-                eprintln!("[GeometrySource] HYPRLAND_INSTANCE_SIGNATURE is not valid UTF-8");
-                return Box::new(NoGeometrySource);
-            };
-            Box::new(hyprland::HyprlandGeometrySource::new(
-                runtime_dir.into(),
-                signature.to_string(),
-            ))
+        (None, None, None) => Ok(None),
+        (Some(signature), None, None) => {
+            let runtime_dir = var("XDG_RUNTIME_DIR")
+                .ok_or_else(|| "XDG_RUNTIME_DIR is required for Hyprland IPC".to_string())?;
+            let dir = PathBuf::from(runtime_dir).join("hypr").join(signature);
+            Ok(Some(Compositor::Hyprland(dir)))
         }
-        SourceSelection::Sway => {
-            let Some(socket) = sway_socket else {
-                eprintln!("[GeometrySource] SWAYSOCK is unavailable");
-                return Box::new(NoGeometrySource);
-            };
-            Box::new(sway::SwayGeometrySource::new(socket.into()))
-        }
-        SourceSelection::Niri => {
-            let Some(socket) = niri_socket else {
-                eprintln!("[GeometrySource] NIRI_SOCKET is unavailable");
-                return Box::new(NoGeometrySource);
-            };
-            Box::new(niri::NiriGeometrySource::new(socket.into()))
-        }
-        SourceSelection::Ambiguous => {
-            eprintln!(
-                "[GeometrySource] multiple compositor IPC variables are set; keeping manual placement"
-            );
-            Box::new(NoGeometrySource)
-        }
-        SourceSelection::None => Box::new(NoGeometrySource),
+        (None, Some(socket), None) => Ok(Some(Compositor::Sway(socket.into()))),
+        (None, None, Some(socket)) => Ok(Some(Compositor::Niri(socket.into()))),
+        _ => Err("multiple compositor IPC variables are set; keeping manual placement".to_string()),
     }
 }
 
-/// Starts the selected source and returns the shared slot it writes to.
+/// Starts following the window titled `title` and returns the slot its position goes to.
+/// The slot stays empty when the session has no usable position IPC. `on_change` runs
+/// after a changed value is published and the slot is unlocked.
 pub fn spawn_game_geometry_source(
     title: &str,
     on_change: GeometryChangedCallback,
-) -> (SharedGameGeometry, Result<&'static str, String>) {
+) -> (SharedGameGeometry, Result<(), String>) {
     let sink: SharedGameGeometry = Arc::new(Mutex::new(None));
-    let source = select_geometry_source();
-    let name = source.name();
-    let started = source.start(title, sink.clone(), on_change).map(|()| name);
+    let started = detect(|name| std::env::var_os(name)).and_then(|compositor| {
+        let source: Box<dyn GameGeometrySource> = match compositor {
+            None => return Ok(()),
+            Some(Compositor::Hyprland(dir)) => Box::new(hyprland::HyprlandGeometrySource::new(dir)),
+            Some(Compositor::Sway(socket)) => Box::new(sway::SwayGeometrySource::new(socket)),
+            Some(Compositor::Niri(socket)) => Box::new(niri::NiriGeometrySource::new(socket)),
+        };
+        source.start(title, sink.clone(), on_change)
+    });
     (sink, started)
 }
 
@@ -159,86 +107,32 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    struct PublishingSource;
-
-    impl GameGeometrySource for PublishingSource {
-        fn name(&self) -> &'static str {
-            "test"
-        }
-
-        fn start(
-            self: Box<Self>,
-            _title: &str,
-            sink: SharedGameGeometry,
-            on_change: GeometryChangedCallback,
-        ) -> Result<(), String> {
-            *sink.lock().unwrap() = Some(GameGeometry {
-                output: "DP-1".to_string(),
-                rect: WindowRect {
-                    left: 10,
-                    top: 20,
-                    width: 1920,
-                    height: 1080,
-                },
-            });
-            on_change();
-            Ok(())
-        }
-    }
-
     #[test]
-    fn no_source_never_publishes() {
-        let sink: SharedGameGeometry = Arc::new(Mutex::new(None));
-        let started =
-            Box::new(NoGeometrySource).start("DJMAX RESPECT V", sink.clone(), Arc::new(|| {}));
-        assert_eq!(started, Ok(()));
-        assert!(sink.lock().unwrap().is_none());
-    }
-
-    #[test]
-    fn geometry_source_notifies_after_publishing() {
-        let sink: SharedGameGeometry = Arc::new(Mutex::new(None));
-        let callback_sink = sink.clone();
-        let notifications = Arc::new(AtomicUsize::new(0));
-        let callback_notifications = notifications.clone();
-        let on_change: GeometryChangedCallback = Arc::new(move || {
-            assert!(callback_sink.try_lock().is_ok());
-            callback_notifications.fetch_add(1, Ordering::Relaxed);
-        });
-
-        Box::new(PublishingSource)
-            .start("DJMAX RESPECT V", sink.clone(), on_change)
-            .unwrap();
-
-        assert_eq!(notifications.load(Ordering::Relaxed), 1);
-        assert!(sink.lock().unwrap().is_some());
-    }
-
-    #[test]
-    fn compositor_source_is_selected_only_when_unambiguous() {
-        assert_eq!(source_selection(false, false, false), SourceSelection::None);
+    fn compositor_is_detected_only_when_unambiguous() {
+        let detect = |set: &[&str]| {
+            detect(|name| {
+                let value = if set.contains(&name) { "ipc" } else { "" };
+                Some(value.into())
+            })
+        };
+        assert_eq!(detect(&[]), Ok(None));
         assert_eq!(
-            source_selection(true, false, false),
-            SourceSelection::Hyprland
+            detect(&["HYPRLAND_INSTANCE_SIGNATURE", "XDG_RUNTIME_DIR"]),
+            Ok(Some(Compositor::Hyprland(
+                PathBuf::from("ipc").join("hypr").join("ipc")
+            )))
         );
-        assert_eq!(source_selection(false, true, false), SourceSelection::Sway);
-        assert_eq!(source_selection(false, false, true), SourceSelection::Niri);
+        assert!(detect(&["HYPRLAND_INSTANCE_SIGNATURE"]).is_err());
         assert_eq!(
-            source_selection(true, true, false),
-            SourceSelection::Ambiguous
+            detect(&["SWAYSOCK"]),
+            Ok(Some(Compositor::Sway("ipc".into())))
         );
         assert_eq!(
-            source_selection(true, false, true),
-            SourceSelection::Ambiguous
+            detect(&["NIRI_SOCKET"]),
+            Ok(Some(Compositor::Niri("ipc".into())))
         );
-        assert_eq!(
-            source_selection(false, true, true),
-            SourceSelection::Ambiguous
-        );
-        assert_eq!(
-            source_selection(true, true, true),
-            SourceSelection::Ambiguous
-        );
+        assert!(detect(&["SWAYSOCK", "NIRI_SOCKET"]).is_err());
+        assert!(detect(&["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "XDG_RUNTIME_DIR"]).is_err());
     }
 
     #[test]

@@ -26,10 +26,6 @@ impl NiriGeometrySource {
 }
 
 impl GameGeometrySource for NiriGeometrySource {
-    fn name(&self) -> &'static str {
-        "niri"
-    }
-
     fn start(
         self: Box<Self>,
         title: &str,

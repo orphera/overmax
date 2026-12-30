@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
-    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT,
+    DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT,
 };
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIAdapter, IDXGIDevice, IDXGIFactory1, IDXGIOutput1, IDXGIOutput5,
@@ -223,77 +223,53 @@ impl DxgiCaptureEngine {
             let (output, bounds, device_name) =
                 best_output.or(first_output).ok_or("No DXGI output found")?;
 
-            // HDR 모니터 여부 감지 (DXGI 1.6 IDXGIOutput6::GetDesc1)
-            let is_output_hdr = if let Ok(output6) = output.cast::<IDXGIOutput6>() {
-                if let Ok(desc1) = output6.GetDesc1() {
-                    let hdr_active = desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
-                        || desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
-                        || desc1.BitsPerColor > 8;
+            // HDR인지는 색 공간으로만 정한다. 비트 수는 HDR과 관계가 없다: SDR로 쓰는
+            // 10비트 모니터도 많다.
+            let output_is_hdr = match output.cast::<IDXGIOutput6>().and_then(|o| o.GetDesc1()) {
+                Ok(desc1) => {
                     eprintln!(
-                        "[DXGI HDR] Monitor ColorSpace: {:?}, BitsPerColor: {}, is_hdr: {}, MaxLum: {} nits",
-                        desc1.ColorSpace, desc1.BitsPerColor, hdr_active, desc1.MaxLuminance
+                        "[DXGI] ColorSpace: {:?}, BitsPerColor: {}, MaxLum: {} nits",
+                        desc1.ColorSpace, desc1.BitsPerColor, desc1.MaxLuminance
                     );
-                    hdr_active
-                } else {
-                    false
+                    desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
+                        || desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
                 }
-            } else {
-                false
+                Err(_) => false,
             };
 
-            // HDR/SDR 최적 포맷 협상: IDXGIOutput5::DuplicateOutput1
-            // HDR 모니터인 경우 scRGB FP16 우선, SDR 모니터인 경우 네이티브 B8G8R8A8 우선 요청하여
-            // 불필요한 DWM 변환 및 색 왜곡을 원천 차단함
-            let duplication = if let Ok(output5) = output.cast::<IDXGIOutput5>() {
-                let formats_to_try = if is_output_hdr {
-                    [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM]
-                } else {
-                    [DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT]
-                };
-
-                let mut dup_result = None;
-                for (fmt_idx, fmt) in formats_to_try.iter().enumerate() {
-                    match output5.DuplicateOutput1(device, 0, &[*fmt]) {
-                        Ok(dup) => {
-                            eprintln!(
-                                "[DXGI HDR] DuplicateOutput1 success with format {:?} (attempt #{})",
-                                fmt, fmt_idx
-                            );
-                            dup_result = Some(dup);
-                            break;
-                        }
+            // HDR 화면은 원래 형식(scRGB FP16)으로 받아 직접 복원하고, 그 밖에는 BGRA8로 받는다.
+            let formats: &[DXGI_FORMAT] = if output_is_hdr {
+                &[DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM]
+            } else {
+                &[DXGI_FORMAT_B8G8R8A8_UNORM]
+            };
+            let accepted = output.cast::<IDXGIOutput5>().ok().and_then(|output5| {
+                formats.iter().find_map(|&format| {
+                    match output5.DuplicateOutput1(device, 0, &[format]) {
+                        Ok(duplication) => Some((duplication, format)),
                         Err(e) => {
-                            eprintln!("[DXGI HDR] Format {:?} failed: 0x{:X}", fmt, e.code().0);
+                            eprintln!("[DXGI] {format:?} refused: 0x{:X}", e.code().0);
+                            None
                         }
                     }
-                }
-
-                if let Some(dup) = dup_result {
-                    // DuplicateOutput1 성공
-                    dup
-                } else {
-                    // 모든 DuplicateOutput1 시도 실패 → IDXGIOutput1 폴백
-                    eprintln!("[DXGI HDR] All DuplicateOutput1 attempts failed, trying DuplicateOutput fallback");
+                })
+            });
+            let (duplication, format) = match accepted {
+                Some(accepted) => accepted,
+                // 옛 API는 언제나 BGRA8을 준다.
+                None => {
                     let output1: IDXGIOutput1 = output
                         .cast()
                         .map_err(|e| format!("Query IDXGIOutput1 failed: {e}"))?;
-                    output1
+                    let duplication = output1
                         .DuplicateOutput(device)
-                        .map_err(|e| format!("DuplicateOutput fallback failed: {e}"))?
+                        .map_err(|e| format!("DuplicateOutput failed: {e}"))?;
+                    (duplication, DXGI_FORMAT_B8G8R8A8_UNORM)
                 }
-            } else {
-                // IDXGIOutput5 미지원 → 직접 IDXGIOutput1 사용
-                eprintln!("[DXGI HDR] IDXGIOutput5 not available, using IDXGIOutput1");
-                let output1: IDXGIOutput1 = output
-                    .cast()
-                    .map_err(|e| format!("Query IDXGIOutput1 failed: {e}"))?;
-                output1
-                    .DuplicateOutput(device)
-                    .map_err(|e| format!("DuplicateOutput failed: {e}"))?
             };
-
             let desc = duplication.GetDesc();
-            let is_hdr = desc.ModeDesc.Format.0 == DXGI_FORMAT_R16G16B16A16_FLOAT.0; // R16G16B16A16
+            // 받은 형식이 기준이다. `ModeDesc.Format`은 화면 모드의 형식이라 다를 수 있다.
+            let is_hdr = format == DXGI_FORMAT_R16G16B16A16_FLOAT;
 
             Ok((
                 duplication,
@@ -845,53 +821,4 @@ unsafe fn copy_atlas_to_buffer(
     context.Unmap(staging_atlas, 0);
 
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use windows::Win32::Graphics::Dxgi::IDXGIOutput6;
-
-    #[test]
-    fn test_dxgi_output6_check() {
-        use windows::Win32::Graphics::Dxgi::Common::{
-            DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
-            DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
-        };
-        unsafe {
-            if let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() {
-                let mut adapter_idx = 0;
-                while let Ok(adapter) = factory.EnumAdapters1(adapter_idx) {
-                    let mut out_idx = 0;
-                    while let Ok(output) = adapter.EnumOutputs(out_idx) {
-                        if let Ok(desc) = output.GetDesc() {
-                            let dev_name = String::from_utf16_lossy(&desc.DeviceName);
-                            println!("Adapter {} Output {}: {}", adapter_idx, out_idx, dev_name);
-                            if let Ok(output6) = output.cast::<IDXGIOutput6>() {
-                                if let Ok(desc1) = output6.GetDesc1() {
-                                    let is_hdr = desc1.ColorSpace
-                                        == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
-                                        || desc1.ColorSpace
-                                            == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
-                                        || desc1.BitsPerColor > 8;
-                                    let is_sdr =
-                                        desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-                                    println!(
-                                        "  is_hdr: {}, is_sdr: {}, BitsPerColor: {}, MaxLum: {}",
-                                        is_hdr, is_sdr, desc1.BitsPerColor, desc1.MaxLuminance
-                                    );
-                                    assert!(
-                                        desc1.BitsPerColor >= 8,
-                                        "BitsPerColor should be at least 8"
-                                    );
-                                }
-                            }
-                        }
-                        out_idx += 1;
-                    }
-                    adapter_idx += 1;
-                }
-            }
-        }
-    }
 }

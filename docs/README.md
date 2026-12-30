@@ -61,6 +61,7 @@ OS별 구동 가이드 및 외부 연동 프로토콜 규격을 보관합니다.
   * [`2026-06-05-overlay-fullscreen-technical-analysis.md`](plans/2026-06-05-overlay-fullscreen-technical-analysis.md): 전체화면 오버레이 기술 분석.
   * [`2026-05-24-cpu-optimization-message-pump.md`](plans/2026-05-24-cpu-optimization-message-pump.md) / [`review.md`](plans/2026-05-24-cpu-optimization-message-pump-review.md): 메시지 펌프 CPU 최적화 분석.
 * **데이터 & 아키텍처 안정성**:
+  * [`2026-12-30-simplify-review.md`](plans/2026-12-30-simplify-review.md): 단순화 코드 리뷰 — 모듈 14개의 순서, 모듈마다 찾은 예외와 숨은 버그, 고치는 순서 (진행 중).
   * [`2026-08-20-data-first-roi-cache-plan.md`](plans/2026-08-20-data-first-roi-cache-plan.md): Data-First RoiCache 및 ResultModeDiffLatch 캡슐화 계획.
   * [`2026-08-18-architecture-robustness-plan.md`](plans/2026-08-18-architecture-robustness-plan.md): SQLite 동시성 가드, 설정 I/O 큐, 캐시 전파 및 Repaint 스케줄링 계획.
   * [`2026-07-16-varchive-db-cache-design.md`](plans/2026-07-16-varchive-db-cache-design.md): V-Archive SQLite DB 캐시 설계.

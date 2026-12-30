@@ -9,13 +9,14 @@ use overmax_runtime::ipc_server::{
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 struct Server {
     root: tempfile::TempDir,
+    settings: Arc<Mutex<Value>>,
     songs: Arc<Mutex<Arc<VArchiveDB>>>,
     commands: Receiver<IpcCommand>,
     publisher: IpcPublisher,
@@ -26,14 +27,18 @@ struct Server {
 impl Server {
     fn start(port: u16) -> Self {
         let root = tempfile::tempdir().unwrap();
+        // 지난 실행이 남긴 파일.
+        std::fs::create_dir_all(root.path().join("cache")).unwrap();
+        std::fs::write(root.path().join("cache/ipc_endpoint.json"), r#"{"port":1}"#).unwrap();
         let mut records = RecordDB::new(root.path().join("record.db"), None);
         assert!(records.initialize());
         let songs = Arc::new(Mutex::new(Arc::new(VArchiveDB::new())));
         let settings = json!({"ipc": {"enabled": true, "port": port}});
+        let settings = Arc::new(Mutex::new(settings));
         let (tx, commands) = channel();
         let (publisher, handle, bound) = spawn_ipc_manager(
             root.path().to_path_buf(),
-            Arc::new(Mutex::new(settings)),
+            settings.clone(),
             "test",
             tx,
             IpcDataSources {
@@ -43,6 +48,7 @@ impl Server {
         );
         Self {
             root,
+            settings,
             songs,
             commands,
             publisher,
@@ -58,6 +64,11 @@ impl Server {
             port.is_some()
         });
         port.unwrap()
+    }
+
+    fn endpoint_file(&self) -> Value {
+        let path = self.root.path().join("cache/ipc_endpoint.json");
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
     /// 요청 하나를 보내고 상태 줄과 본문을 돌려준다.
@@ -158,17 +169,35 @@ fn stable_state(song_id: i32) -> GameSessionState {
 }
 
 #[test]
-fn endpoint_file_names_the_open_port() {
-    let server = Server::start(30197);
-    let port = server.port();
-    assert!((30100..=30199).contains(&port));
-    let path = server.root.path().join("cache").join("ipc_endpoint.json");
-    let expected = json!({"protocol": "overmax-ipc/1", "host": "127.0.0.1", "port": port});
-    wait_until("endpoint file", || {
-        std::fs::read_to_string(&path)
-            .is_ok_and(|s| serde_json::from_str::<Value>(&s).unwrap() == expected)
-    });
+fn endpoint_file_follows_the_open_port() {
+    let mut server = Server::start(30197);
+    let open = json!({"protocol": "overmax-ipc/1", "host": "127.0.0.1", "port": server.port()});
+    let closed = json!({"protocol": "overmax-ipc/1", "host": null, "port": null});
+    wait_until("open", || server.endpoint_file() == open);
+    server.settings.lock().unwrap()["ipc"]["enabled"] = json!(false);
+    wait_until("turned off", || server.endpoint_file() == closed);
+    server.settings.lock().unwrap()["ipc"]["enabled"] = json!(true);
+    wait_until("turned on again", || server.endpoint_file() == open);
     server.handle.shutdown();
+    assert_eq!(server.endpoint_file(), closed);
+}
+
+#[test]
+fn stays_on_another_port_while_the_wanted_one_is_busy() {
+    let busy = TcpListener::bind("127.0.0.1:0").unwrap();
+    let wanted = busy.local_addr().unwrap().port();
+    let server = Server::start(wanted);
+    let port = server.port();
+    assert!((30100..=30199).contains(&port), "{port}");
+    let mut events = server.events();
+    for _ in 0..20 {
+        assert_eq!(*server.bound.lock().unwrap(), Some(port));
+        server.rpc("list_methods", json!([]));
+    }
+    server.publisher.publish(IpcEvent::SceneDetected {
+        scene: "Freestyle".into(),
+    });
+    assert_eq!(events.next()["type"], "scene_detected");
 }
 
 #[test]

@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const PROTOCOL_ID: &str = "overmax-ipc/1";
@@ -59,11 +60,18 @@ impl IpcPublisher {
 }
 
 /// Handle to signal graceful shutdown of the IPC server.
-pub struct IpcServerHandle(Arc<AtomicBool>);
+pub struct IpcServerHandle {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
 
 impl IpcServerHandle {
-    pub fn shutdown(&self) {
-        self.0.store(true, Ordering::Relaxed);
+    /// Returns once the port is closed and the endpoint file says so.
+    pub fn shutdown(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -107,12 +115,16 @@ pub fn spawn_ipc_manager(
         clients: publisher.clients.clone(),
         bound_port: bound_port.clone(),
     });
-    let shutdown = Arc::new(AtomicBool::new(false));
-    let handle = IpcServerHandle(shutdown.clone());
-    std::thread::Builder::new()
+    let stop = Arc::new(AtomicBool::new(false));
+    let shutdown = stop.clone();
+    let thread = std::thread::Builder::new()
         .name("ipc-server".into())
         .spawn(move || server.run(&shutdown))
         .expect("ipc-server thread");
+    let handle = IpcServerHandle {
+        stop,
+        thread: Some(thread),
+    };
     (publisher, handle, bound_port)
 }
 
@@ -202,22 +214,23 @@ struct Server {
 impl Server {
     /// Follows the settings and accepts connections until `shutdown` is set.
     fn run(self: Arc<Self>, shutdown: &AtomicBool) {
+        // The port that the settings ask for. The open one can be another port of the band.
+        let mut wanted = None;
         let mut listener: Option<(TcpListener, u16)> = None;
+        // The last run may have left its port in the file.
+        self.announce(None);
         while !shutdown.load(Ordering::Relaxed) {
             let settings = self.ipc_settings();
-            if !settings.enabled && listener.take().is_some() {
+            let port = settings.enabled.then_some(settings.port);
+            if wanted != port {
+                wanted = port;
+                listener = None;
                 self.announce(None);
             }
-            if settings.enabled {
-                if listener.as_ref().is_some_and(|l| l.1 != settings.port) {
-                    listener = None;
-                    *lock_or_recover(&self.bound_port) = None;
-                }
-                if listener.is_none() {
-                    listener = http::bind(settings.port, IPC_PORT_BAND);
-                    if let Some((_, port)) = &listener {
-                        self.announce(Some(*port));
-                    }
+            if let (Some(port), None) = (wanted, &listener) {
+                listener = http::bind(port, IPC_PORT_BAND);
+                if let Some((_, port)) = &listener {
+                    self.announce(Some(*port));
                 }
             }
             if let Some(Ok((stream, peer))) = listener.as_ref().map(|l| l.0.accept()) {
@@ -231,6 +244,7 @@ impl Server {
             std::thread::sleep(POLL);
         }
         self.clients.close_all();
+        self.announce(None);
     }
 
     fn ipc_settings(&self) -> IpcSettings {

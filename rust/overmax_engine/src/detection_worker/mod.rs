@@ -11,7 +11,6 @@ use overmax_detect::RuntimeTelemetry;
 use overmax_detect::{DetectionOutput, JacketMatchStatus, SleepHint};
 use overmax_frame::CapturedFrame;
 use overmax_frame::{WindowRect, WindowSnapshot};
-use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -113,7 +112,6 @@ impl From<&DetectionOutput> for RepaintFingerprint {
 
 struct DetectionWorker {
     paths: AppPaths,
-    telemetry_log_path: PathBuf,
     settings: Settings,
     merged_settings: Arc<Mutex<serde_json::Value>>,
     /// `settings`를 만든 값. 이것과 달라지면 다시 읽는다.
@@ -121,7 +119,6 @@ struct DetectionWorker {
     log_tx: Sender<String>,
     game_found_tx: Sender<()>,
     detection_tx: Sender<DetectionOutput>,
-    #[cfg(any(debug_assertions, feature = "telemetry"))]
     runtime_telemetry: Option<Arc<RuntimeTelemetry>>,
     start: Instant,
     last_window_log: Instant,
@@ -157,23 +154,14 @@ impl DetectionWorker {
         repaint_callback: Box<dyn Fn() + Send + Sync + 'static>,
         image_index_reload_rx: Receiver<()>,
     ) -> Self {
-        let telemetry_log_path = paths.cache_dir().join("telemetry.log");
-        let prev_log_path = paths.cache_dir().join("telemetry.prev.log");
-        if (cfg!(debug_assertions) || cfg!(feature = "telemetry")) && telemetry_log_path.exists() {
-            let _ = std::fs::rename(&telemetry_log_path, &prev_log_path);
-        }
-        #[cfg(not(any(debug_assertions, feature = "telemetry")))]
-        let _ = runtime_telemetry;
         Self {
             paths,
-            telemetry_log_path,
             settings: Settings::default(),
             merged_settings,
             read_settings: serde_json::Value::Null,
             log_tx,
             game_found_tx,
             detection_tx,
-            #[cfg(any(debug_assertions, feature = "telemetry"))]
             runtime_telemetry,
             start: Instant::now(),
             last_window_log: Instant::now() - LOG_INTERVAL,
@@ -205,7 +193,6 @@ impl DetectionWorker {
         self.log("[Detection] Pure Rust Native Engine initialized".to_string());
 
         loop {
-            #[cfg(any(debug_assertions, feature = "telemetry"))]
             if let Some(telemetry) = &self.runtime_telemetry {
                 telemetry.maybe_log();
             }
@@ -286,16 +273,6 @@ impl DetectionWorker {
         }
     }
 
-    fn roll_telemetry_log(&self) {
-        if !cfg!(debug_assertions) && !cfg!(feature = "telemetry") {
-            return;
-        }
-        let prev_log_path = self.paths.cache_dir().join("telemetry.prev.log");
-        if self.telemetry_log_path.exists() {
-            let _ = std::fs::rename(&self.telemetry_log_path, &prev_log_path);
-        }
-    }
-
     /// 이번에 본 창을 앞의 것과 견준다. 캡처할 수 있으면 그 창을 돌려준다.
     fn on_window(
         &mut self,
@@ -323,8 +300,6 @@ impl DetectionWorker {
             rect, foreground, ..
         } = window;
         if !self.was_found {
-            self.roll_telemetry_log();
-            #[cfg(any(debug_assertions, feature = "telemetry"))]
             if let Some(telemetry) = &self.runtime_telemetry {
                 telemetry.start_session();
             }
@@ -379,7 +354,6 @@ impl DetectionWorker {
         window: WindowSnapshot,
         overlay_changed: bool,
     ) -> Result<(), String> {
-        #[cfg(any(debug_assertions, feature = "telemetry"))]
         if let Some(telemetry) = &self.runtime_telemetry {
             telemetry.record_capture_attempt();
         }
@@ -387,7 +361,6 @@ impl DetectionWorker {
         let result = capturer.capture_bgra_inplace(window.rect, &mut self.frame_buffer);
         let elapsed = started.elapsed().as_micros() as u64;
         pipeline.stats.capture.update(elapsed);
-        #[cfg(any(debug_assertions, feature = "telemetry"))]
         if let Some(telemetry) = &self.runtime_telemetry {
             match &result {
                 Ok(()) => telemetry.record_capture_success(elapsed),
@@ -496,9 +469,7 @@ impl DetectionWorker {
             snap.scene_miss_max_thumb_diff,
             snap.scene_miss_band_rejects
         );
-        println!("{msg}");
-        self.log(msg.clone());
-        self.append_to_telemetry_log(&msg);
+        self.log_event(msg);
     }
 
     fn check_and_log_scene_transition(&mut self, out: &DetectionOutput) {
@@ -520,9 +491,7 @@ impl DetectionWorker {
                 "[SceneTransition] {:?} -> {:?} ({details})",
                 prev_scene, current_scene
             );
-            println!("{msg}");
-            self.log(msg.clone());
-            self.append_to_telemetry_log(&msg);
+            self.log_event(msg);
         }
     }
 
@@ -545,30 +514,17 @@ impl DetectionWorker {
             event.rate,
             event.is_max_combo
         );
-        println!("{msg}");
-        self.log(msg.clone());
-        self.append_to_telemetry_log(&msg);
+        self.log_event(msg);
     }
 
-    fn append_to_telemetry_log(&self, line: &str) {
-        if !cfg!(debug_assertions) && !cfg!(feature = "telemetry") {
-            return;
+    /// 앱 로그와 텔레메트리 로그에 모두 남긴다.
+    fn log_event(&self, message: String) {
+        println!("{message}");
+        if let Some(telemetry) = &self.runtime_telemetry {
+            telemetry.append_line(&message);
         }
-        use std::fs::OpenOptions;
-        use std::io::Write;
-        if let Some(parent) = self.telemetry_log_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if let Ok(mut f) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.telemetry_log_path)
-        {
-            let ts = overmax_detect::current_timestamp_str();
-            let _ = writeln!(f, "[{ts}] {line}");
-        }
+        self.log(message);
     }
-
     #[allow(unused_mut)]
     fn send_detection_output(&self, mut output: DetectionOutput) {
         #[cfg(any(debug_assertions, feature = "telemetry"))]

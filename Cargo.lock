@@ -3029,6 +3029,7 @@ dependencies = [
  "overmax-core",
  "overmax-frame",
  "overmax_cv",
+ "tempfile",
 ]
 
 [[package]]

@@ -67,7 +67,7 @@ impl StartupCacheManager {
             std::thread::spawn(move || {
                 let mut logs = Vec::new();
                 let mut updated_any = false;
-                let image_path = root_buf.join(&settings_clone.jacket_matcher().db_path);
+                let image_path = root_buf.join(&settings_clone.jacket_matcher.db_path);
                 let image_version_before = local_version(&image_path);
 
                 refresh_startup_caches(&root_buf, &settings_clone, &mut |msg| {
@@ -135,12 +135,12 @@ impl StartupCacheManager {
 }
 
 pub fn has_all_required_caches(root: &Path, settings: &Settings) -> bool {
-    let varchive = settings.varchive();
+    let varchive = &settings.varchive;
 
     let songs_path = root.join(&varchive.cache_path);
     let dlcs_path = root.join(&varchive.dlcs_cache_path);
     let pattern_meta_path = root.join(PATTERN_META_CACHE);
-    let image_db_path = root.join(&settings.jacket_matcher().db_path);
+    let image_db_path = root.join(&settings.jacket_matcher.db_path);
 
     is_valid_file(&songs_path)
         && is_valid_file(&dlcs_path)
@@ -179,7 +179,7 @@ pub fn refresh_startup_caches(root: &Path, settings: &Settings, log: LogFn<'_>) 
 }
 
 fn refresh_songs_json(root: &Path, settings: &Settings, log: LogFn<'_>) {
-    let varchive = settings.varchive();
+    let varchive = &settings.varchive;
     let path = root.join(&varchive.cache_path);
     let ttl = varchive.cache_ttl_sec;
     if !is_stale(&path, Duration::from_secs(ttl)) {
@@ -200,7 +200,7 @@ fn refresh_songs_json(root: &Path, settings: &Settings, log: LogFn<'_>) {
 }
 
 fn refresh_dlcs_json(root: &Path, settings: &Settings, log: LogFn<'_>) {
-    let varchive = settings.varchive();
+    let varchive = &settings.varchive;
     let path = root.join(&varchive.dlcs_cache_path);
     let ttl = varchive.cache_ttl_sec;
     if !is_stale(&path, Duration::from_secs(ttl)) {
@@ -253,7 +253,7 @@ fn refresh_pattern_meta(root: &Path, varchive_db: &VArchiveDB, log: LogFn<'_>) {
 }
 
 fn refresh_image_index(root: &Path, settings: &Settings, log: LogFn<'_>) {
-    let path = root.join(&settings.jacket_matcher().db_path);
+    let path = root.join(&settings.jacket_matcher.db_path);
     let Ok((tag, url)) =
         fetch_github_release_asset_url(IMAGE_DB_OWNER, IMAGE_DB_REPO, IMAGE_DB_ASSET)
     else {

@@ -177,7 +177,7 @@ impl DetectionWorker {
                 .ok()
                 .and_then(|value| *value);
             let fps =
-                (1000 / self.settings.screen_capture().active_sleep_ms.max(1)).clamp(1, 30) as u32;
+                (1000 / self.settings.screen_capture.active_sleep_ms.max(1)).clamp(1, 30) as u32;
             let poll = portal.poll(
                 || tracker.game_snapshot().map(|value| value.is_some()),
                 || {

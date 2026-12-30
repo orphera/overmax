@@ -18,7 +18,7 @@ impl NativeApp {
             ctx.request_repaint_after(toast.expires_at.saturating_duration_since(now));
         }
 
-        let overlay = self.settings.get_merged().overlay();
+        let overlay = self.settings.get_merged().overlay;
         let position = overlay
             .position
             .x

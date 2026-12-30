@@ -97,7 +97,7 @@ mod tests {
 
         assert_eq!(user_file(&dir), json!({"overlay": {"base_opacity": 0.55}}));
         assert_eq!(settings_in(&dir).get_merged(), settings.get_merged());
-        assert_eq!(settings.get_merged().overlay().base_opacity, 0.55);
+        assert_eq!(settings.get_merged().overlay.base_opacity, 0.55);
     }
 
     #[test]
@@ -110,12 +110,12 @@ mod tests {
         };
 
         settings.set_sync_filter(&filter).unwrap();
-        assert_eq!(settings.get_merged().sync_filter(), filter);
+        assert_eq!(settings.get_merged().sync_filter, filter);
         settings.set_overlay_position(5, 6, None).unwrap();
 
         let reloaded = settings_in(&dir).get_merged();
-        assert_eq!(reloaded.sync_filter(), filter);
-        assert_eq!(reloaded.overlay().position.x, Some(5.0));
+        assert_eq!(reloaded.sync_filter, filter);
+        assert_eq!(reloaded.overlay.position.x, Some(5.0));
     }
 
     #[test]

@@ -146,7 +146,7 @@ fn test_normalize_settings() {
 #[test]
 fn auto_upload_defaults_off_result_only_three_seconds() {
     let settings: Settings = serde_json::from_value(json!({"varchive": {}})).unwrap();
-    let auto = settings.varchive().auto_upload;
+    let auto = settings.varchive.auto_upload;
     assert!(!auto.enabled);
     assert_eq!(auto.scope, AutoUploadScope::ResultOnly);
     assert_eq!(auto.delay_sec, 3);
@@ -187,7 +187,7 @@ fn a_wrong_value_does_not_take_the_others_with_it() {
 #[test]
 fn a_wrong_value_in_an_account_keeps_the_account() {
     let user = json!({"varchive": {"user_map": {"1": {"v_id": "me", "account_path": 5}}}});
-    let accounts = settings_with(user).varchive().user_map;
+    let accounts = settings_with(user).varchive.user_map;
     assert_eq!(accounts["1"].v_id.as_deref(), Some("me"));
     assert_eq!(accounts["1"].account_path, None);
 }
@@ -195,7 +195,7 @@ fn a_wrong_value_in_an_account_keeps_the_account() {
 #[test]
 fn old_accounts_are_read() {
     let user = json!({"varchive": {"user_map": {"1": "me"}}});
-    let accounts = settings_with(user).varchive().user_map;
+    let accounts = settings_with(user).varchive.user_map;
     assert_eq!(accounts["1"].v_id.as_deref(), Some("me"));
     assert_eq!(accounts["1"].account_path.as_deref(), Some(""));
 }
@@ -264,4 +264,10 @@ fn unreadable_user_settings_are_set_aside() {
         let kept = fs::read_to_string(dir.path().join("settings.user.json.bad")).unwrap();
         assert_eq!(kept, text);
     }
+}
+
+/// 기본값은 `settings.json`과 `Default` 두 곳에 있다. 둘이 어긋나면 여기서 걸린다.
+#[test]
+fn packaged_settings_match_the_defaults() {
+    assert_eq!(settings_with(json!({})), Settings::default());
 }

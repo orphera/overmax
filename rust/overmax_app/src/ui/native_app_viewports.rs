@@ -15,11 +15,7 @@ use crate::ui::sync_ui;
 use crate::ui::upload_history_ui;
 
 pub(crate) fn game_window_title(settings: &overmax_data::Settings) -> &str {
-    settings
-        .window_tracker
-        .as_ref()
-        .map(|t| t.window_title.as_str())
-        .unwrap_or("DJMAX RESPECT V")
+    &settings.window_tracker.window_title
 }
 
 static GLOBAL_LOG_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<String>>> =
@@ -93,7 +89,7 @@ impl NativeApp {
         let game_found = game_rect_val.is_some();
         let ovs = read_overlay_settings(&self.settings.merged);
         let settings_merged = self.settings.get_merged();
-        let cap_settings = settings_merged.screen_capture();
+        let cap_settings = settings_merged.screen_capture;
 
         let overlay_on = game_found
             && (ovs.always_visible
@@ -313,7 +309,7 @@ impl NativeApp {
         }
         let open = self.ui_state.upload_history_open.clone();
         let history = self.upload_history.clone();
-        let scale = self.settings.get_merged().overlay().scale as f32;
+        let scale = self.settings.get_merged().overlay.scale as f32;
         let title = crate::t!("upload-history-title").to_string();
         // 창이 생성된 뒤 첫 프레임에 한 번만 Win32 프레임리스/투명 스타일을 입힌다.
         let style_applied = Arc::new(AtomicBool::new(false));
@@ -368,7 +364,7 @@ impl NativeApp {
         let settings = self.settings.clone();
         let app_settings = settings.get_merged();
 
-        let filter = app_settings.sync_filter();
+        let filter = app_settings.sync_filter;
 
         ctx.show_viewport_deferred(
             native_helpers::vp_sync(),
@@ -592,11 +588,7 @@ impl NativeApp {
         self.drain_fetch_results();
         self.poll_delete_requests(ctx);
         self.drain_game_found_refresh_steam();
-        let content_protected = self
-            .settings
-            .get_merged()
-            .screen_capture()
-            .content_protected;
+        let content_protected = self.settings.get_merged().screen_capture.content_protected;
         if self
             .state_tracker
             .prev_protected

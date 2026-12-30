@@ -33,17 +33,17 @@ impl DetectionWorker {
     pub(super) fn configure_capture(&self, capturer: &mut AdaptiveCaptureEngine) {
         let pref = self
             .settings
-            .screen_capture()
+            .screen_capture
             .engine
             .parse()
             .unwrap_or_default();
         capturer.set_preferred_engine(pref);
-        let atlas_enabled = self.settings.screen_capture().enable_gpu_atlas;
+        let atlas_enabled = self.settings.screen_capture.enable_gpu_atlas;
         capturer.set_enable_gpu_atlas(atlas_enabled);
         capturer.set_atlas_layout(Some(overmax_detect::atlas_layout_for_side(
             self.platform.atlas_panel_side,
         )));
-        let white_level = self.settings.screen_capture().hdr_sdr_white_level;
+        let white_level = self.settings.screen_capture.hdr_sdr_white_level;
         capturer.set_hdr_sdr_white_level(white_level);
     }
 
@@ -54,12 +54,12 @@ impl DetectionWorker {
     ) {
         let old_pref: overmax_capture::PreferredCaptureEngine = self
             .settings
-            .screen_capture()
+            .screen_capture
             .engine
             .parse()
             .unwrap_or_default();
         let new_pref: overmax_capture::PreferredCaptureEngine = new_settings
-            .screen_capture()
+            .screen_capture
             .engine
             .parse()
             .unwrap_or_default();
@@ -69,16 +69,16 @@ impl DetectionWorker {
             ));
             capturer.set_preferred_engine(new_pref);
         }
-        let old_atlas = self.settings.screen_capture().enable_gpu_atlas;
-        let new_atlas = new_settings.screen_capture().enable_gpu_atlas;
+        let old_atlas = self.settings.screen_capture.enable_gpu_atlas;
+        let new_atlas = new_settings.screen_capture.enable_gpu_atlas;
         if old_atlas != new_atlas {
             self.log(format!(
                 "[Detection] gpu atlas updated: {old_atlas} -> {new_atlas}"
             ));
             capturer.set_enable_gpu_atlas(new_atlas);
         }
-        let old_white_level = self.settings.screen_capture().hdr_sdr_white_level;
-        let new_white_level = new_settings.screen_capture().hdr_sdr_white_level;
+        let old_white_level = self.settings.screen_capture.hdr_sdr_white_level;
+        let new_white_level = new_settings.screen_capture.hdr_sdr_white_level;
         if old_white_level != new_white_level {
             self.log(format!(
                 "[Detection] hdr sdr white level updated: {old_white_level:?} -> {new_white_level:?}"

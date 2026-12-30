@@ -129,101 +129,55 @@ fn empty_object() -> Value {
     Value::Object(Map::new())
 }
 
-const ALLOWED_SCALES: &[f64] = &[0.75, 1.0, 1.25, 1.5];
-pub const ALLOWED_TARGET_RATES: &[f64] = &[97.0, 99.0, 99.5, 100.0];
-pub const ALLOWED_AUTO_UPLOAD_DELAYS: &[u64] = &[0, 3];
+const SCALES: &[f64] = &[0.75, 1.0, 1.25, 1.5];
+const TARGET_RATES: &[f64] = &[97.0, 99.0, 99.5, 100.0];
+const AUTO_UPLOAD_DELAYS: &[f64] = &[0.0, 3.0];
+const LANGUAGES: &[&str] = &["auto", "ko", "en", "ja"];
 
 /// 형식은 맞지만 화면이 다룰 수 없는 값을 다룰 수 있는 범위로 옮긴다.
 pub fn normalize_settings(settings: &mut Value) {
-    let Value::Object(map) = settings else { return };
-
-    if let Some(lang) = map.get("language").and_then(|v| v.as_str()) {
-        if lang != "ko" && lang != "en" && lang != "ja" && lang != "auto" {
-            map.insert("language".to_string(), json!("auto"));
+    if let Some(language) = settings.get_mut("language") {
+        if !language.as_str().is_some_and(|l| LANGUAGES.contains(&l)) {
+            *language = json!("auto");
         }
     }
-
-    if let Some(Value::Object(overlay)) = map.get_mut("overlay") {
-        if let Some(scale) = overlay.get("scale").and_then(|v| v.as_f64()) {
-            let mut closest = 1.0;
-            let mut min_diff = f64::MAX;
-            for &s in ALLOWED_SCALES {
-                let diff = (s - scale).abs();
-                if diff < min_diff {
-                    min_diff = diff;
-                    closest = s;
-                }
-            }
-            overlay.insert("scale".to_string(), json!(closest));
-        }
-
-        if let Some(opacity) = overlay.get("base_opacity").and_then(|v| v.as_f64()) {
-            let clamped = opacity.clamp(0.1, 1.0);
-            overlay.insert("base_opacity".to_string(), json!(clamped));
-        }
-    }
-
-    if let Some(Value::Object(jacket)) = map.get_mut("jacket_matcher") {
-        if let Some(threshold) = jacket.get("similarity_threshold").and_then(|v| v.as_f64()) {
-            let clamped = threshold.clamp(0.0, 1.0);
-            jacket.insert("similarity_threshold".to_string(), json!(clamped));
-        }
-    }
-
-    if let Some(Value::Object(varchive)) = map.get_mut("varchive") {
-        if let Some(Value::Object(auto)) = varchive.get_mut("auto_upload") {
-            if let Some(delay) = auto.get("delay_sec").and_then(|v| v.as_f64()) {
-                let closest = ALLOWED_AUTO_UPLOAD_DELAYS
-                    .iter()
-                    .copied()
-                    .min_by(|a, b| {
-                        (*a as f64 - delay)
-                            .abs()
-                            .total_cmp(&(*b as f64 - delay).abs())
-                    })
-                    .unwrap_or_else(default_auto_upload_delay);
-                auto.insert("delay_sec".to_string(), json!(closest));
+    let mut adjust = |path: &str, fit: &dyn Fn(f64) -> Value| {
+        if let Some(value) = settings.pointer_mut(path) {
+            if let Some(number) = value.as_f64() {
+                *value = fit(number);
             }
         }
-    }
+    };
+    let level = |v: f64| json!(v.clamp(0.0, 29.0) as u64);
+    let percent = |v: f64| json!(v.clamp(0.0, 100.0));
+    adjust("/overlay/scale", &|v| json!(closest(SCALES, v)));
+    adjust("/overlay/base_opacity", &|v| json!(v.clamp(0.1, 1.0)));
+    adjust("/jacket_matcher/similarity_threshold", &|v| {
+        json!(v.clamp(0.0, 1.0))
+    });
+    adjust("/varchive/auto_upload/delay_sec", &|v| {
+        json!(closest(AUTO_UPLOAD_DELAYS, v) as u64)
+    });
+    adjust("/sync_filter/min_level_idx", &level);
+    adjust("/sync_filter/max_level_idx", &level);
+    adjust("/sync_filter/min_rate", &percent);
+    adjust("/sync_filter/max_rate", &percent);
+    adjust("/recommend/target_rate", &|v| {
+        json!(closest(TARGET_RATES, v))
+    });
+    adjust("/ipc/port", &|v| match v as u64 {
+        port @ 1024..=65535 => json!(port),
+        _ => json!(IpcSettings::default().port),
+    });
+}
 
-    if let Some(Value::Object(sf)) = map.get_mut("sync_filter") {
-        if let Some(min_idx) = sf.get("min_level_idx").and_then(|v| v.as_u64()) {
-            sf.insert("min_level_idx".to_string(), json!(min_idx.min(29)));
-        }
-        if let Some(max_idx) = sf.get("max_level_idx").and_then(|v| v.as_u64()) {
-            sf.insert("max_level_idx".to_string(), json!(max_idx.min(29)));
-        }
-        if let Some(min_r) = sf.get("min_rate").and_then(|v| v.as_f64()) {
-            sf.insert("min_rate".to_string(), json!(min_r.clamp(0.0, 100.0)));
-        }
-        if let Some(max_r) = sf.get("max_rate").and_then(|v| v.as_f64()) {
-            sf.insert("max_rate".to_string(), json!(max_r.clamp(0.0, 100.0)));
-        }
-    }
-
-    if let Some(Value::Object(recommend)) = map.get_mut("recommend") {
-        if let Some(rate) = recommend.get("target_rate").and_then(|v| v.as_f64()) {
-            let mut closest = 99.0;
-            let mut min_diff = f64::MAX;
-            for &r in ALLOWED_TARGET_RATES {
-                let diff = (r - rate).abs();
-                if diff < min_diff {
-                    min_diff = diff;
-                    closest = r;
-                }
-            }
-            recommend.insert("target_rate".to_string(), json!(closest));
-        }
-    }
-
-    if let Some(Value::Object(ipc)) = map.get_mut("ipc") {
-        if let Some(port) = ipc.get("port").and_then(|v| v.as_u64()) {
-            if !(1024..=65535).contains(&port) {
-                ipc.insert("port".to_string(), json!(default_ipc_port()));
-            }
-        }
-    }
+fn closest(allowed: &[f64], value: f64) -> f64 {
+    let distance = |a: &f64| (a - value).abs();
+    allowed
+        .iter()
+        .copied()
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+        .unwrap_or(value)
 }
 
 pub fn diff_settings(base: &Value, current: &Value) -> Value {
@@ -283,109 +237,114 @@ pub fn save_user_settings_to_path(
 #[cfg(test)]
 mod tests;
 
+// 기본값은 아래의 `Default` 하나에만 적는다. 파일에 없는 값은 serde가 여기서 가져온다.
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    pub window_tracker: WindowTrackerSettings,
+    pub screen_capture: ScreenCaptureSettings,
+    pub debug_window: DebugWindowSettings,
+    pub overlay: OverlaySettings,
+    pub jacket_matcher: JacketMatcherSettings,
+    pub app_update: AppUpdateSettings,
+    pub varchive: VArchiveSettings,
+    pub sync_filter: SyncFilterSettings,
+    pub recommend_provider: RecommendProviderSettings,
+    pub recommend: RecommendSettings,
+    pub ipc: IpcSettings,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct WindowTrackerSettings {
-    #[serde(default = "default_window_title")]
     pub window_title: String,
 }
 
-fn default_window_title() -> String {
-    "DJMAX RESPECT V".to_string()
+impl Default for WindowTrackerSettings {
+    fn default() -> Self {
+        Self {
+            window_title: "DJMAX RESPECT V".to_string(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct ScreenCaptureSettings {
-    #[serde(default = "default_idle_sleep")]
     pub idle_sleep_sec: f64,
-    #[serde(default = "default_active_sleep")]
     pub active_sleep_ms: u64,
-    #[serde(default = "default_background_sleep")]
     pub background_sleep_ms: u64,
-    #[serde(default = "default_capture_engine")]
     pub engine: String,
-    #[serde(default = "default_content_protected")]
     pub content_protected: bool,
-    #[serde(default = "default_enable_gpu_atlas")]
     pub enable_gpu_atlas: bool,
-    #[serde(default = "default_hdr_sdr_white_level")]
     pub hdr_sdr_white_level: Option<f32>,
 }
 
-fn default_hdr_sdr_white_level() -> Option<f32> {
-    None
-}
-
-fn default_idle_sleep() -> f64 {
-    0.5
-}
-fn default_active_sleep() -> u64 {
-    120
-}
-fn default_background_sleep() -> u64 {
-    500
-}
-fn default_capture_engine() -> String {
-    "auto".to_string()
-}
-fn default_content_protected() -> bool {
-    true
-}
-fn default_enable_gpu_atlas() -> bool {
-    true
+impl Default for ScreenCaptureSettings {
+    fn default() -> Self {
+        Self {
+            idle_sleep_sec: 0.5,
+            active_sleep_ms: 120,
+            background_sleep_ms: 500,
+            engine: "auto".to_string(),
+            content_protected: true,
+            enable_gpu_atlas: true,
+            hdr_sdr_white_level: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct DebugWindowSettings {
-    #[serde(default = "default_max_lines")]
     pub max_lines: usize,
-    #[serde(default = "default_debug_title")]
     pub title: String,
 }
 
-fn default_max_lines() -> usize {
-    500
-}
-fn default_debug_title() -> String {
-    "Overmax Debug Log".to_string()
+impl Default for DebugWindowSettings {
+    fn default() -> Self {
+        Self {
+            max_lines: 500,
+            title: "Overmax Debug Log".to_string(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OverlaySettings {
+    pub base_opacity: f64,
+    pub scale: f64,
+    pub lite_mode: bool,
+    pub always_visible: bool,
+    pub position: OverlayPosition,
+}
+
+impl Default for OverlaySettings {
+    fn default() -> Self {
+        Self {
+            base_opacity: 0.8,
+            scale: 1.0,
+            lite_mode: false,
+            always_visible: false,
+            position: OverlayPosition::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct OverlayPosition {
-    #[serde(default = "default_snap")]
     pub snap: String,
     pub x: Option<f64>,
     pub y: Option<f64>,
 }
 
-fn default_snap() -> String {
-    "manual".to_string()
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct OverlaySettings {
-    #[serde(default = "default_base_opacity")]
-    pub base_opacity: f64,
-    #[serde(default = "default_scale")]
-    pub scale: f64,
-    #[serde(default)]
-    pub lite_mode: bool,
-    #[serde(default)]
-    pub always_visible: bool,
-    #[serde(default)]
-    pub position: OverlayPosition,
-}
-
-fn default_base_opacity() -> f64 {
-    0.8
-}
-fn default_scale() -> f64 {
-    1.0
-}
-
 impl Default for OverlayPosition {
     fn default() -> Self {
         Self {
-            snap: default_snap(),
+            snap: "manual".to_string(),
             x: None,
             y: None,
         }
@@ -393,59 +352,77 @@ impl Default for OverlayPosition {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct JacketMatcherSettings {
-    #[serde(default = "default_db_path")]
     pub db_path: String,
-    #[serde(default = "default_similarity")]
     pub similarity_threshold: f64,
 }
 
-fn default_db_path() -> String {
-    "cache/image_index.db".to_string()
-}
-fn default_similarity() -> f64 {
-    0.65
+impl Default for JacketMatcherSettings {
+    fn default() -> Self {
+        Self {
+            db_path: "cache/image_index.db".to_string(),
+            similarity_threshold: 0.65,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct AppUpdateSettings {
-    #[serde(default = "default_true")]
     pub enabled: bool,
-    pub owner: Option<String>,
-    pub repo: Option<String>,
-    pub asset_name: Option<String>,
-    pub linux_asset_name: Option<String>,
-    pub latest_release_url: Option<String>,
+    pub owner: String,
+    pub repo: String,
+    pub asset_name: String,
+    pub linux_asset_name: String,
+    pub latest_release_url: String,
 }
 
-fn default_true() -> bool {
-    true
+impl Default for AppUpdateSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            owner: "orphera".to_string(),
+            repo: "overmax".to_string(),
+            asset_name: "overmax.zip".to_string(),
+            linux_asset_name: "overmax-linux-x86_64.tar.gz".to_string(),
+            latest_release_url: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct VArchiveSettings {
+    pub songs_api_url: String,
+    pub dlcs_api_url: String,
+    pub dlcs_cache_path: String,
+    pub cache_path: String,
+    pub cache_ttl_sec: u64,
+    pub download_timeout_sec: u64,
+    pub user_map: std::collections::HashMap<String, VArchiveUserMap>,
+    pub auto_upload: VArchiveAutoUploadSettings,
+}
+
+impl Default for VArchiveSettings {
+    fn default() -> Self {
+        Self {
+            songs_api_url: "https://v-archive.net/db/v2/songs.json".to_string(),
+            dlcs_api_url: "https://v-archive.net/db/dlcs.json".to_string(),
+            dlcs_cache_path: "cache/dlcs.json".to_string(),
+            cache_path: "cache/songs.json".to_string(),
+            cache_ttl_sec: 86400,
+            download_timeout_sec: 10,
+            user_map: std::collections::HashMap::new(),
+            auto_upload: VArchiveAutoUploadSettings::default(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct VArchiveUserMap {
     pub v_id: Option<String>,
     pub account_path: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct VArchiveSettings {
-    #[serde(default = "default_songs_url")]
-    pub songs_api_url: String,
-    #[serde(default = "default_dlcs_url")]
-    pub dlcs_api_url: String,
-    #[serde(default = "default_dlcs_cache")]
-    pub dlcs_cache_path: String,
-    #[serde(default = "default_songs_cache")]
-    pub cache_path: String,
-    #[serde(default = "default_ttl")]
-    pub cache_ttl_sec: u64,
-    #[serde(default = "default_timeout")]
-    pub download_timeout_sec: u64,
-    #[serde(default)]
-    pub user_map: std::collections::HashMap<String, VArchiveUserMap>,
-    #[serde(default)]
-    pub auto_upload: VArchiveAutoUploadSettings,
 }
 
 /// 자동 업로드가 동작하는 씬 범위.
@@ -459,18 +436,12 @@ pub enum AutoUploadScope {
 
 /// V-Archive 자동 업로드 설정. 기본 OFF (원칙: 명시적 동의).
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct VArchiveAutoUploadSettings {
-    #[serde(default)]
     pub enabled: bool,
-    #[serde(default)]
     pub scope: AutoUploadScope,
     /// 기록 값이 마지막으로 변한 뒤 업로드까지 기다리는 시간(초).
-    #[serde(default = "default_auto_upload_delay")]
     pub delay_sec: u64,
-}
-
-fn default_auto_upload_delay() -> u64 {
-    3
 }
 
 impl Default for VArchiveAutoUploadSettings {
@@ -478,155 +449,34 @@ impl Default for VArchiveAutoUploadSettings {
         Self {
             enabled: false,
             scope: AutoUploadScope::default(),
-            delay_sec: default_auto_upload_delay(),
-        }
-    }
-}
-
-fn default_songs_url() -> String {
-    "https://v-archive.net/db/v2/songs.json".to_string()
-}
-fn default_songs_cache() -> String {
-    "cache/songs.json".to_string()
-}
-fn default_dlcs_url() -> String {
-    "https://v-archive.net/db/dlcs.json".to_string()
-}
-fn default_dlcs_cache() -> String {
-    "cache/dlcs.json".to_string()
-}
-fn default_ttl() -> u64 {
-    86400
-}
-fn default_timeout() -> u64 {
-    10
-}
-
-impl Default for WindowTrackerSettings {
-    fn default() -> Self {
-        Self {
-            window_title: default_window_title(),
-        }
-    }
-}
-impl Default for ScreenCaptureSettings {
-    fn default() -> Self {
-        Self {
-            idle_sleep_sec: default_idle_sleep(),
-            active_sleep_ms: default_active_sleep(),
-            background_sleep_ms: default_background_sleep(),
-            engine: default_capture_engine(),
-            content_protected: default_content_protected(),
-            enable_gpu_atlas: default_enable_gpu_atlas(),
-            hdr_sdr_white_level: default_hdr_sdr_white_level(),
-        }
-    }
-}
-impl Default for DebugWindowSettings {
-    fn default() -> Self {
-        Self {
-            max_lines: default_max_lines(),
-            title: default_debug_title(),
-        }
-    }
-}
-impl Default for OverlaySettings {
-    fn default() -> Self {
-        Self {
-            base_opacity: default_base_opacity(),
-            scale: default_scale(),
-            lite_mode: false,
-            always_visible: false,
-            position: OverlayPosition::default(),
-        }
-    }
-}
-impl Default for JacketMatcherSettings {
-    fn default() -> Self {
-        Self {
-            db_path: default_db_path(),
-            similarity_threshold: default_similarity(),
-        }
-    }
-}
-impl Default for AppUpdateSettings {
-    fn default() -> Self {
-        Self {
-            enabled: default_true(),
-            owner: None,
-            repo: None,
-            asset_name: None,
-            linux_asset_name: None,
-            latest_release_url: None,
-        }
-    }
-}
-impl Default for VArchiveSettings {
-    fn default() -> Self {
-        Self {
-            songs_api_url: default_songs_url(),
-            dlcs_api_url: default_dlcs_url(),
-            dlcs_cache_path: default_dlcs_cache(),
-            cache_path: default_songs_cache(),
-            cache_ttl_sec: default_ttl(),
-            download_timeout_sec: default_timeout(),
-            user_map: std::collections::HashMap::new(),
-            auto_upload: VArchiveAutoUploadSettings::default(),
+            delay_sec: 3,
         }
     }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct SyncFilterSettings {
-    #[serde(default)]
     pub open: bool,
 
-    #[serde(default = "default_true")]
     pub mode_4b: bool,
-    #[serde(default = "default_true")]
     pub mode_5b: bool,
-    #[serde(default = "default_true")]
     pub mode_6b: bool,
-    #[serde(default = "default_true")]
     pub mode_8b: bool,
 
-    #[serde(default = "default_true")]
     pub diff_nm: bool,
-    #[serde(default = "default_true")]
     pub diff_hd: bool,
-    #[serde(default = "default_true")]
     pub diff_mx: bool,
-    #[serde(default = "default_true")]
     pub diff_sc: bool,
 
-    #[serde(default = "default_min_level_idx")]
     pub min_level_idx: usize,
-    #[serde(default = "default_max_level_idx")]
     pub max_level_idx: usize,
 
-    #[serde(default = "default_min_rate")]
     pub min_rate: f64,
-    #[serde(default = "default_max_rate")]
     pub max_rate: f64,
 
-    #[serde(default)]
     pub require_mc_not_on_varchive: bool,
-
-    #[serde(default)]
     pub exclude_unuploaded: bool,
-}
-
-fn default_min_level_idx() -> usize {
-    0
-}
-fn default_max_level_idx() -> usize {
-    29
-}
-fn default_min_rate() -> f64 {
-    0.0
-}
-fn default_max_rate() -> f64 {
-    100.0
 }
 
 impl Default for SyncFilterSettings {
@@ -652,117 +502,45 @@ impl Default for SyncFilterSettings {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
 pub struct RecommendProviderSettings {
-    #[serde(default)]
     pub enabled: bool,
     pub url: Option<String>,
     pub name: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct RecommendSettings {
-    #[serde(default = "default_true")]
     pub smart_recommend: bool,
-    #[serde(default = "default_target_rate")]
     pub target_rate: f64,
-}
-
-fn default_target_rate() -> f64 {
-    99.0
 }
 
 impl Default for RecommendSettings {
     fn default() -> Self {
         Self {
-            smart_recommend: default_true(),
-            target_rate: default_target_rate(),
+            smart_recommend: true,
+            target_rate: 99.0,
         }
     }
-}
-
-/// 외부 연동(IPC) 서버 설정. 기본 OFF (원칙: 명시적 동의).
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
-pub struct IpcSettings {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default = "default_ipc_port")]
-    pub port: u16,
-}
-
-fn default_ipc_port() -> u16 {
-    30110
 }
 
 /// 권장 포트 대역 (양 OS 임시 포트 범위 밖 안전 구간)
 pub const IPC_PORT_BAND: std::ops::RangeInclusive<u16> = 30100..=30199;
 
+/// 외부 연동(IPC) 서버 설정. 기본 OFF (원칙: 명시적 동의).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct IpcSettings {
+    pub enabled: bool,
+    pub port: u16,
+}
+
 impl Default for IpcSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            port: default_ipc_port(),
+            port: 30110,
         }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
-pub struct Settings {
-    #[serde(default)]
-    pub window_tracker: Option<WindowTrackerSettings>,
-    #[serde(default)]
-    pub screen_capture: Option<ScreenCaptureSettings>,
-    #[serde(default)]
-    pub debug_window: Option<DebugWindowSettings>,
-    #[serde(default)]
-    pub overlay: Option<OverlaySettings>,
-    #[serde(default)]
-    pub jacket_matcher: Option<JacketMatcherSettings>,
-    #[serde(default)]
-    pub app_update: Option<AppUpdateSettings>,
-    #[serde(default)]
-    pub varchive: Option<VArchiveSettings>,
-    #[serde(default)]
-    pub sync_filter: Option<SyncFilterSettings>,
-    #[serde(default)]
-    pub recommend_provider: Option<RecommendProviderSettings>,
-    #[serde(default)]
-    pub recommend: Option<RecommendSettings>,
-    #[serde(default)]
-    pub ipc: Option<IpcSettings>,
-}
-
-impl Settings {
-    pub fn window_tracker(&self) -> WindowTrackerSettings {
-        self.window_tracker.clone().unwrap_or_default()
-    }
-    pub fn screen_capture(&self) -> ScreenCaptureSettings {
-        self.screen_capture.clone().unwrap_or_default()
-    }
-    pub fn debug_window(&self) -> DebugWindowSettings {
-        self.debug_window.clone().unwrap_or_default()
-    }
-    pub fn overlay(&self) -> OverlaySettings {
-        self.overlay.clone().unwrap_or_default()
-    }
-    pub fn jacket_matcher(&self) -> JacketMatcherSettings {
-        self.jacket_matcher.clone().unwrap_or_default()
-    }
-    pub fn app_update(&self) -> AppUpdateSettings {
-        self.app_update.clone().unwrap_or_default()
-    }
-    pub fn varchive(&self) -> VArchiveSettings {
-        self.varchive.clone().unwrap_or_default()
-    }
-    pub fn sync_filter(&self) -> SyncFilterSettings {
-        self.sync_filter.clone().unwrap_or_default()
-    }
-    pub fn recommend_provider(&self) -> RecommendProviderSettings {
-        self.recommend_provider.clone().unwrap_or_default()
-    }
-    pub fn recommend(&self) -> RecommendSettings {
-        self.recommend.clone().unwrap_or_default()
-    }
-    pub fn ipc(&self) -> IpcSettings {
-        self.ipc.unwrap_or_default()
     }
 }

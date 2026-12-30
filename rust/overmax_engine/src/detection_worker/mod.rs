@@ -6,7 +6,7 @@ use overmax_capture::{AdaptiveCaptureEngine, CaptureEngine, CaptureErrorAction};
 use overmax_capture::{FocusState, PresentationObservation};
 use overmax_capture::{SharedPresentationObservation, WindowTracker};
 use overmax_core::GameSessionState;
-use overmax_data::{DataCompatibility, ImageIndexDb, Settings};
+use overmax_data::{ImageIndexDb, Settings};
 use overmax_detect::RuntimeTelemetry;
 use overmax_detect::{DetectionOutput, JacketMatchStatus, SleepHint};
 use overmax_frame::CapturedFrame;
@@ -371,7 +371,7 @@ impl DetectionWorker {
     }
 
     fn sleep_duration(&self) -> Duration {
-        let capture_settings = self.settings.screen_capture();
+        let capture_settings = &self.settings.screen_capture;
         if self.was_found {
             if self.is_foreground {
                 match self.last_sleep_hint {
@@ -527,38 +527,19 @@ fn jacket_status_label(status: &JacketMatchStatus) -> String {
 }
 
 fn window_title(settings: &Settings) -> String {
-    settings
-        .window_tracker
-        .as_ref()
-        .map(|t| t.window_title.clone())
-        .unwrap_or_else(|| "DJMAX RESPECT V".to_string())
+    settings.window_tracker.window_title.clone()
 }
 
 fn image_index_path(root: &Path, settings: &Settings) -> PathBuf {
-    let fallback = DataCompatibility::current().image_index_db;
-    let rel = settings
-        .jacket_matcher
-        .as_ref()
-        .map(|j| j.db_path.as_str())
-        .unwrap_or(fallback);
-    root.join(rel)
+    root.join(&settings.jacket_matcher.db_path)
 }
 
 fn threshold(settings: &Settings) -> f32 {
-    settings
-        .jacket_matcher
-        .as_ref()
-        .map(|j| j.similarity_threshold)
-        .unwrap_or(0.6) as f32
+    settings.jacket_matcher.similarity_threshold as f32
 }
 
 fn idle_sleep(settings: &Settings) -> f64 {
-    settings
-        .screen_capture
-        .as_ref()
-        .map(|s| s.idle_sleep_sec)
-        .unwrap_or(1.0)
-        .max(0.5)
+    settings.screen_capture.idle_sleep_sec.max(0.5)
 }
 
 struct WindowQueryScheduler {

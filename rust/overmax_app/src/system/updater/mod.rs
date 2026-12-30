@@ -10,7 +10,7 @@ pub use linux::{check_and_apply_update_blocking, notify_previous_update};
 #[cfg(target_os = "windows")]
 pub use windows::{check_and_apply_update_blocking, notify_previous_update};
 
-/// `settings.json` / merged `app_update` section defaults match Python `core/app.py`.
+/// `settings.json`의 `app_update`에 환경 변수를 얹은 것. 기본값은 `AppUpdateSettings`에 있다.
 #[derive(Debug, Clone)]
 pub struct AppUpdateConfig {
     pub enabled: bool,
@@ -21,36 +21,19 @@ pub struct AppUpdateConfig {
     pub latest_release_url: Option<String>,
 }
 
-impl Default for AppUpdateConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            owner: "orphera".into(),
-            repo: "overmax".into(),
-            asset_name: "overmax.zip".into(),
-            linux_asset_name: "overmax-linux-x86_64.tar.gz".into(),
-            latest_release_url: None,
-        }
-    }
-}
-
 impl AppUpdateConfig {
     pub fn from_settings(settings: &overmax_data::Settings) -> Self {
-        let mut c = Self::default();
-        let u = settings.app_update();
-        c.enabled = u.enabled;
-        c.owner = u.owner.unwrap_or_else(|| "orphera".to_string());
-        c.repo = u.repo.unwrap_or_else(|| "overmax".to_string());
-        c.asset_name = u.asset_name.unwrap_or_else(|| "overmax.zip".to_string());
-        c.linux_asset_name = u
-            .linux_asset_name
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "overmax-linux-x86_64.tar.gz".to_string());
-        c.latest_release_url = u
-            .latest_release_url
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        let u = &settings.app_update;
+        let or_none = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+        let mut c = Self {
+            enabled: u.enabled,
+            owner: u.owner.clone(),
+            repo: u.repo.clone(),
+            asset_name: u.asset_name.clone(),
+            linux_asset_name: or_none(&u.linux_asset_name)
+                .unwrap_or_else(|| overmax_data::AppUpdateSettings::default().linux_asset_name),
+            latest_release_url: or_none(&u.latest_release_url),
+        };
         if let Ok(ov) = std::env::var("OVERMAX_UPDATE_LATEST_URL") {
             let t = ov.trim();
             if !t.is_empty() {

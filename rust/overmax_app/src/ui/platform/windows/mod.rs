@@ -150,7 +150,7 @@ pub fn init_overlay_window_immediate() -> Option<isize> {
 }
 
 pub fn native_options(settings: &overmax_data::Settings) -> eframe::NativeOptions {
-    let overlay = settings.overlay();
+    let overlay = &settings.overlay;
 
     let mut vp = ViewportBuilder::default()
         .with_title("Overmax")

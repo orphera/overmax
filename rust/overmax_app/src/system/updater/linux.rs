@@ -205,7 +205,7 @@ mod tests {
             }
         });
 
-        let cfg = AppUpdateConfig::default();
+        let cfg = AppUpdateConfig::from_settings(&overmax_data::Settings::default());
         let mut builder = configure_updater(&cfg, "1.0.0");
         builder.with_url(&base_url).bin_install_path(&installed_bin);
         let status = builder

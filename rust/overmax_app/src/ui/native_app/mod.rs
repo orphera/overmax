@@ -359,7 +359,7 @@ impl NativeApp {
         let _ = &ui_cmd_tx;
         let ctx_holder: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(Some(initial_ctx)));
 
-        let game_window_title = app_settings.window_tracker().window_title;
+        let game_window_title = app_settings.window_tracker.window_title.clone();
         let platform = platform::PlatformState::new(
             &ctx_holder,
             &settings.merged,
@@ -498,24 +498,11 @@ impl NativeApp {
         Ok(app)
     }
     pub(crate) fn max_log_lines(&self) -> usize {
-        let Ok(m) = self.settings.merged.lock() else {
-            return 500;
-        };
-        m.get("debug_window")
-            .and_then(|d| d.get("max_lines"))
-            .and_then(|v| v.as_u64())
-            .unwrap_or(500) as usize
+        self.settings.get_merged().debug_window.max_lines
     }
 
     pub(crate) fn debug_title(&self) -> String {
-        let Ok(m) = self.settings.merged.lock() else {
-            return "Overmax Debug Log".into();
-        };
-        m.get("debug_window")
-            .and_then(|d| d.get("title"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("Overmax Debug Log")
-            .to_string()
+        self.settings.get_merged().debug_window.title
     }
 
     pub(crate) fn refresh_steam_session(&mut self, context: &str) {

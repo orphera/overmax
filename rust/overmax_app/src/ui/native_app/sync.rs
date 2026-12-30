@@ -203,7 +203,7 @@ impl NativeApp {
         let steam = self.current_steam_id();
         let account_path = account_path_for_steam(&settings, &steam);
         let v_id = settings
-            .varchive()
+            .varchive
             .user_map
             .get(&steam)
             .and_then(|u| u.v_id.clone())
@@ -264,7 +264,7 @@ impl NativeApp {
             return;
         }
 
-        let settings = self.settings.get_merged().varchive().auto_upload;
+        let settings = self.settings.get_merged().varchive.auto_upload;
         let obs = overmax_runtime::auto_upload::AutoUploadObservation {
             scene: self.session.scene,
             stable_context,
@@ -318,7 +318,7 @@ impl NativeApp {
 
     pub(crate) fn handle_auto_refresh(&mut self) {
         let settings = self.settings.get_merged();
-        let varchive = settings.varchive();
+        let varchive = &settings.varchive;
 
         let sid = steam_session::most_recent_steam_id().unwrap_or_default();
         if sid.is_empty() {

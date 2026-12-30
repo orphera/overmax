@@ -69,7 +69,7 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 - `overmax_data`: 설정 파싱, SQLite DB (`RecordDB`), V-Archive API 클라이언트, 추천 정렬 로직 및 유사도 검색 알고리즘
 - `overmax_cv`: 이미지 매칭(HOG, Perceptual Hash), 템플릿 매칭 전처리(휘도/글로벌 콘트라스트 이진화, 문자 분할) 및 문자 매칭(이진 매칭, ZNCC 소프트 매칭). 재사용 크레이트
 - `overmax_groundtruth`: 판독 도구 검증용 정답 라벨 형식·로더·비교 규칙 (재사용 크레이트, DJMAX 의존 없음). 라벨은 `test/groundtruth/*.jsonl`, 이미지는 저장소에 넣지 않고 SHA-256으로 연결 (명세: `rust/overmax_groundtruth/README.md`)
-- `overmax_tools`: 앱 전용 개발 도구 (`verify_groundtruth`, `crop_rois`, 공용 `load_frame`). 앱 런타임은 이 크레이트의 로더만 개발용 바이너리에서 다시 내보낸다
+- `overmax_tools`: 앱 전용 개발 도구 (`verify_pipeline`, `verify_groundtruth`, `crop_rois`, 공용 `load_frame`). 앱은 이 크레이트를 쓰지 않는다
 
 ## 데이터 흐름 및 스레드 구조
 

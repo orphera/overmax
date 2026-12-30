@@ -17,15 +17,6 @@ path = "src/lib.rs"
 name = "overmax-rs"
 path = "src/main.rs"
 
-[[bin]]
-name = "verify_pipeline"
-path = "src/bin/verify_pipeline.rs"
-
-[[bin]]
-name = "measure_breakdown"
-path = "src/bin/measure_breakdown.rs"
-
-
 [dependencies]
 overmax-engine = { path = "../overmax_engine" }
 overmax-capture = { path = "../overmax_capture" }
@@ -39,14 +30,10 @@ eframe = { version = "0.36.1", default-features = false, features = [
 ] }
 egui = "0.36.1"
 overmax-core = { path = "../overmax_core" }
-overmax-tools = { path = "../overmax_tools" }
 overmax-data = { path = "../overmax_data" }
 overmax-runtime = { path = "../overmax_runtime" }
-overmax_cv = { path = "../overmax_cv" }
-serde = { version = "1.0.229", features = ["derive"] }
 time = { version = "0.3.55", features = ["local-offset"] }
 serde_json = "1"
-sha2 = "0.10.8"
 zip = { version = "9.0.4", default-features = false, features = ["deflate"] }
 rfd = "0.15"
 raw-window-handle = "0.6"
@@ -85,26 +72,13 @@ portal-capture = ["overmax-engine/portal-capture"]
 
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = [
-  "Graphics_Capture",
-  "Win32_Graphics_Direct3D",
-  "Win32_Graphics_Direct3D11",
-  "Win32_Graphics_Dxgi",
-  "Win32_System_WinRT_Graphics_Capture",
-  "Win32_Graphics_Gdi",
-  "Win32_Graphics_Dxgi_Common",
-] }
-windows-future = "0.3.2"
 windows-sys = { version = "0.61.2", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_System_Threading",
   "Win32_System_LibraryLoader",
   "Win32_UI_Shell",
-  "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
-  "Win32_Graphics",
-  "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Console",
 ] }
 self_update = { version = "0.44.0", features = [

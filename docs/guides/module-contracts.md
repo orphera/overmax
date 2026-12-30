@@ -19,7 +19,7 @@ overmax_data       저장·설정·외부 API·추천 엔진
    │
 overmax_core / overmax_cv   공통 타입 · CV 알고리즘
 
-overmax_tools      개발 도구 (DJMAX 판독기·ROI로 스크린샷 크롭, 정답 라벨 대조). overmax_app은 개발용 바이너리의 `load_frame`만 여기서 가져온다
+overmax_tools      개발 도구 (DJMAX 판독기·ROI로 스크린샷 크롭, 정답 라벨 대조). 이 크레이트를 쓰는 크레이트는 없다
    └── overmax_groundtruth   정답 라벨 형식·로더·비교 규칙 (DJMAX 의존 없음)
 ```
 
@@ -49,7 +49,7 @@ overmax_tools      개발 도구 (DJMAX 판독기·ROI로 스크린샷 크롭, �
 | `overmax_data::RecordManager` | `try_handle_verified_play`, `try_upsert`, `try_delete` | 저장 실패(`Err`)와 변경 없음(`Ok(false)`)을 구분하는 기록 API |
 | `overmax_frame` | `CapturedFrame`, `ImageView`, `ImageRegion`, `RoiRect`, `RawRoiRect`, `WindowRect`, `WindowSnapshot`, `crop_roi`, `region_mean_bgr`, `compute_pixel_checksum`, `make_thumbnail`, `thumbnail_changed`, `mean_abs_diff`, `AtlasLayout`, `AtlasCopy`, `build_atlas`, `fit_centered`, `Fit` | 캡처와 감지가 공유하는 프레임·사각형·창 기하 타입, 범용 아틀라스 레이아웃 |
 | `overmax_groundtruth` | `parse_line`, `parse_jsonl`, `resolve`, `Label`, `LabelKind`, `RoiLabel`, `FrameLabel`, `Reading`, `Observed`, `expected_observation`, `is_correct`, `sha256_hex` | 정답 라벨(JSONL) 파싱, SHA-256으로 로컬 이미지 연결, 판독 결과 비교 |
-| `overmax_tools` | `load_frame` | 스크린샷을 1920x1080 BGRA 프레임으로 읽는 개발 도구용 로더 (`overmax_app::bin_utils`가 다시 내보냄) |
+| `overmax_tools` | `load_frame` | 스크린샷을 1920x1080 BGRA 프레임으로 읽는 개발 도구용 로더 |
 | `overmax_detect` | `DetectionPipeline<J>`, `DetectionOutput`, `SleepHint`, `JacketMatchStatus`, `JacketIndex`, `JacketHit` | 감지 파이프라인과 자켓 인덱스 경계 (§3.3) |
 | `overmax_detect` | `RoiManager` | 씬과 이름으로 읽을 자리(ROI)를 찾는다. 전체 화면과 아틀라스를 크기로 구별한다 |
 | `overmax_detect` | `ATLAS_WIDTH`/`ATLAS_HEIGHT`, `atlas_layout_for_side`, `build_virtual_atlas`, `build_virtual_atlas_for_side` | 같은 표에서 캡처·가상 아틀라스에 넘길 `AtlasLayout`을 만든다 |
@@ -181,7 +181,7 @@ overmax-groundtruth = { git = "https://github.com/orphera/overmax", package = "o
 | `overmax-engine` | 캡처+판독 워커 | Windows, Linux | 전부 | ❌ 앱 전용 |
 | `overmax-data` | 곡 DB, 기록 DB, V-Archive 연동, 설정 | 전체 | 전부 | ❌ 앱 전용 |
 | `overmax-runtime` | 판독 결과 분배, IPC 서버, 자동 업로드 | 전체 | 전부 | ❌ 앱 전용 (외부 연동은 [IPC 프로토콜](ipc-protocol-guide.md) 사용) |
-| `overmax-tools` | 개발 도구: `crop_rois`(스크린샷에서 ROI 크롭), `verify_groundtruth`(판독기와 라벨 대조, `--draft`로 라벨 초안) | Windows, Linux | 전부 | ❌ 앱 전용 |
+| `overmax-tools` | 개발 도구: `crop_rois`(스크린샷에서 ROI 크롭), `verify_pipeline`(스크린샷으로 감지 결과 확인), `verify_groundtruth`(판독기와 라벨 대조, `--draft`로 라벨 초안) | Windows, Linux | 전부 | ❌ 앱 전용 |
 | `overmax-app` | egui 오버레이 앱 | Windows, Linux | 전부 | ❌ 앱 전용 |
 
 - 재사용 크레이트의 API도 `0.x`이며 버전 보장이 없다. 외부에서 쓸 때는 `rev = "<커밋>"`으로 고정한다.

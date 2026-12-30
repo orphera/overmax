@@ -55,7 +55,6 @@ pub fn detect_score(score: &ImageView) -> Option<u32> {
         w,
         h,
         overmax_cv::LumaMethod::MaxRGB,
-        255,
     )
     .ok()?;
 
@@ -105,7 +104,6 @@ pub fn detect_freestyle_mode(mode_img: &ImageView) -> Option<Mode> {
         w,
         h,
         overmax_cv::LumaMethod::Average,
-        1,
     )
     .ok()?
     .binary;
@@ -139,7 +137,6 @@ pub fn detect_result_difficulty(diff_img: &ImageView) -> Option<Difficulty> {
         w,
         h,
         overmax_cv::LumaMethod::Average,
-        1,
     )
     .ok()?
     .binary;
@@ -179,7 +176,6 @@ pub fn detect_openmatch_result_difficulty(diff_img: &ImageView) -> Option<Diffic
         overmax_cv::LumaMethod::Average,
         80,
         0.03,
-        1,
     );
     let (target_w, target_h) = (106usize, 18usize);
     let mut resized_binary = [0u8; 106 * 18];
@@ -215,7 +211,6 @@ pub fn match_digits_template(
         w,
         h,
         overmax_cv::LumaMethod::MaxRGB,
-        255,
     )
     .ok()?
     .binary;

@@ -268,7 +268,7 @@ pub fn segment_characters(binary: &[u8], width: usize, height: usize) -> Vec<(us
     for x in 0..width {
         let mut sum = 0u32;
         for y in 0..height {
-            if binary[y * width + x] == 255 {
+            if binary[y * width + x] > 0 {
                 sum += 1;
             }
         }
@@ -685,7 +685,7 @@ impl LumaMethod {
 /// [`binarize_by_global_contrast`]의 결과. 둘 다 `width * height` 바이트다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binarized {
-    /// 전경은 `foreground_value`, 배경은 0
+    /// 전경은 1, 배경은 0
     pub binary: Vec<u8>,
     /// 이진화하기 전의 휘도
     pub luma: Vec<u8>,
@@ -698,7 +698,6 @@ pub fn binarize_by_global_contrast(
     width: usize,
     height: usize,
     method: LumaMethod,
-    foreground_value: u8,
 ) -> Result<Binarized, CvError> {
     validate_image(bgra, width, height, 4, "binarize_by_global_contrast")?;
     let luma = luma_values(bgra, method);
@@ -710,10 +709,7 @@ pub fn binarize_by_global_contrast(
     } else {
         180
     };
-    let binary = luma
-        .iter()
-        .map(|&v| if v >= threshold { foreground_value } else { 0 })
-        .collect();
+    let binary = luma.iter().map(|&v| u8::from(v >= threshold)).collect();
     Ok(Binarized { binary, luma })
 }
 
@@ -729,7 +725,6 @@ pub fn adaptive_threshold_bradley_roth(
     method: LumaMethod,
     block_size: usize,
     t: f32,
-    foreground_value: u8,
 ) -> Vec<u8> {
     let total = width * height;
     let luma_vals = luma_values(bgra, method);
@@ -776,11 +771,7 @@ pub fn adaptive_threshold_bradley_roth(
             let luma = luma_vals[y * width + x] as f32;
             let avg = sum.max(0) as f32 / count as f32;
 
-            binary[y * width + x] = if luma >= avg * factor {
-                foreground_value
-            } else {
-                0
-            };
+            binary[y * width + x] = u8::from(luma >= avg * factor);
         }
     }
 

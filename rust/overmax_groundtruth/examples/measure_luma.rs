@@ -69,7 +69,7 @@ fn segment_count(bgra: &[u8], w: usize, h: usize, method: Luma) -> usize {
         })
         .collect();
     let Ok(bin) =
-        overmax_cv::binarize_by_global_contrast(&gray, w, h, overmax_cv::LumaMethod::Average, 255)
+        overmax_cv::binarize_by_global_contrast(&gray, w, h, overmax_cv::LumaMethod::Average)
     else {
         return 0;
     };

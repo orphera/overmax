@@ -1579,7 +1579,6 @@ fn test_diagnose_score_rate_anomalies() {
                     img.width,
                     img.height,
                     overmax_cv::LumaMethod::Average,
-                    255,
                 );
                 if let Ok(overmax_cv::Binarized { binary: bin, luma }) = b_res {
                     let s = overmax_cv::segment_characters(&bin, img.width, img.height);
@@ -1659,7 +1658,6 @@ fn test_diagnose_score_rate_anomalies() {
                         img.width,
                         img.height,
                         overmax_cv::LumaMethod::Average,
-                        255,
                     );
                     let det = templates::detect_score(&img);
                     if let Ok(overmax_cv::Binarized { binary: bin, luma }) = b_res {

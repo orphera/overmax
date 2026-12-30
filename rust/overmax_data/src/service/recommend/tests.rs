@@ -380,6 +380,7 @@ fn test_top50_boundary_score_cases() {
     assert_eq!(top50_boundary_score(Some(180.0), Some(41), cutoff, 50), 3.0);
     assert_eq!(top50_boundary_score(Some(175.0), Some(50), cutoff, 50), 5.0);
     assert_eq!(top50_boundary_score(Some(190.0), Some(10), cutoff, 50), 0.0);
+    assert_eq!(top50_boundary_score(Some(175.0), Some(10), cutoff, 50), 0.0);
 
     let near_cutoff = top50_boundary_score(Some(174.8), None, cutoff, 50);
     assert!(
@@ -1381,14 +1382,14 @@ fn test_local_top50_fallback_when_varchive_unconnected() {
     let rdb = Arc::new(RecordManager::new(Arc::new(db)));
     rdb.refresh();
 
-    // 1. RecordManager의 get_top50_summary_with_fallback 검증
+    // 1. RecordManager의 get_top50_summary 검증
     let find_floor = |sid: i32, _m: Mode, _d: Difficulty| match sid {
         1 => 12.2,
         2 => 12.0,
         3 => 11.5,
         _ => 0.0,
     };
-    let summary = rdb.get_top50_summary_with_fallback(Mode::B4, find_floor);
+    let summary = rdb.get_top50_summary(Mode::B4, find_floor);
     assert_eq!(summary.total_recorded_count, 3);
     assert_eq!(
         summary.rank_map.get(&(1, Mode::B4, Difficulty::SC)),
@@ -1424,7 +1425,7 @@ fn test_local_top50_fallback_when_varchive_unconnected() {
 }
 
 #[test]
-fn test_varchive_records_take_precedence_over_local_records_in_top50() {
+fn a_few_varchive_records_do_not_hide_the_local_ones() {
     let steam_id = "test_user_precedence";
     let now = 1787325000i64;
 
@@ -1487,15 +1488,39 @@ fn test_varchive_records_take_precedence_over_local_records_in_top50() {
         2 => 15.0,
         _ => 0.0,
     };
-    let summary = rdb.get_top50_summary_with_fallback(Mode::B4, find_floor);
+    let summary = rdb.get_top50_summary(Mode::B4, find_floor);
 
-    // V-Archive 공식 기록(Song 2)이 우선하므로 total_recorded_count는 1이고 Song 2가 Rank 1이어야 함!
-    assert_eq!(summary.total_recorded_count, 1);
-    assert_eq!(
-        summary.rank_map.get(&(2, Mode::B4, Difficulty::SC)),
-        Some(&1)
-    );
-    assert_eq!(summary.rank_map.get(&(1, Mode::B4, Difficulty::SC)), None);
+    assert_eq!(summary.total_recorded_count, 2);
+    let rank = |song_id| summary.rank_map[&(song_id, Mode::B4, Difficulty::SC)];
+    assert_eq!((rank(2), rank(1)), (1, 2));
+    // V-Archive의 레이팅(195)이 아니라 같은 식으로 계산한 값끼리 견준다.
+    let rating = summary.rating_map[&(2, Mode::B4, Difficulty::SC)];
+    assert!((rating - calculate_performance_rating(15.0, 99.8)).abs() < 0.01);
+}
+
+/// V-Archive를 쓰지 않아도 순위 바로 밖의 곡에 TOP이 붙는다.
+#[test]
+fn local_records_alone_can_show_the_top50_badge() {
+    let ids: Vec<i32> = (0..=52).collect();
+    let songs: Vec<(i32, &str)> = ids.iter().map(|id| (*id, "Song")).collect();
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = crate::store::record_db::RecordDB::new(dir.path().join("record.db"), Some("1"));
+    assert!(db.initialize());
+    for id in &ids[1..] {
+        let rate = if *id <= 50 { 99.6 } else { 99.55 };
+        db.upsert(*id, Mode::B4, Difficulty::SC, rate, false, false);
+    }
+    let records = Arc::new(RecordManager::new(Arc::new(db)));
+    let entries = Recommender::new(same_floor_songs(&songs), records)
+        .recommend(&ctx(0))
+        .entries;
+    let kind = |id| {
+        let entry = entries.iter().find(|e| e.song_id == id)?;
+        entry.reason.as_ref().map(|r| r.kind)
+    };
+    assert_eq!(kind(51), Some(RecommendReasonKind::Top50Attack));
+    assert_eq!(kind(52), Some(RecommendReasonKind::Top50Attack));
+    assert_eq!(kind(50), Some(RecommendReasonKind::Top50Defend));
 }
 
 #[test]

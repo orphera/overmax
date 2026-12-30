@@ -33,12 +33,26 @@ pub struct VArchiveTop50Summary {
     pub cutoff_rating: f64,
     /// 1위 ~ 50위 곡들의 순위 맵 (RecordKey -> 1-based rank)
     pub rank_map: std::collections::HashMap<RecordKey, usize>,
-    /// 1위 ~ 50위 곡들의 레이팅 맵 (RecordKey -> Performance / V-Archive Rating)
+    /// 순위 밖까지 모든 곡의 레이팅. 순위를 매긴 쪽(V-Archive 또는 직접 계산)의 값이다.
     pub rating_map: std::collections::HashMap<RecordKey, f64>,
     /// 1위 ~ 50위 곡들의 정확도 맵 (RecordKey -> Rate %)
     pub rate_map: std::collections::HashMap<RecordKey, f64>,
-    /// 모드 내 등록된 유효 레이팅(rating > 0) 곡 수
+    /// 순위에 든 곡 수. 50개까지다.
     pub total_recorded_count: usize,
+}
+
+impl VArchiveTop50Summary {
+    /// (패턴, 레이팅, 정확도)를 레이팅이 높은 순서로 받는다.
+    pub(crate) fn from_ranked(rated: &[(RecordKey, f64, f64)]) -> Self {
+        let top = &rated[..rated.len().min(50)];
+        Self {
+            cutoff_rating: top.last().map_or(0.0, |(_, rating, _)| *rating),
+            rank_map: top.iter().zip(1..).map(|(t, rank)| (t.0, rank)).collect(),
+            rating_map: rated.iter().map(|t| (t.0, t.1)).collect(),
+            rate_map: top.iter().map(|t| (t.0, t.2)).collect(),
+            total_recorded_count: top.len(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

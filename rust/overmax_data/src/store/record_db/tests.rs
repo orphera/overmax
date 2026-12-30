@@ -228,8 +228,8 @@ fn test_get_varchive_top50_summary_and_rating_map() {
     assert_eq!(summary.cutoff_rating, 106.0);
     assert_eq!(summary.rank_map.get(&(5, Mode::B4, Difficulty::SC)), None);
 
-    let rating_map = db.get_varchive_rating_map(&[55, 6, 5, 999]);
-    assert_eq!(rating_map.len(), 3);
+    let rating_map = summary.rating_map;
+    assert_eq!(rating_map.len(), 55, "순위 밖의 레이팅도 있다");
     assert_eq!(
         rating_map.get(&(55, Mode::B4, Difficulty::SC)),
         Some(&155.0)
@@ -262,7 +262,11 @@ fn varchive_empty_merge_preserves_existing_cache() {
     db.merge_varchive_fetched_records("76561198000000001", Mode::B4, &payload, true)
         .unwrap();
 
-    let before = db.get_varchive_rating_map(&[1234]);
+    let ratings = || {
+        db.get_varchive_top50_summary("76561198000000001", Mode::B4)
+            .rating_map
+    };
+    let before = ratings();
     assert_eq!(before.len(), 1, "초기 병합 실패");
     assert_eq!(before.get(&(1234, Mode::B4, Difficulty::SC)), Some(&155.0));
 
@@ -271,7 +275,7 @@ fn varchive_empty_merge_preserves_existing_cache() {
     db.merge_varchive_fetched_records("76561198000000001", Mode::B4, &empty, true)
         .unwrap();
 
-    let after = db.get_varchive_rating_map(&[1234]);
+    let after = ratings();
     assert_eq!(
         after.len(),
         1,
@@ -437,7 +441,9 @@ fn varchive_non_empty_merge_replaces_previous_entries() {
     db.merge_varchive_fetched_records("76561198000000001", Mode::B4, &second, true)
         .unwrap();
 
-    let map = db.get_varchive_rating_map(&[111, 222]);
+    let map = db
+        .get_varchive_top50_summary("76561198000000001", Mode::B4)
+        .rating_map;
     assert!(
         !map.contains_key(&(111, Mode::B4, Difficulty::SC)),
         "전체 조회가 기존 항목을 대체해야 함"

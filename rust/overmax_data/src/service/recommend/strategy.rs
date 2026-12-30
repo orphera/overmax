@@ -36,7 +36,7 @@ impl Player {
         target_rate: f64,
     ) -> Self {
         let now_unix = now_unix();
-        let top50 = rdb.get_top50_summary_with_fallback(mode, &find_floor);
+        let top50 = rdb.get_top50_summary(mode, &find_floor);
         let skill = derive_skill_profile(&top50, &find_floor, mode, target_rate);
         let plays: Vec<SessionPlayInfo> = rdb
             .get_recent_records(mode, 10)
@@ -94,11 +94,11 @@ impl Player {
             return (score, reason);
         };
 
-        let rank = self.top50.rank_map.get(&(c.song_id, c.mode, c.diff));
-        let rank = rank.copied();
+        let key = (c.song_id, c.mode, c.diff);
+        let rank = self.top50.rank_map.get(&key).copied();
         let retry = retry_priority(rate, c.updated_at, self.now_unix);
         let top50 = top50_boundary_score(
-            c.varchive_rating,
+            self.top50.rating_map.get(&key).copied(),
             rank,
             self.top50.cutoff_rating,
             self.top50.total_recorded_count,

@@ -1,3 +1,4 @@
+use crate::service::recommend::calculate_performance_rating;
 use crate::store::record_db::{RecentRecordEntry, RecordDB, VArchiveTop50Summary};
 use overmax_core::{Difficulty, Mode, RecordKey, RecordValue, VerifiedPlayEvent};
 use std::collections::{HashMap, HashSet};
@@ -126,81 +127,43 @@ impl RecordManager {
         self.record_db.get_updated_at_map(song_ids)
     }
 
-    pub fn get_varchive_top50_summary(&self, mode: Mode) -> VArchiveTop50Summary {
-        let steam_id = self.record_db.get_steam_id();
-        self.record_db.get_varchive_top50_summary(&steam_id, mode)
-    }
-
-    /// V-Archive 공식 Top 50 기록이 존재하면 우선 반환하고,
-    /// 비어있는 경우 로컬 `records` 테이블의 기록과 자체 Performance Rating을 결합하여 Top 50 요약을 산출한다.
-    pub fn get_top50_summary_with_fallback<F>(
+    /// V-Archive에 50개가 있으면 그 Top 50이다. 모자라면 로컬과 V-Archive의 기록을 합쳐 직접 계산한다.
+    pub fn get_top50_summary(
         &self,
         mode: Mode,
-        find_floor: F,
-    ) -> VArchiveTop50Summary
-    where
-        F: Fn(i32, Mode, Difficulty) -> f64,
-    {
+        find_floor: impl Fn(i32, Mode, Difficulty) -> f64,
+    ) -> VArchiveTop50Summary {
         let steam_id = self.record_db.get_steam_id();
         let summary = self.record_db.get_varchive_top50_summary(&steam_id, mode);
-        if summary.total_recorded_count > 0 {
+        if summary.total_recorded_count >= 50 {
             return summary;
         }
 
-        // V-Archive 공식 기록이 없는 경우: 로컬 기록(`records`) 기반으로 자체 Performance Rating 산출하여 Top 50 구성
-        let local_records = self.record_db.get_local_records_by_mode(&steam_id, mode);
-        if local_records.is_empty() {
-            return VArchiveTop50Summary::default();
+        let mut rates: HashMap<RecordKey, f64> = HashMap::new();
+        for r in self.record_db.get_local_records_by_mode(&steam_id, mode) {
+            rates.insert((r.song_id, mode, r.difficulty), r.rate);
         }
-
-        let mut rated_records: Vec<(i32, Difficulty, f64, f64)> = local_records
+        for (key, (rate, _)) in overmax_core::lock_or_recover(&self.varchive_cache).iter() {
+            if key.1 == mode {
+                let best = rates.entry(*key).or_default();
+                *best = best.max(f64::from(*rate));
+            }
+        }
+        let mut rated: Vec<(RecordKey, f64, f64)> = rates
             .into_iter()
-            .filter_map(|r| {
-                let floor = find_floor(r.song_id, mode, r.difficulty);
-                if floor > 0.0 {
-                    let rating = crate::service::recommend::scoring::calculate_performance_rating(
-                        floor, r.rate,
-                    );
-                    Some((r.song_id, r.difficulty, rating, r.rate))
-                } else {
-                    None
-                }
+            .map(|(key, rate)| {
+                let floor = find_floor(key.0, key.1, key.2);
+                (key, calculate_performance_rating(floor, rate), rate)
             })
+            .filter(|(_, rating, _)| *rating > 0.0)
             .collect();
-
-        // Rating 내림차순 정렬
-        rated_records.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
-
-        let top50_slice = &rated_records[..rated_records.len().min(50)];
-        let mut rank_map = std::collections::HashMap::new();
-        let mut rating_map = std::collections::HashMap::new();
-        let mut rate_map = std::collections::HashMap::new();
-        let mut cutoff_rating = 0.0f64;
-
-        for (idx, &(song_id, diff, rating, rate)) in top50_slice.iter().enumerate() {
-            let rank = idx + 1;
-            rank_map.insert((song_id, mode, diff), rank);
-            rating_map.insert((song_id, mode, diff), rating);
-            rate_map.insert((song_id, mode, diff), rate);
-            cutoff_rating = rating;
-        }
-
-        VArchiveTop50Summary {
-            cutoff_rating,
-            rank_map,
-            rating_map,
-            rate_map,
-            total_recorded_count: top50_slice.len(),
-        }
+        // 레이팅이 같으면 곡 번호로 정한다. 부를 때마다 순위가 달라지면 안 된다.
+        rated.sort_by(|a, b| {
+            b.1.total_cmp(&a.1)
+                .then_with(|| (a.0 .0, a.0 .2 as usize).cmp(&(b.0 .0, b.0 .2 as usize)))
+        });
+        VArchiveTop50Summary::from_ranked(&rated)
     }
-
-    pub fn get_varchive_rating_map(
-        &self,
-        song_ids: &[i32],
-    ) -> std::collections::HashMap<RecordKey, f64> {
-        self.record_db.get_varchive_rating_map(song_ids)
-    }
-
     pub fn get_recent_records(&self, mode: Mode, limit: usize) -> Vec<RecentRecordEntry> {
         let steam_id = self.record_db.get_steam_id();
         self.record_db.get_recent_records(&steam_id, mode, limit)

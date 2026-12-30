@@ -44,10 +44,10 @@ pub(crate) const TOP50_ATTACK_MAX_BONUS: f64 = 6.0;
 
 /// Top-50 경계 추천 점수 계산 순수 함수.
 /// - rank가 Some(41..=50): 컷라인 방어 타깃 (순위가 50위에 가까울수록 높은 보너스 3.0 ~ 5.0)
-/// - rank가 None이거나 51위 이상이고 rating이 cutoff_rating - 2.0 이상: 컷라인 돌파 타깃 (0.0 ~ 6.0)
+/// - rank가 None이고 rating이 cutoff_rating - 2.0 이상: 컷라인 돌파 타깃 (0.0 ~ 6.0)
 /// - Top-50 데이터가 부족하거나(50개 미만) 무관한 구간: 0.0
 pub(crate) fn top50_boundary_score(
-    varchive_rating: Option<f64>,
+    rating: Option<f64>,
     rank: Option<usize>,
     cutoff_rating: f64,
     total_top_count: usize,
@@ -62,9 +62,11 @@ pub(crate) fn top50_boundary_score(
             let t = (r - TOP50_DEFENSE_RANK_START) as f64 / (50 - TOP50_DEFENSE_RANK_START) as f64;
             return 3.0 + (t * (TOP50_DEFENSE_BONUS - 3.0));
         }
+        // 이미 순위에 든 곡은 컷라인과 점수가 같아도 돌파할 것이 없다.
+        return 0.0;
     }
 
-    if let Some(rating) = varchive_rating {
+    if let Some(rating) = rating {
         if rating <= cutoff_rating && rating >= (cutoff_rating - TOP50_ATTACK_RATING_DELTA) {
             // 컷라인에 가까울수록 (delta가 0에 가까울수록) 높은 점수
             let delta = cutoff_rating - rating;

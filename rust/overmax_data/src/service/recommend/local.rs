@@ -111,7 +111,6 @@ impl LocalFloorRecommender {
                     rate: None,
                     is_max_combo: false,
                     updated_at: None,
-                    varchive_rating: None,
                     score: 0.0,
                     reason: None,
                 });
@@ -157,7 +156,6 @@ impl LocalFloorRecommender {
         let song_ids: Vec<i32> = candidates.iter().map(|c| c.song_id).collect();
         let rate_map = self.rdb.get_rate_map(&song_ids);
         let updated_at_map = self.rdb.get_local_updated_at_map(&song_ids);
-        let varchive_rating_map = self.rdb.get_varchive_rating_map(&song_ids);
 
         for entry in candidates.iter_mut() {
             let key = (entry.song_id, entry.mode, entry.diff);
@@ -166,7 +164,6 @@ impl LocalFloorRecommender {
                 entry.is_max_combo = is_max_combo;
             }
             entry.updated_at = updated_at_map.get(&key).copied();
-            entry.varchive_rating = varchive_rating_map.get(&key).copied();
         }
     }
 }

@@ -143,7 +143,6 @@ pub(crate) struct RawCandidate<'a> {
     pub rate: Option<f64>,
     pub is_max_combo: bool,
     pub updated_at: Option<i64>,
-    pub varchive_rating: Option<f64>,
     pub score: f64,
     pub reason: Option<RecommendReason>,
 }

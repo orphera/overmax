@@ -4,8 +4,7 @@
 //! over JSON-RPC 2.0 (`/rpc`) via the pure `transport` loopback engine.
 
 use crate::transport::{
-    format_sse_frame as transport_format_sse, now_ms, spawn_loopback_service, LoopbackServerConfig,
-    TransportHandle,
+    now_ms, spawn_loopback_service, LoopbackServerConfig, SseClients, SseEvent, TransportHandle,
 };
 use overmax_core::{lock_or_recover, Difficulty, GameSessionState, Mode, PlayContext, SceneType};
 use overmax_data::config::settings::{IpcSettings, IPC_PORT_BAND};
@@ -13,7 +12,7 @@ use overmax_data::{RecordManager, VArchiveDB};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::mpsc::{Sender, SyncSender};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
 pub const PROTOCOL_ID: &str = "overmax-ipc/1";
@@ -25,13 +24,13 @@ pub const PROTOCOL_ID: &str = "overmax-ipc/1";
 /// Handle for the GUI thread to publish real-time game events and the state that RPC answers with.
 #[derive(Clone)]
 pub struct IpcPublisher {
-    tx: SyncSender<IpcEvent>,
+    clients: Arc<SseClients>,
     state: Arc<Mutex<IpcState>>,
 }
 
 impl IpcPublisher {
     pub fn publish(&self, event: IpcEvent) {
-        let _ = self.tx.try_send(event);
+        self.clients.send(&event.into_sse());
     }
 
     /// The last stable song stays until another one is stable.
@@ -91,22 +90,29 @@ pub fn spawn_ipc_manager(
     };
 
     let state = Arc::new(Mutex::new(IpcState::default()));
-    let first = state.clone();
+    let clients = Arc::new(SseClients::default());
+    let (joining, first) = (clients.clone(), state.clone());
     let shared = state.clone();
-    let (tx, handle, bound_slot) = spawn_loopback_service(
+    let (handle, bound_slot) = spawn_loopback_service(
         transport_config,
         move || read_ipc_settings(&settings),
-        move |event: &IpcEvent, seq| format_sse_frame(event, seq, app_version),
-        move || {
-            let shared = lock_or_recover(&first);
-            shared.snapshot.as_ref().map(|s| IpcEvent::StateSnapshot {
-                payload: snapshot_json(s),
-            })
+        clients.clone(),
+        move |stream| {
+            let snapshot = || {
+                let shared = lock_or_recover(&first);
+                shared.snapshot.as_ref().map(|s| SseEvent {
+                    name: "state_snapshot",
+                    payload: snapshot_json(s),
+                })
+            };
+            joining.add(stream, snapshot, move |event, seq| {
+                format_sse_frame(event, seq, app_version)
+            });
         },
         move |body| dispatch_rpc_endpoint(body, &shared, &cmd_tx, &data),
     );
 
-    (IpcPublisher { tx, state }, handle, bound_slot)
+    (IpcPublisher { clients, state }, handle, bound_slot)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -122,7 +128,7 @@ pub struct SongMeta {
 }
 
 #[derive(Clone, Debug, Serialize)]
-#[serde(tag = "type")]
+#[serde(untagged)]
 pub enum IpcEvent {
     SceneDetected {
         scene: String,
@@ -149,47 +155,32 @@ pub enum IpcEvent {
     ContextUpdated {
         context: Option<Value>,
     },
-    StateSnapshot {
-        payload: Value,
-    },
 }
 
 impl IpcEvent {
-    fn sse_name(&self) -> &'static str {
-        match self {
-            IpcEvent::SceneDetected { .. } => "scene_detected",
-            IpcEvent::SongDetected { .. } => "song_detected",
-            IpcEvent::PlayVerified { .. } => "play_verified",
-            IpcEvent::ContextUpdated { .. } => "context_updated",
-            IpcEvent::StateSnapshot { .. } => "state_snapshot",
-        }
-    }
-
-    fn payload(&self) -> Value {
-        match self {
-            IpcEvent::StateSnapshot { payload } => payload.clone(),
-            _ => {
-                let mut val = serde_json::to_value(self).unwrap_or(Value::Null);
-                if let Value::Object(ref mut map) = val {
-                    map.remove("type");
-                }
-                val
-            }
+    fn into_sse(self) -> SseEvent {
+        SseEvent {
+            name: match self {
+                IpcEvent::SceneDetected { .. } => "scene_detected",
+                IpcEvent::SongDetected { .. } => "song_detected",
+                IpcEvent::PlayVerified { .. } => "play_verified",
+                IpcEvent::ContextUpdated { .. } => "context_updated",
+            },
+            payload: json!(self),
         }
     }
 }
 
-fn format_sse_frame(event: &IpcEvent, seq: u64, app_version: &str) -> String {
-    let name = event.sse_name();
+fn format_sse_frame(event: &SseEvent, seq: u64, app_version: &str) -> String {
     let data = json!({
         "protocol": PROTOCOL_ID,
-        "type": name,
+        "type": event.name,
         "seq": seq,
         "ts_ms": now_ms(),
         "app_version": app_version,
-        "payload": event.payload(),
+        "payload": event.payload,
     });
-    transport_format_sse(name, &data.to_string())
+    format!("event: {}\ndata: {data}\n\n", event.name)
 }
 
 fn read_ipc_settings(settings: &Mutex<Value>) -> (bool, u16) {

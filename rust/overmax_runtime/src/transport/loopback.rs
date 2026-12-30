@@ -5,6 +5,7 @@
 //! and routing for SSE upgrade (`/events`), discovery manifest (`/`), and RPC (`/rpc`).
 //! This module contains ZERO Overmax domain logic.
 
+use super::sse::SseClients;
 use serde_json::{json, Value};
 use std::fmt;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -12,13 +13,11 @@ use std::net::{TcpListener, TcpStream};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_RPC_BODY: usize = 64 * 1024;
 const POLL_MS: u64 = 250;
-const HUB_CHANNEL_CAPACITY: usize = 64;
 
 #[derive(Debug)]
 pub enum TransportError {
@@ -92,47 +91,23 @@ pub fn now_ms() -> u128 {
         .unwrap_or(0)
 }
 
-/// Spawns the complete Loopback Transport service (SSE Hub + Loopback HTTP Manager).
+/// Spawns the loopback HTTP server.
 ///
-/// Returns an event sender channel, transport handle for shutdown, and the currently bound port slot.
-pub fn spawn_loopback_service<T, F, S, C, R>(
+/// Returns a handle for shutdown and the currently bound port slot.
+pub fn spawn_loopback_service<C, E, R>(
     config: LoopbackServerConfig,
     settings_reader: C,
-    format_sse: F,
-    initial_state_provider: S,
+    clients: Arc<SseClients>,
+    on_events_client: E,
     rpc_handler: R,
-) -> (SyncSender<T>, TransportHandle, Arc<Mutex<Option<u16>>>)
+) -> (TransportHandle, Arc<Mutex<Option<u16>>>)
 where
-    T: Clone + Send + 'static,
-    F: Fn(&T, u64) -> String + Send + Sync + 'static,
-    S: Fn() -> Option<T> + Send + Sync + 'static,
     C: Fn() -> (bool, u16) + Send + 'static,
+    E: Fn(TcpStream) + Send + Sync + Clone + 'static,
     R: Fn(&str) -> (u16, &'static str, Value) + Send + Sync + Clone + 'static,
 {
     let shutdown = Arc::new(AtomicBool::new(false));
     let bound_slot: Arc<Mutex<Option<u16>>> = Arc::new(Mutex::new(None));
-
-    let (event_tx, event_rx) = sync_channel::<T>(HUB_CHANNEL_CAPACITY);
-    let (new_sse_client_tx, new_sse_client_rx) = std::sync::mpsc::channel::<TcpStream>();
-
-    // 1. SSE Hub Thread
-    {
-        let shutdown = shutdown.clone();
-        std::thread::Builder::new()
-            .name("ipc-hub".into())
-            .spawn(move || {
-                crate::transport::sse::run_sse_hub_loop(
-                    event_rx,
-                    new_sse_client_rx,
-                    shutdown,
-                    format_sse,
-                    initial_state_provider,
-                );
-            })
-            .expect("ipc-hub thread");
-    }
-
-    // 2. HTTP Manager & Accept Thread
     {
         let shutdown = shutdown.clone();
         let bound_slot_clone = bound_slot.clone();
@@ -142,28 +117,30 @@ where
                 run_loopback_manager(
                     config,
                     settings_reader,
-                    new_sse_client_tx,
+                    on_events_client,
                     bound_slot_clone,
                     shutdown,
                     rpc_handler,
                 );
+                clients.close_all();
             })
             .expect("ipc-manager thread");
     }
 
-    (event_tx, TransportHandle { shutdown }, bound_slot)
+    (TransportHandle { shutdown }, bound_slot)
 }
 
 /// Runs the background loopback HTTP manager loop.
-pub fn run_loopback_manager<F, R>(
+pub fn run_loopback_manager<F, E, R>(
     config: LoopbackServerConfig,
     settings_reader: F,
-    new_sse_client_tx: Sender<TcpStream>,
+    on_events_client: E,
     bound_slot: Arc<Mutex<Option<u16>>>,
     shutdown: Arc<AtomicBool>,
     rpc_handler: R,
 ) where
     F: Fn() -> (bool, u16) + Send + 'static,
+    E: Fn(TcpStream) + Send + Sync + Clone + 'static,
     R: Fn(&str) -> (u16, &'static str, Value) + Send + Sync + Clone + 'static,
 {
     let mut running_listener: Option<(TcpListener, u16)> = None;
@@ -212,7 +189,7 @@ pub fn run_loopback_manager<F, R>(
             match listener.accept() {
                 Ok((stream, addr)) => {
                     if addr.ip().is_loopback() {
-                        let new_sse_client_tx = new_sse_client_tx.clone();
+                        let on_events_client = on_events_client.clone();
                         let rpc_handler = rpc_handler.clone();
                         let protocol_id = config.protocol_id;
                         let manifest_name = config.manifest_name;
@@ -222,7 +199,7 @@ pub fn run_loopback_manager<F, R>(
                             .spawn(move || {
                                 handle_connection(
                                     stream,
-                                    &new_sse_client_tx,
+                                    on_events_client,
                                     rpc_handler,
                                     protocol_id,
                                     manifest_name,
@@ -273,13 +250,14 @@ fn bind_with_fallback(preferred: u16, band: RangeInclusive<u16>) -> Option<(TcpL
     None
 }
 
-fn handle_connection<R>(
+fn handle_connection<E, R>(
     mut stream: TcpStream,
-    new_sse_client_tx: &Sender<TcpStream>,
+    on_events_client: E,
     rpc_handler: R,
     protocol_id: &str,
     manifest_name: &str,
 ) where
+    E: Fn(TcpStream),
     R: Fn(&str) -> (u16, &'static str, Value),
 {
     let Ok(stream_clone) = stream.try_clone() else {
@@ -292,7 +270,7 @@ fn handle_connection<R>(
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/events") => {
             if respond_sse_upgrade(&mut stream).is_ok() {
-                let _ = new_sse_client_tx.send(stream);
+                on_events_client(stream);
             }
         }
         ("GET", "/") => {

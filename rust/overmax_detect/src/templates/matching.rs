@@ -97,14 +97,19 @@ pub fn detect_score(score: &ImageView) -> Option<u32> {
 /// Freestyle 결과창 모드 영역을 템플릿 매칭으로 판독합니다.
 pub fn detect_freestyle_mode(mode_img: &ImageView) -> Option<Mode> {
     let binary = binarize_by_contrast(mode_img)?;
-    match_mask(mode_img, &binary, &super::result_mode::RESULT_MODE_TEMPLATES, 0.75)
+    let size = (mode_img.width, mode_img.height);
+    match_mask(&binary, size, &super::result_mode::RESULT_MODE_TEMPLATES, 0.75)
 }
 
 /// 결과 화면 전용 난이도 패널 영역을 템플릿 매칭으로 감지합니다.
 pub fn detect_result_difficulty(diff_img: &ImageView) -> Option<Difficulty> {
     let binary = binarize_by_contrast(diff_img)?;
-    match_mask(diff_img, &binary, &super::result_diff::RESULT_DIFF_TEMPLATES, 0.80)
+    let size = (diff_img.width, diff_img.height);
+    match_mask(&binary, size, &super::result_diff::RESULT_DIFF_TEMPLATES, 0.80)
 }
+
+/// 스크린샷 33장을 720p~4K로 읽으면 언제나 맞는 난이도가 가장 높고, 다른 난이도는 0.67 이하다
+const OPEN_DIFF_MIN: f32 = 0.70;
 
 /// 오픈매치 결과 화면 전용 난이도 영역을 템플릿 매칭으로 감지합니다.
 /// 배경이 비치는 자리라 주변 밝기를 기준으로 이진화한다.
@@ -118,7 +123,8 @@ pub fn detect_openmatch_result_difficulty(diff_img: &ImageView) -> Option<Diffic
         0.03,
     )
     .ok()?;
-    match_mask(diff_img, &binary, &super::result_diff::RESULT_DIFF_OPEN_TEMPLATES, 0.80)
+    let size = (diff_img.width, diff_img.height);
+    match_mask(&binary, size, &super::result_diff::RESULT_DIFF_OPEN_TEMPLATES, OPEN_DIFF_MIN)
 }
 
 fn binarize_by_contrast(img: &ImageView) -> Option<Vec<u8>> {
@@ -176,8 +182,8 @@ pub fn match_digits_template(
 
 /// 이진화한 이미지를 템플릿 크기로 맞춰 가장 비슷한 것을 고른다. 점수는 같은 픽셀의 비율이다.
 fn match_mask<T: Copy + std::fmt::Display>(
-    img: &ImageView,
     binary: &[u8],
+    (width, height): (usize, usize),
     templates: &[super::MaskTemplate<T>],
     min_score: f32,
 ) -> Option<T> {
@@ -188,11 +194,12 @@ fn match_mask<T: Copy + std::fmt::Display>(
     let score = |t: &super::MaskTemplate<T>| {
         let mut resized = vec![0u8; t.width * t.height];
         overmax_cv::resize_binary_nearest_into(
-            binary, img.width, img.height, &mut resized, t.width, t.height,
+            binary, width, height, &mut resized, t.width, t.height,
         );
-        let same = resized.iter().zip(t.mask).enumerate();
-        let same = same.filter(|(i, (a, b))| i % t.width < t.skip_left || a == b).count();
-        same as f32 / resized.len() as f32
+        let rows = resized.chunks_exact(t.width).zip(t.mask.chunks_exact(t.width));
+        let pixels = rows.flat_map(|(a, b)| a.iter().zip(b).skip(t.skip_left));
+        let same = pixels.filter(|(a, b)| a == b).count();
+        same as f32 / ((t.width - t.skip_left) * t.height) as f32
     };
     let (value, score) = templates
         .iter()
@@ -246,7 +253,8 @@ fn parse_rate_text(text: &str) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::{
-        classify_rate_text, parse_rate_text, rate_from_hundredths, rate_from_score, RateReading,
+        classify_rate_text, match_mask, parse_rate_text, rate_from_hundredths, rate_from_score,
+        RateReading, OPEN_DIFF_MIN,
     };
 
     #[test]
@@ -272,6 +280,21 @@ mod tests {
         assert_eq!(parse_rate_text("99.289%"), Some(99.28));
         assert_eq!(parse_rate_text("99.281"), Some(99.28));
         assert_eq!(parse_rate_text("99.280"), Some(99.28));
+    }
+
+    /// 글자가 흐려도 배경 열을 많이 빼는 난이도(SC)로 기울면 안 된다.
+    #[test]
+    fn a_worn_difficulty_is_still_itself() {
+        for t in &crate::templates::result_diff::RESULT_DIFF_OPEN_TEMPLATES {
+            // 다섯 줄마다 한 줄이 지워진 글자: 같은 픽셀이 80% 안팎
+            let mut worn = t.mask.to_vec();
+            for row in worn.chunks_exact_mut(t.width).skip(2).step_by(5) {
+                row.iter_mut().for_each(|pixel| *pixel ^= 1);
+            }
+            let templates = &crate::templates::result_diff::RESULT_DIFF_OPEN_TEMPLATES;
+            let size = (t.width, t.height);
+            assert_eq!(match_mask(&worn, size, templates, OPEN_DIFF_MIN), Some(t.value));
+        }
     }
 
     /// f32로 나누고 버리면 80.02가 80.01이 되는 값이 있다.

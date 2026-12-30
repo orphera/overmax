@@ -16,7 +16,7 @@ pub struct MaskTemplate<T: 'static> {
     pub value: T,
     pub width: usize,
     pub height: usize,
-    /// 비교하지 않고 맞은 것으로 세는 왼쪽 열의 수
+    /// 배경이 비쳐서 비교하지 않는 왼쪽 열의 수
     pub skip_left: usize,
     pub mask: &'static [u8],
 }

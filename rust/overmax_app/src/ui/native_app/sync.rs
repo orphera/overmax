@@ -246,9 +246,9 @@ impl NativeApp {
             .context
             .as_ref()
             .filter(|_| self.session.is_stable);
-        // 대기 중이 아니고 업로드 후보도 없으면 설정 조회 없이 빠져나간다.
-        let has_candidate = stable_context.is_some() && self.overlay_upload_needed;
-        if !(self.auto_upload.is_pending() || has_candidate) {
+        // 올릴 것이 없는 곡도 알려야 한다. 그래야 실패한 곡으로 돌아왔을 때 다시 올린다.
+        // 플레이 중에는 안정된 곡이 없어 설정 조회 없이 빠져나간다.
+        if !(self.auto_upload.is_pending() || stable_context.is_some()) {
             return;
         }
 

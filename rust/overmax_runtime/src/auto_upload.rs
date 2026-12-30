@@ -315,8 +315,10 @@ mod tests {
             s.tick(t0 + Duration::from_secs(9), &obs(SELECT, Some(&b)), &cfg),
             None
         );
-        // 다른 곡으로 갔다가 돌아오면 다시 대기한다.
-        s.tick(t0 + Duration::from_secs(10), &obs(SELECT, Some(&a)), &cfg);
+        // 올릴 것이 없는 곡이라도 갔다가 돌아오면 다시 대기한다.
+        let mut nothing_to_upload = obs(SELECT, Some(&a));
+        nothing_to_upload.eligible = false;
+        s.tick(t0 + Duration::from_secs(10), &nothing_to_upload, &cfg);
         s.tick(t0 + Duration::from_secs(11), &obs(SELECT, Some(&b)), &cfg);
         assert_eq!(
             s.tick(t0 + Duration::from_secs(14), &obs(SELECT, Some(&b)), &cfg),

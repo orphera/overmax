@@ -260,7 +260,7 @@ fn refresh_image_index(root: &Path, settings: &Settings, log: LogFn<'_>) {
         log("[ImageDBUpdater] 릴리즈 정보 조회 실패".into());
         return;
     };
-    if local_version(&path).as_deref() == Some(tag.as_str()) && path.exists() {
+    if is_valid_file(&path) && local_version(&path).as_deref() == Some(tag.as_str()) {
         log(format!("[ImageDBUpdater] 최신 버전 유지 중: {tag}"));
         return;
     }

@@ -1,5 +1,5 @@
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, Result};
+use rusqlite::{Connection, OpenFlags, Result};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -62,8 +62,8 @@ impl ImageIndexDb {
     }
 
     pub fn load(&mut self) -> Result<usize> {
-        let conn = Connection::open(&self.db_path)?;
-        let _ = conn.execute("ALTER TABLE images ADD COLUMN metadata TEXT", []);
+        // 쓰기로 열면 없는 파일이 0바이트로 생겨, 내려받기가 이미 있는 것으로 본다.
+        let conn = Connection::open_with_flags(&self.db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let loaded = load_entries(&conn)?;
         let len = loaded.len();
         self.entries = Arc::new(loaded);
@@ -81,7 +81,7 @@ impl ImageIndexDb {
 
 fn load_entries(conn: &Connection) -> Result<Vec<ImageEntry>> {
     let mut stmt = conn.prepare(
-        "SELECT image_id, phash, dhash, ahash, hog, metadata
+        "SELECT image_id, phash, dhash, ahash, metadata
          FROM images
          WHERE id IN (SELECT MAX(id) FROM images GROUP BY image_id)
          ORDER BY id ASC",
@@ -95,17 +95,9 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> Result<ImageEntry> {
     let phash: String = row.get(1)?;
     let dhash: String = row.get(2)?;
     let ahash: String = row.get(3)?;
-    let hog_blob: Vec<u8> = row.get(4)?;
-    let metadata: Option<String> = row.get(5)?;
-    parse_entry(
-        image_id,
-        &phash,
-        &dhash,
-        &ahash,
-        &hog_blob,
-        metadata.as_deref(),
-    )
-    .ok_or_else(|| rusqlite::Error::InvalidQuery)
+    let metadata: Option<String> = row.get(4)?;
+    parse_entry(image_id, &phash, &dhash, &ahash, metadata.as_deref())
+        .ok_or_else(|| rusqlite::Error::InvalidQuery)
 }
 
 fn value_to_string(value: ValueRef<'_>) -> Result<String> {
@@ -121,18 +113,12 @@ fn parse_entry(
     phash: &str,
     dhash: &str,
     ahash: &str,
-    hog_blob: &[u8],
     metadata_str: Option<&str>,
 ) -> Option<ImageEntry> {
     // 오리지널 해시는 항상 정상 파싱
     let orig_phash = parse_hash(phash)?;
     let orig_dhash = parse_hash(dhash)?;
     let orig_ahash = parse_hash(ahash)?;
-
-    // HOG 데이터가 존재할 경우 최소한의 크기 검증 수행 (비정상 데이터가 DB에 포함되어 로드가 깨지는 것 방지)
-    if !hog_blob.is_empty() && hog_blob.len() != 1764 * std::mem::size_of::<f32>() {
-        return None;
-    }
 
     // metadata 파싱 (히스토그램 데이터 획득)
     let mut grid_hist = None;
@@ -174,9 +160,9 @@ mod tests {
     fn loads_latest_distinct_image_rows() {
         let db_path = make_db("duplicates");
         let conn = create_images_db(&db_path);
-        insert_image(&conn, "song-a", "1", 0.5);
-        insert_image(&conn, "song-a", "2", 0.6);
-        insert_image(&conn, "song-b", "3", 0.7);
+        insert_image(&conn, "song-a", "1");
+        insert_image(&conn, "song-a", "2");
+        insert_image(&conn, "song-b", "3");
 
         let mut db = ImageIndexDb::new(&db_path, 0.7);
         assert_eq!(db.load().unwrap(), 2);
@@ -186,19 +172,10 @@ mod tests {
     }
 
     #[test]
-    fn skips_invalid_hog_rows() {
-        let db_path = make_db("invalid-hog");
-        let conn = create_images_db(&db_path);
-        conn.execute(
-            "INSERT INTO images (image_id, phash, dhash, ahash, hog) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params!["bad", "1", "1", "1", vec![0u8; 12]],
-        )
-        .unwrap();
-        insert_image(&conn, "good", "2", 0.5);
-
-        let mut db = ImageIndexDb::new(&db_path, 0.7);
-        assert_eq!(db.load().unwrap(), 1);
-        assert_eq!(db.entries[0].image_id, "good");
+    fn a_missing_index_is_not_created() {
+        let db_path = make_db("missing");
+        assert!(ImageIndexDb::new(&db_path, 0.7).load().is_err());
+        assert!(!db_path.exists());
     }
 
     #[test]
@@ -221,16 +198,12 @@ mod tests {
         let conn = create_images_db(&db_path);
         let image = gradient_image();
         let (phash, dhash, ahash) = overmax_cv::compute_image_hashes(&image, 8, 8, 1).unwrap();
-        let dummy_hog = vec![0.0f32; 1764];
-        insert_image_with_features(
+        insert_hashes(
             &conn,
             "target",
-            &format!("{:016x}", phash),
-            &format!("{:016x}", dhash),
-            &format!("{:016x}", ahash),
-            &dummy_hog,
+            [phash, dhash, ahash].map(|h| format!("{h:016x}")),
         );
-        insert_image(&conn, "other", "ffffffffffffffff", 0.1);
+        insert_image(&conn, "other", "ffffffffffffffff");
         drop(conn);
 
         let mut db = ImageIndexDb::new(&db_path, 0.7);
@@ -270,35 +243,16 @@ mod tests {
         conn
     }
 
-    fn insert_image(conn: &Connection, image_id: &str, hash: &str, hog_value: f32) {
-        let hog = vec![hog_value; 1764];
-        insert_image_with_hog(conn, image_id, hash, &hog);
+    fn insert_image(conn: &Connection, image_id: &str, hash: &str) {
+        insert_hashes(conn, image_id, [hash; 3].map(String::from));
     }
 
-    fn insert_image_with_hog(conn: &Connection, image_id: &str, hash: &str, hog: &[f32]) {
-        insert_image_with_features(conn, image_id, hash, hash, hash, hog);
-    }
-
-    fn insert_image_with_features(
-        conn: &Connection,
-        image_id: &str,
-        phash: &str,
-        dhash: &str,
-        ahash: &str,
-        hog: &[f32],
-    ) {
+    fn insert_hashes(conn: &Connection, image_id: &str, [phash, dhash, ahash]: [String; 3]) {
         conn.execute(
-            "INSERT INTO images (image_id, phash, dhash, ahash, hog) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![image_id, phash, dhash, ahash, hog_blob(hog)],
+            "INSERT INTO images (image_id, phash, dhash, ahash, hog) VALUES (?1, ?2, ?3, ?4, x'')",
+            params![image_id, phash, dhash, ahash],
         )
         .unwrap();
-    }
-
-    fn hog_blob(values: &[f32]) -> Vec<u8> {
-        values
-            .iter()
-            .flat_map(|value| value.to_le_bytes())
-            .collect()
     }
 
     fn gradient_image() -> Vec<u8> {

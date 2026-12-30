@@ -278,3 +278,8 @@ Overmax 활성 작업 목록 및 마일스톤 로드맵입니다.
   - [ ] 점수 칸에 `0`만 표시될 때(미플레이) 점수 판독기가 6~7자리만 받아 "읽지 못함"이 되는 동작 확인
   - [ ] `verify_groundtruth`에 프레임 라벨(씬·곡·모드·난이도) 검증 추가
   - [ ] Overmax 밖 저장소에서 `overmax-groundtruth`를 git 의존성으로 써 보기
+
+- [ ] **13.7 단순화 코드 리뷰** — 모듈 14개를 아래쪽부터 하나씩 ([리뷰 문서](docs/plans/2026-12-30-simplify-review.md))
+  - [x] 모듈 1: `overmax_cv`, `overmax_frame`, `overmax_core`
+  - [ ] 모듈 2~14
+  - [ ] 모듈 4에서 정할 것: score와 rate가 다를 때의 우선순위, rate 매처의 32px 예외, 자리를 구별하지 못하는 체크섬

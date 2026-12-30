@@ -291,7 +291,6 @@ fn publish_skips_equal_display_state_and_tracks_atomic_values() {
                 width: 1280,
                 height: 720,
             },
-            generation: 1,
         },
         "DP-1",
         WindowRect {
@@ -324,7 +323,6 @@ fn publish_skips_equal_display_state_and_tracks_atomic_values() {
                     width: 1280,
                     height: 720,
                 },
-                generation: 1,
             },
             "DP-1",
             WindowRect {

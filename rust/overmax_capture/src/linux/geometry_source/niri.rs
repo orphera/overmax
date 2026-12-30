@@ -1,4 +1,4 @@
-use super::{publish_geometry, GameGeometrySource, ResolvedGeometry, SharedGameGeometry};
+use super::{publish_geometry, GameGeometry, GameGeometrySource, SharedGameGeometry};
 use crate::window_tracker::WindowRect;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -40,16 +40,11 @@ impl GameGeometrySource for NiriGeometrySource {
         let socket = self.socket;
         std::thread::Builder::new()
             .name("overmax-niri-geometry".to_string())
-            .spawn(move || {
-                let mut generation = 0;
-                loop {
-                    if let Err(error) =
-                        run_connection(&socket, &title, &sink, &mut generation, &on_change)
-                    {
-                        eprintln!("[GeometrySource:Niri] {error}");
-                        publish_geometry(&sink, None, &mut generation, &on_change);
-                        std::thread::sleep(RECONNECT_DELAY);
-                    }
+            .spawn(move || loop {
+                if let Err(error) = run_connection(&socket, &title, &sink, &on_change) {
+                    eprintln!("[GeometrySource:Niri] {error}");
+                    publish_geometry(&sink, None, &on_change);
+                    std::thread::sleep(RECONNECT_DELAY);
                 }
             })
             .map_err(|error| format!("start Niri geometry source: {error}"))?;
@@ -60,7 +55,7 @@ impl GameGeometrySource for NiriGeometrySource {
 struct LastGeometry {
     window: Value,
     output_logical: Value,
-    geometry: ResolvedGeometry,
+    geometry: GameGeometry,
 }
 
 #[derive(Default)]
@@ -75,7 +70,7 @@ impl StreamState {
         &mut self,
         title: &str,
         outputs: &HashMap<String, Value>,
-    ) -> Option<ResolvedGeometry> {
+    ) -> Option<GameGeometry> {
         let mut matching = self.windows.values().filter(|window| {
             window.get("title").and_then(Value::as_str) == Some(title)
                 || window.get("app_id").and_then(Value::as_str) == Some(title)
@@ -245,7 +240,6 @@ fn run_connection(
     socket: &Path,
     title: &str,
     sink: &SharedGameGeometry,
-    generation: &mut u64,
     on_change: &Arc<dyn Fn() + Send + Sync>,
 ) -> Result<(), String> {
     let mut stream = UnixStream::connect(socket)
@@ -285,7 +279,7 @@ fn run_connection(
                     .map_err(|error| format!("invalid Niri event JSON: {error}"))?;
                 let state_changed = state.apply_event(&event)?;
                 if state_changed || last_metadata_refresh.elapsed() >= METADATA_REFRESH_INTERVAL {
-                    refresh_geometry(socket, title, &mut state, sink, generation, on_change)?;
+                    refresh_geometry(socket, title, &mut state, sink, on_change)?;
                     last_metadata_refresh = Instant::now();
                 }
                 line.clear();
@@ -296,7 +290,7 @@ fn run_connection(
                     io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
                 ) =>
             {
-                refresh_geometry(socket, title, &mut state, sink, generation, on_change)?;
+                refresh_geometry(socket, title, &mut state, sink, on_change)?;
                 last_metadata_refresh = Instant::now();
             }
             Err(error) => return Err(format!("read Niri event stream: {error}")),
@@ -309,12 +303,11 @@ fn refresh_geometry(
     title: &str,
     state: &mut StreamState,
     sink: &SharedGameGeometry,
-    generation: &mut u64,
     on_change: &Arc<dyn Fn() + Send + Sync>,
 ) -> Result<(), String> {
     let outputs = query_compositor_metadata(socket)?;
     let geometry = state.resolve_update(title, &outputs);
-    publish_geometry(sink, geometry, generation, on_change);
+    publish_geometry(sink, geometry, on_change);
     Ok(())
 }
 
@@ -383,7 +376,7 @@ fn resolve_geometry(
     title: &str,
     state: &StreamState,
     outputs: &HashMap<String, Value>,
-) -> Option<ResolvedGeometry> {
+) -> Option<GameGeometry> {
     let mut matching_windows = state.windows.values().filter(|window| {
         window.get("title").and_then(Value::as_str) == Some(title)
             || window.get("app_id").and_then(Value::as_str) == Some(title)
@@ -442,7 +435,7 @@ fn resolve_geometry(
         return None;
     }
 
-    Some(ResolvedGeometry {
+    Some(GameGeometry {
         output: output_name.to_string(),
         rect,
     })
@@ -531,7 +524,6 @@ mod tests {
         state: &mut StreamState,
         outputs: &HashMap<String, Value>,
         sink: &super::SharedGameGeometry,
-        generation: &mut u64,
     ) {
         use std::os::unix::net::UnixListener;
         use std::sync::atomic::{AtomicU64, Ordering};
@@ -557,15 +549,7 @@ mod tests {
             writeln!(stream, "{reply}").unwrap();
         });
         let on_change: super::super::GeometryChangedCallback = std::sync::Arc::new(|| {});
-        super::refresh_geometry(
-            &path,
-            "DJMAX RESPECT V",
-            state,
-            sink,
-            generation,
-            &on_change,
-        )
-        .unwrap();
+        super::refresh_geometry(&path, "DJMAX RESPECT V", state, sink, &on_change).unwrap();
         server.join().unwrap();
         std::fs::remove_file(path).unwrap();
     }
@@ -585,8 +569,7 @@ mod tests {
     fn retains_published_geometry_during_drag_and_updates_on_drop() {
         let (mut state, outputs) = fixture();
         let sink = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let mut generation = 0;
-        refresh_fixture(&mut state, &outputs, &sink, &mut generation);
+        refresh_fixture(&mut state, &outputs, &sink);
         let before = sink.lock().unwrap().clone().unwrap();
         // niri 26.04 emits this before withdrawing the dragged window's workspace/layout.
         state
@@ -594,33 +577,31 @@ mod tests {
                 "WorkspaceActiveWindowChanged":{"workspace_id":7,"active_window_id":99}
             }))
             .unwrap();
-        refresh_fixture(&mut state, &outputs, &sink, &mut generation);
+        refresh_fixture(&mut state, &outputs, &sink);
         assert_eq!(*sink.lock().unwrap(), Some(before.clone()));
         begin_drag(&mut state);
         for _ in 0..2 {
-            refresh_fixture(&mut state, &outputs, &sink, &mut generation);
+            refresh_fixture(&mut state, &outputs, &sink);
             assert_eq!(
                 *sink.lock().unwrap(),
                 Some(before.clone()),
                 "drag must retain the published position instead of falling back to (40, 40)"
             );
-            assert_eq!(generation, before.generation);
         }
         state
             .apply_event(&serde_json::json!({
                 "WorkspaceActiveWindowChanged":{"workspace_id":7,"active_window_id":42}
             }))
             .unwrap();
-        refresh_fixture(&mut state, &outputs, &sink, &mut generation);
+        refresh_fixture(&mut state, &outputs, &sink);
         assert_eq!(*sink.lock().unwrap(), Some(before.clone()));
         let window = state.windows.get_mut(&42).unwrap();
         window["workspace_id"] = Value::from(7);
         window["layout"]["tile_pos_in_workspace_view"] = serde_json::json!([500.0, 200.0]);
-        refresh_fixture(&mut state, &outputs, &sink, &mut generation);
+        refresh_fixture(&mut state, &outputs, &sink);
         let after = sink.lock().unwrap().clone().unwrap();
         assert_eq!(after.rect.left, -1418);
         assert_eq!(after.rect.top, 201);
-        assert_eq!(generation, before.generation + 1);
     }
 
     #[test]
@@ -628,10 +609,8 @@ mod tests {
         let (mut state, outputs) = fixture();
         begin_drag(&mut state);
         let sink = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let mut generation = 0;
-        refresh_fixture(&mut state, &outputs, &sink, &mut generation);
+        refresh_fixture(&mut state, &outputs, &sink);
         assert!(sink.lock().unwrap().is_none());
-        assert_eq!(generation, 0);
     }
 
     #[test]
@@ -654,8 +633,7 @@ mod tests {
         ] {
             let (mut state, mut outputs) = fixture();
             let sink = std::sync::Arc::new(std::sync::Mutex::new(None));
-            let mut generation = 0;
-            refresh_fixture(&mut state, &outputs, &sink, &mut generation);
+            refresh_fixture(&mut state, &outputs, &sink);
             begin_drag(&mut state);
             match case {
                 "closed" => {
@@ -724,7 +702,7 @@ mod tests {
                 }
                 _ => unreachable!(),
             }
-            refresh_fixture(&mut state, &outputs, &sink, &mut generation);
+            refresh_fixture(&mut state, &outputs, &sink);
             assert!(
                 sink.lock().unwrap().is_none(),
                 "must clear stale geometry: {case}"
@@ -769,12 +747,10 @@ mod tests {
     fn publishes_geometry_when_only_outputs_metadata_is_available() {
         let (mut state, outputs) = fixture();
         let sink = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let mut generation = 0;
-        refresh_fixture(&mut state, &outputs, &sink, &mut generation);
+        refresh_fixture(&mut state, &outputs, &sink);
         let geometry = sink.lock().unwrap().clone().unwrap();
         assert_eq!(geometry.rect.left, -1578);
         assert_eq!(geometry.rect.top, 102);
-        assert_eq!(generation, 1);
     }
 
     #[test]

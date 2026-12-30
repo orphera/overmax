@@ -1,4 +1,4 @@
-use super::{publish_geometry, GameGeometrySource, ResolvedGeometry, SharedGameGeometry};
+use super::{publish_geometry, GameGeometry, GameGeometrySource, SharedGameGeometry};
 use crate::window_tracker::WindowRect;
 use std::io::{Read, Write};
 use std::net::Shutdown;
@@ -43,21 +43,13 @@ impl GameGeometrySource for HyprlandGeometrySource {
         let event_socket = self.event_socket;
         std::thread::Builder::new()
             .name("overmax-hyprland-geometry".to_string())
-            .spawn(move || {
-                let mut generation = 0;
-                loop {
-                    if let Err(error) = run_connection(
-                        &command_socket,
-                        &event_socket,
-                        &title,
-                        &sink,
-                        &mut generation,
-                        &on_change,
-                    ) {
-                        eprintln!("[GeometrySource:Hyprland] {error}");
-                        publish_geometry(&sink, None, &mut generation, &on_change);
-                        std::thread::sleep(RECONNECT_DELAY);
-                    }
+            .spawn(move || loop {
+                if let Err(error) =
+                    run_connection(&command_socket, &event_socket, &title, &sink, &on_change)
+                {
+                    eprintln!("[GeometrySource:Hyprland] {error}");
+                    publish_geometry(&sink, None, &on_change);
+                    std::thread::sleep(RECONNECT_DELAY);
                 }
             })
             .map_err(|error| format!("start Hyprland geometry source: {error}"))?;
@@ -70,7 +62,6 @@ fn run_connection(
     event_socket: &PathBuf,
     title: &str,
     sink: &SharedGameGeometry,
-    generation: &mut u64,
     on_change: &Arc<dyn Fn() + Send + Sync>,
 ) -> Result<(), String> {
     let event_stream = UnixStream::connect(event_socket)
@@ -80,7 +71,7 @@ fn run_connection(
         .set_read_timeout(Some(POLL_INTERVAL))
         .map_err(|error| error.to_string())?;
     let mut event_stream = std::io::BufReader::new(event_stream);
-    refresh_geometry(command_socket, title, sink, generation, on_change)?;
+    refresh_geometry(command_socket, title, sink, on_change)?;
     let mut last_refresh = Instant::now();
 
     // Bytes, not text: another window's title may hold invalid UTF-8.
@@ -105,7 +96,7 @@ fn run_connection(
             Err(error) => return Err(format!("read event socket: {error}")),
         };
         if refresh {
-            refresh_geometry(command_socket, title, sink, generation, on_change)?;
+            refresh_geometry(command_socket, title, sink, on_change)?;
             last_refresh = Instant::now();
         }
     }
@@ -115,13 +106,12 @@ fn refresh_geometry(
     command_socket: &PathBuf,
     title: &str,
     sink: &SharedGameGeometry,
-    generation: &mut u64,
     on_change: &Arc<dyn Fn() + Send + Sync>,
 ) -> Result<(), String> {
     let clients = command_reply(command_socket, b"j/clients")?;
     let monitors = command_reply(command_socket, b"j/monitors")?;
     let geometry = parse_geometry(title, &clients, &monitors)?;
-    publish_geometry(sink, geometry, generation, on_change);
+    publish_geometry(sink, geometry, on_change);
     Ok(())
 }
 
@@ -178,7 +168,7 @@ fn parse_geometry(
     title: &str,
     clients: &serde_json::Value,
     monitors: &serde_json::Value,
-) -> Result<Option<ResolvedGeometry>, String> {
+) -> Result<Option<GameGeometry>, String> {
     let clients = clients
         .as_array()
         .ok_or_else(|| "clients response is not an array".to_string())?;
@@ -239,7 +229,7 @@ fn parse_geometry(
     if output.is_empty() || !rect.is_valid() {
         return Ok(None);
     }
-    Ok(Some(ResolvedGeometry {
+    Ok(Some(GameGeometry {
         output: output.to_string(),
         rect,
     }))
@@ -274,7 +264,7 @@ mod tests {
         "activeWorkspace":{"id":4}
     }]"#;
 
-    fn parse(title: &str, clients: &str, monitors: &str) -> Option<super::ResolvedGeometry> {
+    fn parse(title: &str, clients: &str, monitors: &str) -> Option<super::GameGeometry> {
         let clients: Value = serde_json::from_str(clients).unwrap();
         let monitors: Value = serde_json::from_str(monitors).unwrap();
         parse_geometry(title, &clients, &monitors).unwrap()

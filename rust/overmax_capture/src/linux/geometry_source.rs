@@ -10,47 +10,19 @@ mod hyprland;
 mod niri;
 mod sway;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct ResolvedGeometry {
-    output: String,
-    rect: WindowRect,
-}
-
 fn publish_geometry(
     sink: &SharedGameGeometry,
-    candidate: Option<ResolvedGeometry>,
-    generation: &mut u64,
+    geometry: Option<GameGeometry>,
     on_change: &GeometryChangedCallback,
 ) {
-    let changed = {
-        let Ok(mut current) = sink.lock() else {
-            eprintln!("[GeometrySource] shared geometry slot is poisoned");
+    {
+        let mut current = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *current == geometry {
             return;
-        };
-        let same_geometry = match (current.as_ref(), candidate.as_ref()) {
-            (Some(current), Some(candidate)) => {
-                current.output == candidate.output && current.rect == candidate.rect
-            }
-            (None, None) => true,
-            _ => false,
-        };
-        if same_geometry {
-            false
-        } else {
-            *current = candidate.map(|candidate| {
-                *generation = generation.wrapping_add(1).max(1);
-                GameGeometry {
-                    output: candidate.output,
-                    rect: candidate.rect,
-                    generation: *generation,
-                }
-            });
-            true
         }
-    };
-    if changed {
-        on_change();
+        *current = geometry;
     }
+    on_change();
 }
 
 /// Game window geometry in the compositor's global logical coordinate space.
@@ -59,7 +31,6 @@ pub struct GameGeometry {
     /// `wl_output` name the window is on; the overlay ignores geometry for other outputs.
     pub output: String,
     pub rect: WindowRect,
-    pub generation: u64,
 }
 
 /// Written by a source thread, read by the overlay. `None` means "unknown": sources must
@@ -209,7 +180,6 @@ mod tests {
                     width: 1920,
                     height: 1080,
                 },
-                generation: 1,
             });
             on_change();
             Ok(())
@@ -241,13 +211,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(notifications.load(Ordering::Relaxed), 1);
-        assert_eq!(
-            sink.lock()
-                .unwrap()
-                .as_ref()
-                .map(|geometry| geometry.generation),
-            Some(1)
-        );
+        assert!(sink.lock().unwrap().is_some());
     }
 
     #[test]
@@ -287,7 +251,7 @@ mod tests {
             assert!(callback_sink.try_lock().is_ok());
             callback_notifications.fetch_add(1, Ordering::Relaxed);
         });
-        let geometry = ResolvedGeometry {
+        let geometry = GameGeometry {
             output: "DP-1".to_string(),
             rect: WindowRect {
                 left: 10,
@@ -296,25 +260,22 @@ mod tests {
                 height: 720,
             },
         };
-        let mut generation = 0;
 
-        publish_geometry(&sink, Some(geometry.clone()), &mut generation, &on_change);
-        publish_geometry(&sink, Some(geometry.clone()), &mut generation, &on_change);
+        publish_geometry(&sink, Some(geometry.clone()), &on_change);
+        publish_geometry(&sink, Some(geometry.clone()), &on_change);
         assert_eq!(notifications.load(Ordering::Relaxed), 1);
-        assert_eq!(sink.lock().unwrap().as_ref().unwrap().generation, 1);
 
-        let changed = ResolvedGeometry {
+        let changed = GameGeometry {
             rect: WindowRect {
                 left: 30,
                 ..geometry.rect
             },
             ..geometry
         };
-        publish_geometry(&sink, Some(changed), &mut generation, &on_change);
+        publish_geometry(&sink, Some(changed), &on_change);
         assert_eq!(notifications.load(Ordering::Relaxed), 2);
-        assert_eq!(sink.lock().unwrap().as_ref().unwrap().generation, 2);
 
-        publish_geometry(&sink, None, &mut generation, &on_change);
+        publish_geometry(&sink, None, &on_change);
         assert_eq!(notifications.load(Ordering::Relaxed), 3);
         assert!(sink.lock().unwrap().is_none());
     }

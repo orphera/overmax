@@ -1,4 +1,4 @@
-use super::{publish_geometry, GameGeometrySource, ResolvedGeometry, SharedGameGeometry};
+use super::{publish_geometry, GameGeometry, GameGeometrySource, SharedGameGeometry};
 use crate::window_tracker::WindowRect;
 use serde_json::Value;
 use std::io::{Read, Write};
@@ -45,16 +45,11 @@ impl GameGeometrySource for SwayGeometrySource {
         let socket = self.socket;
         std::thread::Builder::new()
             .name("overmax-sway-geometry".to_string())
-            .spawn(move || {
-                let mut generation = 0;
-                loop {
-                    if let Err(error) =
-                        run_connection(&socket, &title, &sink, &mut generation, &on_change)
-                    {
-                        eprintln!("[GeometrySource:Sway] {error}");
-                        publish_geometry(&sink, None, &mut generation, &on_change);
-                        std::thread::sleep(RECONNECT_DELAY);
-                    }
+            .spawn(move || loop {
+                if let Err(error) = run_connection(&socket, &title, &sink, &on_change) {
+                    eprintln!("[GeometrySource:Sway] {error}");
+                    publish_geometry(&sink, None, &on_change);
+                    std::thread::sleep(RECONNECT_DELAY);
                 }
             })
             .map_err(|error| format!("start Sway geometry source: {error}"))?;
@@ -66,7 +61,6 @@ fn run_connection(
     socket: &PathBuf,
     title: &str,
     sink: &SharedGameGeometry,
-    generation: &mut u64,
     on_change: &Arc<dyn Fn() + Send + Sync>,
 ) -> Result<(), String> {
     let mut events = UnixStream::connect(socket)
@@ -82,11 +76,11 @@ fn run_connection(
         return Err("Sway did not accept the window event subscription".to_string());
     }
 
-    refresh_geometry(socket, title, sink, generation, on_change)?;
+    refresh_geometry(socket, title, sink, on_change)?;
     loop {
         let (message_type, _) = read_message(&mut events)?;
         if is_geometry_event(message_type) {
-            refresh_geometry(socket, title, sink, generation, on_change)?;
+            refresh_geometry(socket, title, sink, on_change)?;
         }
     }
 }
@@ -95,7 +89,6 @@ fn refresh_geometry(
     socket: &PathBuf,
     title: &str,
     sink: &SharedGameGeometry,
-    generation: &mut u64,
     on_change: &Arc<dyn Fn() + Send + Sync>,
 ) -> Result<(), String> {
     let mut command = UnixStream::connect(socket)
@@ -112,7 +105,7 @@ fn refresh_geometry(
         return Err(format!("unexpected Sway response type {reply_type}"));
     }
     let geometry = parse_tree(title, &reply)?;
-    publish_geometry(sink, geometry, generation, on_change);
+    publish_geometry(sink, geometry, on_change);
     Ok(())
 }
 
@@ -149,7 +142,7 @@ fn read_message(stream: &mut UnixStream) -> Result<(u32, Vec<u8>), String> {
     Ok((message_type, payload))
 }
 
-fn parse_tree(title: &str, payload: &[u8]) -> Result<Option<ResolvedGeometry>, String> {
+fn parse_tree(title: &str, payload: &[u8]) -> Result<Option<GameGeometry>, String> {
     let tree: Value =
         serde_json::from_slice(payload).map_err(|error| format!("invalid tree JSON: {error}"))?;
     let mut matches = Vec::new();
@@ -165,7 +158,7 @@ fn collect_matches<'a>(
     node: &'a Value,
     inherited_output: Option<&'a str>,
     title: &str,
-    matches: &mut Vec<Option<ResolvedGeometry>>,
+    matches: &mut Vec<Option<GameGeometry>>,
 ) {
     let Some(node_type) = node.get("type").and_then(Value::as_str) else {
         return;
@@ -192,7 +185,7 @@ fn collect_matches<'a>(
                 width: json_i32(content.get("width")?)?,
                 height: json_i32(content.get("height")?)?,
             };
-            rect.is_valid().then(|| ResolvedGeometry {
+            rect.is_valid().then(|| GameGeometry {
                 output: output.to_string(),
                 rect,
             })

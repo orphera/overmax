@@ -1,6 +1,7 @@
 //! `RecordDB`의 스키마 생성·마이그레이션 책임.
 //! 테이블 생성, 컬럼 존재 검사, JSON 캐시 이관을 담당한다.
 use super::*;
+use std::fs;
 
 impl RecordDB {
     pub fn initialize(&mut self) -> bool {
@@ -152,13 +153,14 @@ impl RecordDB {
             return Ok(());
         }
 
-        for button in &[4, 5, 6, 8] {
+        for mode in Mode::ALL {
+            let button = mode.button_count();
             let path = user_dir.join(format!("{button}.json"));
             if path.exists() {
                 let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
                 if let Ok(data) = serde_json::from_str::<serde_json::Value>(&text) {
                     if let Err(e) =
-                        self.merge_varchive_fetched_records(&steam_id, *button, &data, true)
+                        self.merge_varchive_fetched_records(&steam_id, mode, &data, true)
                     {
                         return Err(format!("Failed to migrate {button}.json: {e}"));
                     }

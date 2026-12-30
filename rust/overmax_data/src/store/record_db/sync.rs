@@ -5,25 +5,10 @@ impl RecordDB {
     pub fn merge_varchive_fetched_records(
         &self,
         steam_id: &str,
-        button: i32,
+        mode: Mode,
         data: &serde_json::Value,
         clear_first: bool,
     ) -> Result<(), String> {
-        if !self.is_ready {
-            return Err("DB is not ready".to_string());
-        }
-        let mut conn = self.open_conn().map_err(|e| e.to_string())?;
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
-
-        let mode = match button {
-            4 => Mode::B4,
-            5 => Mode::B5,
-            6 => Mode::B6,
-            8 => Mode::B8,
-            _ => return Err(format!("invalid button: {button}")),
-        };
-        let button_mode = mode.as_str();
-
         // 순서 주의: 전체 조회(since 없음, clear_first=true)는 기존 행을 전부 지운 뒤
         // 새 목록으로 대체한다. 서버가 일시적으로 빈 목록을 주면 공식 Top-50
         // 랭크/레이팅이 통째로 소실되므로, 목록 추출을 먼저 수행하고 빈 배열이면
@@ -37,14 +22,7 @@ impl RecordDB {
             return Ok(());
         }
 
-        if clear_first {
-            tx.execute(
-                "DELETE FROM varchive_records WHERE steam_id = ?1 AND button_mode = ?2",
-                params![steam_id, button_mode],
-            )
-            .map_err(|e| e.to_string())?;
-        }
-
+        let mut batch = Vec::new();
         for rec in new_records {
             let Some(obj) = rec.as_object() else {
                 continue;
@@ -70,17 +48,26 @@ impl RecordDB {
                 continue;
             }
 
-            let raw_data_str = serde_json::to_string(rec).map_err(|e| e.to_string())?;
-
-            tx.execute(
-                "INSERT OR REPLACE INTO varchive_records (steam_id, song_id, button_mode, difficulty, raw_data)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![steam_id, song_id, button_mode, difficulty, raw_data_str],
-            )
-            .map_err(|e| e.to_string())?;
+            batch.push((song_id, difficulty, rec.to_string()));
         }
 
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok(())
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            if clear_first {
+                tx.execute(
+                    "DELETE FROM varchive_records WHERE steam_id = ?1 AND button_mode = ?2",
+                    params![steam_id, mode.as_str()],
+                )?;
+            }
+            let mut insert = tx.prepare_cached(
+                "INSERT OR REPLACE INTO varchive_records (steam_id, song_id, button_mode, difficulty, raw_data)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for (song_id, difficulty, raw_data) in batch {
+                insert.execute(params![steam_id, song_id, mode.as_str(), difficulty, raw_data])?;
+            }
+            drop(insert);
+            tx.commit()
+        })
     }
 }

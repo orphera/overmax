@@ -1,7 +1,7 @@
 //! RecordDB 모듈 진입점 및 데이터 구조체, 코어 CRUD, 커넥션 풀, 플레이 이벤트 로깅 책임.
 use overmax_core::{Difficulty, Mode, RecordKey, RecordValue, VerifiedPlayEvent};
-use rusqlite::{params, Connection, Result};
-use std::fs;
+use rusqlite::{params, Connection, OptionalExtension, Result, Row, ToSql};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -54,6 +54,8 @@ pub struct RecentRecordEntry {
 pub struct RecordDB {
     db_path: PathBuf,
     steam_id: Mutex<String>,
+    /// 쓰고 난 연결. 여는 데 0.4ms가 들어 다시 쓴다.
+    idle: Mutex<Vec<Connection>>,
     pub is_ready: bool,
 }
 
@@ -73,6 +75,7 @@ impl RecordDB {
         Self {
             db_path: db_path.as_ref().to_path_buf(),
             steam_id: Mutex::new(Self::normalize_steam_id(steam_id)),
+            idle: Mutex::default(),
             is_ready: false,
         }
     }
@@ -105,28 +108,44 @@ impl RecordDB {
         Ok(conn)
     }
 
-    /// Executes an operation with exponential backoff retry for transient SQLITE_BUSY errors.
-    pub fn with_retry<T, F>(&self, mut op: F) -> Result<T>
-    where
-        F: FnMut(&Connection) -> Result<T>,
-    {
-        let mut backoff = std::time::Duration::from_millis(10);
-        for attempt in 0..3 {
-            let conn = self.open_conn()?;
-            match op(&conn) {
-                Ok(val) => return Ok(val),
-                Err(rusqlite::Error::SqliteFailure(err, _))
-                    if (err.extended_code == 5 /* SQLITE_BUSY */ || err.extended_code == 261 /* SQLITE_BUSY_RECOVERY */ || err.extended_code == 6/* SQLITE_LOCKED */)
-                        && attempt < 2 =>
-                {
-                    std::thread::sleep(backoff);
-                    backoff *= 2;
-                }
-                Err(e) => return Err(e),
-            }
+    /// 쉬는 연결로 `f`를 실행한다. 다른 연결이 쓰는 중이면 SQLite가 `busy_timeout`까지 기다린다.
+    fn with_conn<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T>,
+    ) -> std::result::Result<T, String> {
+        if !self.is_ready {
+            return Err(NOT_READY.to_string());
         }
-        let conn = self.open_conn()?;
-        op(&conn)
+        let idle = overmax_core::lock_or_recover(&self.idle).pop();
+        let conn = idle
+            .map_or_else(|| self.open_conn(), Ok)
+            .map_err(|e| e.to_string())?;
+        let result = f(&conn).map_err(|e| e.to_string());
+        overmax_core::lock_or_recover(&self.idle).push(conn);
+        result
+    }
+
+    /// `steam_id`(`?1`)와 `rest`(`?2`부터)로 조회한다. `read`가 읽지 못한 줄은 그 줄만 건너뛴다.
+    fn rows<T>(
+        &self,
+        steam_id: &str,
+        sql: &str,
+        rest: &[&dyn ToSql],
+        read: impl Fn(&Row) -> Option<T>,
+    ) -> Vec<T> {
+        let mut params: Vec<&dyn ToSql> = vec![&steam_id];
+        params.extend(rest);
+        self.with_conn(|conn| {
+            conn.prepare_cached(sql)?
+                .query_map(&*params, |row| Ok(read(row)))?
+                .filter_map(Result::transpose)
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    fn is_known(steam_id: &str) -> bool {
+        !steam_id.is_empty() && steam_id != Self::UNKNOWN_STEAM_ID
     }
 
     pub fn set_steam_id(&self, steam_id: Option<&str>) -> (bool, String, String) {
@@ -175,15 +194,11 @@ impl RecordDB {
     ) -> std::result::Result<bool, String> {
         let button_mode = button_mode.as_str();
         let difficulty = difficulty.as_str();
-        if !self.is_ready {
-            return Err(NOT_READY.to_string());
-        }
-
         let sid = song_id.to_string();
         let steam_id = self.get_steam_id();
         let is_max_combo_int = if is_max_combo { 1 } else { 0 };
 
-        let res = self.with_retry(|conn| {
+        self.with_conn(|conn| {
             let mut existing_rate: Option<f64> = None;
             let mut existing_max_combo: Option<i32> = None;
 
@@ -247,8 +262,7 @@ impl RecordDB {
                 ],
             )?;
             Ok(true)
-        });
-        res.map_err(|e| e.to_string())
+        })
     }
 
     pub fn delete(&self, song_id: i32, button_mode: Mode, difficulty: Difficulty) -> bool {
@@ -263,199 +277,28 @@ impl RecordDB {
         button_mode: Mode,
         difficulty: Difficulty,
     ) -> std::result::Result<bool, String> {
-        let button_mode = button_mode.as_str();
-        let difficulty = difficulty.as_str();
-        if !self.is_ready {
-            return Err(NOT_READY.to_string());
-        }
-
-        let sid = song_id.to_string();
-        let steam_id = self.get_steam_id();
-
-        let res = self.with_retry(|conn| {
+        self.with_conn(|conn| {
             let rows = conn.execute(
                 "DELETE FROM records WHERE steam_id=?1 AND song_id=?2 AND button_mode=?3 AND difficulty=?4",
-                params![steam_id, sid, button_mode, difficulty],
+                params![
+                    self.get_steam_id(),
+                    song_id.to_string(),
+                    button_mode.as_str(),
+                    difficulty.as_str()
+                ],
             )?;
             Ok(rows > 0)
-        });
-        res.map_err(|e| e.to_string())
-    }
-
-    pub fn get(
-        &self,
-        song_id: i32,
-        button_mode: Mode,
-        difficulty: Difficulty,
-    ) -> Option<RecordValue> {
-        let button_mode = button_mode.as_str();
-        let difficulty = difficulty.as_str();
-        if !self.is_ready {
-            return None;
-        }
-
-        let steam_id = self.get_steam_id();
-        if let Ok(conn) = self.open_conn() {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT rate, is_max_combo FROM records
-                 WHERE steam_id=?1 AND song_id=?2 AND button_mode=?3 AND difficulty=?4",
-                )
-                .ok()?;
-            let result: Result<(f64, i32)> = stmt.query_row(
-                params![steam_id, song_id.to_string(), button_mode, difficulty],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            );
-            if let Ok((rate, is_max_combo)) = result {
-                return Some((rate as f32, is_max_combo != 0));
-            }
-        }
-        None
-    }
-
-    fn with_rate_map_connection<T>(&self, f: impl FnOnce(&Connection) -> T) -> Option<T> {
-        thread_local! {
-            static RATE_MAP_CONN: std::cell::RefCell<Option<(PathBuf, Connection)>> =
-                const { std::cell::RefCell::new(None) };
-        }
-
-        RATE_MAP_CONN.with(|cell| {
-            let mut slot = cell.borrow_mut();
-            let need_new = match slot.as_ref() {
-                Some((path, _)) => path != &self.db_path,
-                None => true,
-            };
-            if need_new {
-                let conn = self.open_conn().ok()?;
-                *slot = Some((self.db_path.clone(), conn));
-            }
-            slot.as_ref().map(|(_, conn)| f(conn))
         })
-    }
-
-    pub fn get_rate_map(
-        &self,
-        song_ids: &[i32],
-    ) -> std::collections::HashMap<RecordKey, RecordValue> {
-        if !self.is_ready || song_ids.is_empty() {
-            return std::collections::HashMap::new();
-        }
-
-        let steam_id = self.get_steam_id();
-        let placeholders = vec!["?"; song_ids.len()].join(",");
-        let query = format!(
-            "SELECT song_id, button_mode, difficulty, rate, is_max_combo 
-             FROM records 
-             WHERE steam_id=?1 AND song_id IN ({})",
-            placeholders
-        );
-
-        let mut map = std::collections::HashMap::new();
-        let _ = self.with_rate_map_connection(|conn| {
-            if let Ok(mut stmt) = conn.prepare(&query) {
-                let mut p = Vec::new();
-                p.push(&steam_id as &dyn rusqlite::ToSql);
-                let song_ids_str: Vec<String> = song_ids.iter().map(|s| s.to_string()).collect();
-                for id_str in &song_ids_str {
-                    p.push(id_str as &dyn rusqlite::ToSql);
-                }
-
-                if let Ok(mut rows) = stmt.query(&*p) {
-                    while let Ok(Some(row)) = rows.next() {
-                        if let (
-                            Ok(song_id_str),
-                            Ok(button_mode),
-                            Ok(difficulty),
-                            Ok(rate),
-                            Ok(is_max_combo_int),
-                        ) = (
-                            row.get::<_, String>(0),
-                            row.get::<_, String>(1),
-                            row.get::<_, String>(2),
-                            row.get::<_, f64>(3),
-                            row.get::<_, i32>(4),
-                        ) {
-                            if let Ok(sid) = song_id_str.parse::<i32>() {
-                                if let (Some(m), Some(d)) = (
-                                    Mode::from_str(&button_mode),
-                                    Difficulty::from_str(&difficulty),
-                                ) {
-                                    map.insert((sid, m, d), (rate as f32, is_max_combo_int != 0));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        });
-        map
-    }
-
-    pub fn get_updated_at_map(
-        &self,
-        song_ids: &[i32],
-    ) -> std::collections::HashMap<RecordKey, i64> {
-        if !self.is_ready || song_ids.is_empty() {
-            return std::collections::HashMap::new();
-        }
-
-        let steam_id = self.get_steam_id();
-        let placeholders = vec!["?"; song_ids.len()].join(",");
-        let query = format!(
-            "SELECT song_id, button_mode, difficulty, updated_at
-             FROM records
-             WHERE steam_id=?1 AND song_id IN ({})",
-            placeholders
-        );
-
-        let mut map = std::collections::HashMap::new();
-        let _ =
-            self.with_rate_map_connection(|conn| {
-                if let Ok(mut stmt) = conn.prepare(&query) {
-                    let mut p = Vec::new();
-                    p.push(&steam_id as &dyn rusqlite::ToSql);
-                    let song_ids_str: Vec<String> =
-                        song_ids.iter().map(|s| s.to_string()).collect();
-                    for id_str in &song_ids_str {
-                        p.push(id_str as &dyn rusqlite::ToSql);
-                    }
-                    if let Ok(mut rows) = stmt.query(&*p) {
-                        while let Ok(Some(row)) = rows.next() {
-                            if let (
-                                Ok(song_id_str),
-                                Ok(button_mode),
-                                Ok(difficulty),
-                                Ok(updated_at),
-                            ) = (
-                                row.get::<_, String>(0),
-                                row.get::<_, String>(1),
-                                row.get::<_, String>(2),
-                                row.get::<_, i64>(3),
-                            ) {
-                                if let Ok(sid) = song_id_str.parse::<i32>() {
-                                    if let (Some(m), Some(d)) = (
-                                        Mode::from_str(&button_mode),
-                                        Difficulty::from_str(&difficulty),
-                                    ) {
-                                        map.insert((sid, m, d), updated_at);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            });
-        map
     }
 
     /// 결과창에서 발생한 플레이 이벤트를 45초 디바운스 가드 하에 play_events 테이블에 누적 기록한다.
     pub fn insert_play_event(&self, event: &VerifiedPlayEvent, now_unix: i64) -> bool {
-        if !self.is_ready || !event.is_result_screen || event.rate < 0.01 {
+        if !event.is_result_screen || event.rate < 0.01 {
             return false;
         }
 
         let steam_id = self.get_steam_id();
-        if steam_id.is_empty() || steam_id == Self::UNKNOWN_STEAM_ID {
+        if !Self::is_known(&steam_id) {
             return false;
         }
 
@@ -464,47 +307,43 @@ impl RecordDB {
         let diff_str = event.diff.as_str();
         let debounce_window = (now_unix - 45).max(0);
 
-        let result = self.with_retry(|conn| {
+        self.with_conn(|conn| {
             // 45초 이내 동일 패턴 디바운스 가드 (레벨업/언락 팝업 재진입 방지)
             // 단, 연출 지연으로 MAX COMBO가 뒤늦게 감지되었거나 Rate가 개선된 경우 기존 행을 즉시 UPDATE한다.
-            let mut check_stmt = conn.prepare_cached(
-                "SELECT id, rate, is_max_combo FROM play_events
-                 WHERE steam_id = ?1 AND song_id = ?2 AND button_mode = ?3 AND difficulty = ?4
-                   AND played_at >= ?5
-                 ORDER BY played_at DESC
-                 LIMIT 1",
-            )?;
-            let mut rows = check_stmt.query(rusqlite::params![
-                steam_id,
-                song_id_str,
-                button_mode,
-                diff_str,
-                debounce_window
-            ])?;
+            let recent: Option<(i64, f64, bool)> = conn
+                .prepare_cached(
+                    "SELECT id, rate, is_max_combo FROM play_events
+                     WHERE steam_id = ?1 AND song_id = ?2 AND button_mode = ?3 AND difficulty = ?4
+                       AND played_at >= ?5
+                     ORDER BY played_at DESC
+                     LIMIT 1",
+                )?
+                .query_row(
+                    params![
+                        steam_id,
+                        song_id_str,
+                        button_mode,
+                        diff_str,
+                        debounce_window
+                    ],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
 
-            if let Ok(Some(row)) = rows.next() {
-                let existing_id: i64 = row.get(0)?;
-                let existing_rate: f64 = row.get(1)?;
-                let existing_mc: i32 = row.get(2)?;
-                let new_mc = if event.is_max_combo { 1 } else { 0 };
-
-                let event_rate_f64 = event.rate as f64;
-                let mc_improved = existing_mc == 0 && new_mc == 1;
-                let rate_improved = event_rate_f64 > existing_rate + 0.001;
-
-                if mc_improved || rate_improved {
-                    let final_rate = existing_rate.max(event_rate_f64);
-                    let final_mc = existing_mc.max(new_mc);
-                    let mut update_stmt = conn.prepare_cached(
-                        "UPDATE play_events
-                         SET rate = ?1, is_max_combo = ?2
-                         WHERE id = ?3",
-                    )?;
-                    update_stmt.execute(rusqlite::params![final_rate, final_mc, existing_id])?;
-                    return Ok(true);
+            if let Some((id, rate, max_combo)) = recent {
+                let improved =
+                    (event.is_max_combo && !max_combo) || f64::from(event.rate) > rate + 0.001;
+                if improved {
+                    conn.prepare_cached(
+                        "UPDATE play_events SET rate = ?1, is_max_combo = ?2 WHERE id = ?3",
+                    )?
+                    .execute(params![
+                        rate.max(event.rate.into()),
+                        max_combo || event.is_max_combo,
+                        id
+                    ])?;
                 }
-
-                return Ok(false);
+                return Ok(improved);
             }
 
             let mut insert_stmt = conn.prepare_cached(
@@ -517,13 +356,12 @@ impl RecordDB {
                 button_mode,
                 diff_str,
                 event.rate,
-                if event.is_max_combo { 1 } else { 0 },
+                event.is_max_combo,
                 now_unix,
             ])?;
             Ok(true)
-        });
-
-        result.unwrap_or(false)
+        })
+        .unwrap_or(false)
     }
 }
 

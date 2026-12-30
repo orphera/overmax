@@ -118,15 +118,12 @@ impl RecordDB {
 
     /// 업로드 결과 한 건을 저장하고, 같은 사용자의 오래된 기록은 `UPLOAD_HISTORY_LIMIT`건만 남기고 정리한다.
     pub fn insert_upload_history(&self, record: &UploadHistoryRecord) -> bool {
-        if !self.is_ready {
-            return false;
-        }
         let steam_id = self.get_steam_id();
-        if steam_id.is_empty() || steam_id == Self::UNKNOWN_STEAM_ID {
+        if !Self::is_known(&steam_id) {
             return false;
         }
 
-        self.with_retry(|conn| {
+        self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
             tx.execute(
                 "INSERT INTO upload_history
@@ -165,38 +162,33 @@ impl RecordDB {
 
     /// 현재 사용자의 업로드 기록을 최신순으로 최대 `UPLOAD_HISTORY_LIMIT`건 반환한다.
     pub fn load_upload_history(&self) -> Vec<UploadHistoryRecord> {
-        let steam_id = self.get_steam_id();
-        if !self.is_ready || steam_id.is_empty() || steam_id == Self::UNKNOWN_STEAM_ID {
-            return Vec::new();
-        }
-
-        self.with_retry(|conn| {
-            let mut stmt = conn.prepare_cached(
-                "SELECT uploaded_at, song_name, pattern, rate, rate_delta, top50_rank,
-                        is_max_combo, prev_max_combo, success, message
-                 FROM upload_history
-                 WHERE steam_id = ?1
-                 ORDER BY id DESC
-                 LIMIT ?2",
-            )?;
-            let rows = stmt.query_map(params![steam_id, UPLOAD_HISTORY_LIMIT as i64], |row| {
-                Ok(UploadHistoryRecord {
-                    uploaded_at: row.get(0)?,
-                    song_name: row.get(1)?,
-                    pattern: row.get(2)?,
-                    rate: row.get(3)?,
-                    rate_delta: row.get(4)?,
-                    top50_rank: row.get::<_, Option<i64>>(5)?.map(|r| r as usize),
-                    is_max_combo: row.get::<_, i32>(6)? != 0,
-                    prev_max_combo: row.get::<_, Option<i32>>(7)?.map(|mc| mc != 0),
-                    success: row.get::<_, i32>(8)? != 0,
-                    message: row.get(9)?,
-                })
-            })?;
-            rows.collect::<Result<Vec<_>>>()
-        })
-        .unwrap_or_default()
+        self.rows(
+            &self.get_steam_id(),
+            "SELECT uploaded_at, song_name, pattern, rate, rate_delta, top50_rank,
+                    is_max_combo, prev_max_combo, success, message
+             FROM upload_history
+             WHERE steam_id = ?1
+             ORDER BY id DESC
+             LIMIT ?2",
+            &[&(UPLOAD_HISTORY_LIMIT as i64)],
+            |row| upload_record(row).ok(),
+        )
     }
+}
+
+fn upload_record(row: &Row) -> Result<UploadHistoryRecord> {
+    Ok(UploadHistoryRecord {
+        uploaded_at: row.get(0)?,
+        song_name: row.get(1)?,
+        pattern: row.get(2)?,
+        rate: row.get(3)?,
+        rate_delta: row.get(4)?,
+        top50_rank: row.get::<_, Option<i64>>(5)?.map(|r| r as usize),
+        is_max_combo: row.get(6)?,
+        prev_max_combo: row.get(7)?,
+        success: row.get(8)?,
+        message: row.get(9)?,
+    })
 }
 
 #[cfg(test)]

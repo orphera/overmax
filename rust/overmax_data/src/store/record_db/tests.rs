@@ -77,29 +77,6 @@ fn legacy_migrated_db_accepts_upsert_with_max_combo() {
     assert!(rec.1, "is_max_combo=true 가 보존되지 않음");
 }
 
-/// BUSY 가 계속되면 op 은 정확히 3회 실행되고 마지막 BUSY 를 그대로 돌려준다.
-/// (루프 뒤의 `op(&conn)` 은 도달 불가: attempt == 2 의 모든 결과가 루프 안에서 반환된다.)
-#[test]
-fn with_retry_runs_op_three_times_on_persistent_busy() {
-    let temp_dir = tempfile::tempdir().unwrap();
-    let db = RecordDB::new(temp_dir.path().join("retry.db"), None);
-
-    let mut calls = 0;
-    let res: Result<()> = db.with_retry(|_| {
-        calls += 1;
-        Err(rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(5 /* SQLITE_BUSY */),
-            None,
-        ))
-    });
-
-    assert_eq!(calls, 3, "재시도 계약(최대 3회)과 실행 횟수가 다름");
-    assert!(matches!(
-        res,
-        Err(rusqlite::Error::SqliteFailure(e, _)) if e.extended_code == 5
-    ));
-}
-
 /// 마이그레이션(ALTER TABLE)이 실패하면 초기화도 실패로 보고해야 한다.
 /// 과거에는 실패를 삼키고 is_ready=true 가 되어, 이후 is_max_combo 를 쓰는
 /// 모든 조회/기록이 "성공" 경로에서 조용히 실패했다.
@@ -282,7 +259,7 @@ fn varchive_empty_merge_preserves_existing_cache() {
             }
         ]
     });
-    db.merge_varchive_fetched_records("76561198000000001", 4, &payload, true)
+    db.merge_varchive_fetched_records("76561198000000001", Mode::B4, &payload, true)
         .unwrap();
 
     let before = db.get_varchive_rating_map(&[1234]);
@@ -291,7 +268,7 @@ fn varchive_empty_merge_preserves_existing_cache() {
 
     // 서버가 빈 배열을 반환하는 상황(일시적 장애/레이트 한도 등)
     let empty = serde_json::json!({ "records": [] });
-    db.merge_varchive_fetched_records("76561198000000001", 4, &empty, true)
+    db.merge_varchive_fetched_records("76561198000000001", Mode::B4, &empty, true)
         .unwrap();
 
     let after = db.get_varchive_rating_map(&[1234]);
@@ -323,7 +300,7 @@ fn varchive_merge_skips_invalid_song_id_and_difficulty() {
               "updatedAt": "2026-08-21T00:00:00.000Z", "rating": 130.0 }
         ]
     });
-    db.merge_varchive_fetched_records(steam, 4, &payload, true)
+    db.merge_varchive_fetched_records(steam, Mode::B4, &payload, true)
         .unwrap();
 
     let stored: Vec<(String, String)> = {
@@ -338,7 +315,7 @@ fn varchive_merge_skips_invalid_song_id_and_difficulty() {
     };
     assert_eq!(stored, vec![("7".to_string(), "MX".to_string())]);
 
-    let map = db.load_varchive_records(steam).unwrap();
+    let map = db.load_varchive_records(steam);
     assert!(
         !map.keys().any(|(sid, _, _)| *sid == 0),
         "잘못된 title 이 song_id 0 으로 매핑됨"
@@ -366,7 +343,7 @@ fn load_varchive_records_skips_stored_unparsable_song_id() {
         )
         .unwrap();
 
-    let map = db.load_varchive_records(steam).unwrap();
+    let map = db.load_varchive_records(steam);
     assert!(
         !map.contains_key(&(0, Mode::B4, Difficulty::SC)),
         "저장된 잘못된 title 이 song_id 0 으로 매핑됨"
@@ -388,7 +365,7 @@ fn varchive_non_empty_merge_replaces_previous_entries() {
             "rating": 150.0,
         }]
     });
-    db.merge_varchive_fetched_records("76561198000000001", 4, &first, true)
+    db.merge_varchive_fetched_records("76561198000000001", Mode::B4, &first, true)
         .unwrap();
 
     let second = serde_json::json!({
@@ -398,7 +375,7 @@ fn varchive_non_empty_merge_replaces_previous_entries() {
             "rating": 151.0,
         }]
     });
-    db.merge_varchive_fetched_records("76561198000000001", 4, &second, true)
+    db.merge_varchive_fetched_records("76561198000000001", Mode::B4, &second, true)
         .unwrap();
 
     let map = db.get_varchive_rating_map(&[111, 222]);
@@ -693,7 +670,7 @@ fn sync_candidates_follow_needs_upload() {
         })
         .collect();
     let payload = serde_json::json!({ "records": records });
-    db.merge_varchive_fetched_records(steam, 4, &payload, false)
+    db.merge_varchive_fetched_records(steam, Mode::B4, &payload, false)
         .unwrap();
     for (id, local, _) in songs {
         db.upsert(id, Mode::B4, Difficulty::SC, local.into(), false, false);

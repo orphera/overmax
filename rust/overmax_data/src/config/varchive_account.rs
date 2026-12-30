@@ -31,9 +31,3 @@ pub fn varchive_user_id(settings: &Settings, steam: &str) -> Option<String> {
         .and_then(|u| u.v_id.clone())
         .filter(|id| !id.is_empty())
 }
-
-pub fn button_num(mode: &str) -> i32 {
-    crate::community::client::Mode::from_str(mode)
-        .map(|m| m.button_count())
-        .unwrap_or(4)
-}

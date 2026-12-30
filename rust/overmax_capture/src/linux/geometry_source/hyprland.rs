@@ -152,28 +152,24 @@ fn command_reply(socket_path: &PathBuf, command: &[u8]) -> Result<serde_json::Va
     serde_json::from_slice(&response).map_err(|error| format!("invalid command JSON: {error}"))
 }
 
+/// Hyprland sends most events twice, as `name` and `namev2`; the first is enough.
 fn relevant_event(line: &[u8]) -> bool {
     let name = line.split(|byte| *byte == b'>').next();
     matches!(
         name.and_then(|name| std::str::from_utf8(name).ok()),
         Some(
             "activewindow"
-                | "activewindowv2"
                 | "openwindow"
                 | "closewindow"
                 | "movewindow"
-                | "movewindowv2"
                 | "workspace"
                 | "focusedmon"
                 | "fullscreen"
                 | "windowtitle"
-                | "windowtitlev2"
                 | "changefloatingmode"
                 | "configreloaded"
                 | "monitoradded"
-                | "monitoraddedv2"
                 | "monitorremoved"
-                | "monitorremovedv2"
         )
     )
 }
@@ -305,12 +301,11 @@ mod tests {
 
     #[test]
     fn ignores_unrelated_events() {
-        assert!(relevant_event(b"movewindowv2>>0x123,4,workspace"));
+        assert!(relevant_event(b"movewindow>>0x123,workspace"));
         assert!(relevant_event(b"closewindow>>0x123"));
         assert!(relevant_event(b"monitoradded>>DP-2"));
-        assert!(relevant_event(b"monitoraddedv2>>2,DP-2,Generic monitor"));
         assert!(relevant_event(b"monitorremoved>>DP-2"));
-        assert!(relevant_event(b"monitorremovedv2>>2,DP-2,Generic monitor"));
+        assert!(!relevant_event(b"windowtitlev2>>0x123,title"));
         assert!(!relevant_event(b"mouseaxis>>vertical"));
         assert!(relevant_event(b"windowtitle>>\xff\n"));
     }

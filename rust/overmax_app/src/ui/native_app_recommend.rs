@@ -35,10 +35,12 @@ impl NativeApp {
                 self.session = output.state.clone();
             }
 
-            match self
-                .runtime
-                .on_detection(&output.state, output.event.as_ref(), &self.varchive_db)
-            {
+            match self.runtime.on_detection(
+                &output.state,
+                output.event.as_ref(),
+                output.suspended,
+                &self.varchive_db,
+            ) {
                 Some((event, RecordCommit::Updated)) => {
                     debug_ui::push_log(
                         &self.debug_state.log_lines,

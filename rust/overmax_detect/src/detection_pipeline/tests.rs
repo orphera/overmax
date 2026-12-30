@@ -127,6 +127,7 @@ fn result_resume_revalidates_without_emitting_a_second_completion() {
     assert!(pipeline.play_state.detected_cache_is_empty_for_test());
     assert!(pipeline.current_song_id.is_none());
     let unknown = pipeline.detect(&blank_frame(), 160.0);
+    assert!(unknown.suspended);
     assert!(!unknown.state.is_stable);
     assert!(unknown.state.context.is_none());
     assert!(unknown.event.is_none());

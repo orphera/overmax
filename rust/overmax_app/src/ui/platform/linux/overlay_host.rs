@@ -42,7 +42,7 @@ impl NativeApp {
                 snap: overlay.position.snap,
                 position,
                 record_manager: self.record_manager.clone(),
-                session_initial_record: self.runtime.session_initial_record(),
+                session_initial_record: self.runtime.record_before_result(&self.session),
                 toast: self.toast.clone(),
                 window_snapshot: self.window_snapshot,
                 portal_presentation: {

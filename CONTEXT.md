@@ -221,7 +221,7 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 설계 결정의 배경(Why)과 상세 이력은 영역별 전문 문서로 분리하여 영속화하고 관리한다.
 
 - 🎯 **디텍션 & CV 파이프라인**: [docs/decisions/detection_pipeline.md](docs/decisions/detection_pipeline.md)
-  - 씬 감지, 자켓 매칭, 1-Pass Score 매칭, Centroid Kernel 게이트, 템플릿 매칭 등
+  - 씬 감지, 자켓 매칭, 1-Pass Score 매칭, 템플릿 매칭 등
 - 🖥️ **화면 캡처 & 윈도우 추적**: [docs/decisions/capture_and_window.md](docs/decisions/capture_and_window.md)
   - DXGI/GDI 적응형 캡처 백엔드, DWM Z-Order, 네이티브 드래그, 다중 모니터, 텔레메트리 피처 등
 - 💾 **데이터 저장소, 캐시 & 동기화**: [docs/decisions/data_and_sync.md](docs/decisions/data_and_sync.md)

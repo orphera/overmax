@@ -30,7 +30,7 @@ Overmax 프로젝트의 설계 문서, 아키텍처 다이어그램, 의사결�
 ### 2. Decisions (`docs/decisions/`) — ADR (Architectural Decision Records)
 각 도메인별 주요 설계 결정과 대안, 트레이드오프를 누적 기록합니다.
 * [`capture_and_window.md`](decisions/capture_and_window.md): Win32/DXGI 캡처, DPI V2 좌표계, 윈도우 스냅 및 멀티모니터 결정 사항.
-* [`detection_pipeline.md`](decisions/detection_pipeline.md): CV 디텍션, 1-Pass 매칭, Centroid Kernel 사전 게이트, ROI 체크섬 캐시 결정 사항.
+* [`detection_pipeline.md`](decisions/detection_pipeline.md): CV 디텍션, 1-Pass 매칭, 결과창 판별, ROI 체크섬 캐시 결정 사항.
 * [`data_and_sync.md`](decisions/data_and_sync.md): V-Archive 동기화, SQLite 캐시, Steam 계정 감지 결정 사항.
 * [`ui_and_i18n.md`](decisions/ui_and_i18n.md): egui 렌더링, 한국어/영어 i18n, 설정창 UI 결정 사항.
 * [`linux_support.md`](decisions/linux_support.md): X11/Wayland 캡처 및 Layer Overlay 지원 결정 사항.

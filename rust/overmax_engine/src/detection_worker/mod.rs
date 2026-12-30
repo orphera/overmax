@@ -125,6 +125,8 @@ struct DetectionWorker {
     last_detection_log: Instant,
     /// 마지막으로 본 게임 창. Portal로 캡처할 때는 창을 모른다.
     window: Option<WindowSnapshot>,
+    /// 마지막 게임 창의 ID. 창이 보이지 않는 동안에도 남긴다.
+    last_window_id: Option<u64>,
     was_found: bool,
     is_foreground: bool,
     repaint_callback: Box<dyn Fn() + Send + Sync + 'static>,
@@ -167,6 +169,7 @@ impl DetectionWorker {
             last_window_log: Instant::now() - LOG_INTERVAL,
             last_detection_log: Instant::now() - LOG_INTERVAL,
             window: None,
+            last_window_id: None,
             was_found: false,
             is_foreground: false,
             repaint_callback,
@@ -292,7 +295,20 @@ impl DetectionWorker {
             self.is_foreground = false;
             return None;
         };
+        if self.last_window_id.replace(window.window) != Some(window.window) {
+            self.on_new_window(pipeline);
+        }
         self.on_window_found(window).then_some(window)
+    }
+
+    /// 최소화했다가 되돌린 창은 새 창이 아니다.
+    fn on_new_window(&mut self, pipeline: &mut DetectionPipeline) {
+        pipeline.reset();
+        if let Some(telemetry) = &self.runtime_telemetry {
+            telemetry.start_session();
+        }
+        let _ = self.game_found_tx.send(());
+        self.log("[Detection] game window found".into());
     }
 
     fn on_window_found(&mut self, window: WindowSnapshot) -> bool {
@@ -300,15 +316,10 @@ impl DetectionWorker {
             rect, foreground, ..
         } = window;
         if !self.was_found {
-            if let Some(telemetry) = &self.runtime_telemetry {
-                telemetry.start_session();
-            }
-            let _ = self.game_found_tx.send(());
             if !foreground {
                 self.send_detection_output(self.detecting_output(None));
             }
             self.request_repaint();
-            self.log("[Detection] game window found".into());
         }
         if foreground != self.is_foreground {
             self.request_repaint();
@@ -326,13 +337,10 @@ impl DetectionWorker {
         true
     }
 
-    /// 화면을 더 볼 수 없게 되었다. 읽던 것을 버리고 한 번만 알린다.
+    /// 화면을 잠시 볼 수 없다. 읽던 것을 버리고 한 번만 알린다. 같은 창이 돌아올 수
+    /// 있으니 이미 알린 결과는 기억한다.
     fn on_interrupted(&mut self, pipeline: &mut DetectionPipeline, reason: &str) {
-        pipeline.reset();
-        self.publish_interruption(reason);
-    }
-
-    fn publish_interruption(&mut self, reason: &str) {
+        pipeline.suspend();
         if self.interrupted {
             return;
         }
@@ -776,6 +784,27 @@ mod tests {
         let sent: Vec<_> = detection_rx.try_iter().map(|out| out.game_rect).collect();
         assert_eq!(sent, [Some(RECT), None]);
         assert!(!worker.was_found);
+    }
+
+    #[test]
+    fn a_minimized_window_comes_back_as_the_same_game() {
+        let (mut worker, log_rx, _detection_rx) = test_worker();
+        let mut pipeline = test_pipeline();
+        let window = snapshot(RECT);
+        let mut other = window;
+        other.window += 1;
+        let mut found = |seen: &[Option<WindowSnapshot>]| {
+            for window in seen {
+                worker.on_window(&mut pipeline, *window);
+            }
+            let lines = log_rx.try_iter();
+            lines.filter(|line| line.contains("window found")).count()
+        };
+
+        assert_eq!(found(&[Some(window)]), 1);
+        assert_eq!(found(&[None, None, Some(window)]), 0);
+        assert_eq!(found(&[Some(other)]), 1);
+        assert_eq!(found(&[None, Some(window)]), 1);
     }
 
     #[test]

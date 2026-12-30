@@ -160,11 +160,11 @@ impl DetectionWorker {
             self.platform.focus_policy.reset();
             match reset {
                 ResetScope::Observations => {
-                    pipeline.suspend();
-                    self.publish_interruption("native Wayland capture paused");
+                    self.on_interrupted(pipeline, "native Wayland capture paused");
                 }
                 ResetScope::Session => {
                     self.on_interrupted(pipeline, "native Wayland capture state changed");
+                    pipeline.reset();
                 }
             }
             if !poll.handling {
@@ -196,8 +196,7 @@ impl DetectionWorker {
                 self.on_frame(pipeline, None, fullscreen, poll.changed);
             }
             Some(FocusState::Background) => {
-                pipeline.suspend();
-                self.publish_interruption("native Wayland capture paused");
+                self.on_interrupted(pipeline, "native Wayland capture paused");
                 self.is_foreground = false;
             }
             _ => {
@@ -205,6 +204,7 @@ impl DetectionWorker {
                     pipeline,
                     "native Wayland target changed during frame delivery",
                 );
+                pipeline.reset();
                 self.is_foreground = false;
             }
         }
@@ -276,7 +276,7 @@ impl DetectionWorker {
     }
 
     fn on_capture_fatal(&mut self, pipeline: &mut DetectionPipeline, error: String) {
-        pipeline.reset();
+        pipeline.suspend();
         self.send_detection_output(self.detecting_output(Some(error.clone())));
         self.request_repaint();
         self.log(format!("[Detection] capture unavailable: {error}"));

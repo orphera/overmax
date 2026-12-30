@@ -18,12 +18,14 @@ use x11rb::rust_connection::RustConnection;
 const SHM_PROBE_SIZE: usize = 4096;
 const PAGE_SIZE: usize = 4096;
 
+/// Starts even when the X server cannot be used; the first `set_target` then says why.
 pub struct AdaptiveCaptureEngine {
+    /// `None` after a failure that a retry on this connection cannot fix. Closing the
+    /// connection frees everything the server held for it.
     conn: Option<RustConnection>,
     binding: Option<TargetBinding>,
-    fatal: Option<String>,
-    transient: Option<String>,
-    reconnect: bool,
+    /// Why the last call failed.
+    failure: Option<CaptureFailure>,
 }
 
 struct TargetBinding {
@@ -65,7 +67,7 @@ enum CaptureFailure {
 }
 
 impl CaptureFailure {
-    fn into_reason(self) -> String {
+    fn reason(&self) -> &str {
         match self {
             Self::Transient(reason) | Self::Reconnect(reason) | Self::Permanent(reason) => reason,
         }
@@ -74,64 +76,43 @@ impl CaptureFailure {
 
 impl AdaptiveCaptureEngine {
     pub fn new() -> Result<Self, String> {
-        let (conn, fatal) = match initialize() {
+        let (conn, failure) = match initialize() {
             Ok(conn) => (Some(conn), None),
-            Err(error) => (None, Some(error)),
+            Err(error) => (None, Some(CaptureFailure::Permanent(error))),
         };
         Ok(Self {
             conn,
             binding: None,
-            fatal,
-            transient: None,
-            reconnect: false,
+            failure,
         })
     }
 
-    fn latch(&mut self, message: String) -> String {
-        if let (Some(conn), Some(binding)) = (self.conn.as_ref(), self.binding.take()) {
-            release_binding(conn, binding);
+    fn record(&mut self, result: Result<(), CaptureFailure>) -> Result<(), String> {
+        self.failure = result.err();
+        match &self.failure {
+            None => Ok(()),
+            Some(CaptureFailure::Transient(reason)) => Err(reason.clone()),
+            Some(CaptureFailure::Reconnect(reason) | CaptureFailure::Permanent(reason)) => {
+                self.binding = None;
+                self.conn = None;
+                Err(reason.clone())
+            }
         }
-        self.transient = None;
-        self.reconnect = false;
-        self.fatal = Some(message.clone());
-        message
-    }
-
-    fn reconnect(&mut self, message: String) -> String {
-        self.binding = None;
-        self.transient = None;
-        self.reconnect = true;
-        message
     }
 }
 
 impl CaptureEngine for AdaptiveCaptureEngine {
+    /// A target that cannot be captured yet is not an error; `capture_bgra_inplace` says why.
     fn set_target(&mut self, target: Option<WindowSnapshot>) -> Result<(), String> {
-        if let Some(error) = self.fatal.clone() {
-            return Err(error);
+        if let Some(conn) = &self.conn {
+            let result = snapshot_window(target)
+                .map_err(CaptureFailure::Permanent)
+                .and_then(|requested| apply_target(conn, &mut self.binding, requested));
+            let _ = self.record(result);
         }
-        let requested = match snapshot_window(target) {
-            Ok(window) => window,
-            Err(error) => return Err(self.latch(error)),
-        };
-        let result = apply_target(
-            self.conn.as_ref().expect("initialized X11 connection"),
-            &mut self.binding,
-            requested,
-        );
-        match result {
-            Ok(transient) => {
-                self.transient = transient;
-                self.reconnect = false;
-                Ok(())
-            }
-            Err(CaptureFailure::Transient(error)) => {
-                self.transient = Some(error);
-                self.reconnect = false;
-                Ok(())
-            }
-            Err(CaptureFailure::Reconnect(error)) => Err(self.reconnect(error)),
-            Err(CaptureFailure::Permanent(error)) => Err(self.latch(error)),
+        match &self.failure {
+            None | Some(CaptureFailure::Transient(_)) => Ok(()),
+            Some(failure) => Err(failure.reason().to_string()),
         }
     }
 
@@ -140,46 +121,21 @@ impl CaptureEngine for AdaptiveCaptureEngine {
         _rect: WindowRect,
         out_frame: &mut CapturedFrame,
     ) -> Result<(), String> {
-        if let Some(error) = self.fatal.clone() {
-            return Err(error);
-        }
-        let result = capture_frame(
-            self.conn.as_ref().expect("initialized X11 connection"),
-            &mut self.binding,
-            out_frame,
-        );
-        match result {
-            Ok(()) => {
-                self.transient = None;
-                self.reconnect = false;
-                Ok(())
+        match (&self.conn, &mut self.binding, &self.failure) {
+            (Some(conn), binding @ Some(_), _) => {
+                let result = capture_frame(conn, binding, out_frame);
+                self.record(result)
             }
-            Err(CaptureFailure::Transient(error)) => {
-                let error = self.transient.clone().unwrap_or(error);
-                self.transient = Some(error.clone());
-                self.reconnect = false;
-                Err(error)
-            }
-            Err(CaptureFailure::Reconnect(error)) => Err(self.reconnect(error)),
-            Err(CaptureFailure::Permanent(error)) => Err(self.latch(error)),
+            (_, _, Some(failure)) => Err(failure.reason().to_string()),
+            _ => Err("capture target is not bound".to_string()),
         }
     }
 
     fn error_action(&self) -> CaptureErrorAction {
-        if self.fatal.is_some() {
-            CaptureErrorAction::Stop
-        } else if self.reconnect {
-            CaptureErrorAction::Reconnect
-        } else {
-            CaptureErrorAction::Retry
-        }
-    }
-}
-
-impl Drop for AdaptiveCaptureEngine {
-    fn drop(&mut self) {
-        if let (Some(conn), Some(binding)) = (self.conn.as_ref(), self.binding.take()) {
-            release_binding(conn, binding);
+        match &self.failure {
+            Some(CaptureFailure::Permanent(_)) => CaptureErrorAction::Stop,
+            Some(CaptureFailure::Reconnect(_)) => CaptureErrorAction::Reconnect,
+            Some(CaptureFailure::Transient(_)) | None => CaptureErrorAction::Retry,
         }
     }
 }
@@ -208,7 +164,8 @@ fn initialize() -> Result<RustConnection, String> {
             shm.major_version, shm.minor_version
         ));
     }
-    let (probe, _) = create_segment(&conn, SHM_PROBE_SIZE).map_err(CaptureFailure::into_reason)?;
+    let (probe, _) =
+        create_segment(&conn, SHM_PROBE_SIZE).map_err(|failure| failure.reason().to_string())?;
     release(&conn, conn.shm_detach(probe));
     Ok(conn)
 }
@@ -255,39 +212,25 @@ fn apply_target(
     conn: &RustConnection,
     binding: &mut Option<TargetBinding>,
     requested: Option<Window>,
-) -> Result<Option<String>, CaptureFailure> {
+) -> Result<(), CaptureFailure> {
     poll_lifecycle_events(conn, binding)?;
-    if binding.as_ref().map(|bound| bound.window) == requested {
-        let Some(bound) = binding.as_mut() else {
-            return Ok(None);
-        };
-        return match ensure_generation(conn, bound) {
-            Ok(()) => Ok(None),
-            Err(CaptureFailure::Transient(error)) => Ok(Some(error)),
-            Err(error) => Err(error),
-        };
-    }
-    if let Some(bound) = binding.take() {
-        release_binding(conn, bound);
-    }
-    let Some(window) = requested else {
-        return Ok(None);
-    };
-    match create_binding(conn, window) {
-        Ok((bound, transient)) => {
-            *binding = Some(bound);
-            Ok(transient)
+    if binding.as_ref().map(|bound| bound.window) != requested {
+        if let Some(bound) = binding.take() {
+            release_binding(conn, bound);
         }
-        Err(CaptureFailure::Transient(error)) => Ok(Some(error)),
-        Err(error) => Err(error),
+        if let Some(window) = requested {
+            *binding = Some(create_binding(conn, window)?);
+        }
+    }
+    match binding {
+        Some(bound) => ensure_generation(conn, bound),
+        None => Ok(()),
     }
 }
 
-fn create_binding(
-    conn: &RustConnection,
-    window: Window,
-) -> Result<(TargetBinding, Option<String>), CaptureFailure> {
-    let info = query_window_info(conn, window)?;
+fn create_binding(conn: &RustConnection, window: Window) -> Result<TargetBinding, CaptureFailure> {
+    // Leave a window alone until it can be captured.
+    query_window_info(conn, window)?;
     conn.change_window_attributes(
         window,
         &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
@@ -299,22 +242,10 @@ fn create_binding(
         .map_err(|error| failure("redirect window", error))?
         .check()
         .map_err(|error| failure("redirect window", error))?;
-
-    let mut binding = TargetBinding {
+    Ok(TargetBinding {
         window,
         generation: None,
-    };
-    match create_generation(conn, info) {
-        Ok(generation) => {
-            binding.generation = Some(generation);
-            Ok((binding, None))
-        }
-        Err(CaptureFailure::Transient(error)) => Ok((binding, Some(error))),
-        Err(error) => {
-            release_binding(conn, binding);
-            Err(error)
-        }
-    }
+    })
 }
 
 fn ensure_generation(

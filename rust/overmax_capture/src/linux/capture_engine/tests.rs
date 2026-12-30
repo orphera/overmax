@@ -56,6 +56,44 @@ fn reconnects_transport_errors_but_stops_on_capability_errors() {
 }
 
 #[test]
+fn reports_the_last_failure_and_what_to_do_about_it() {
+    let mut engine = AdaptiveCaptureEngine {
+        conn: None,
+        binding: None,
+        failure: None,
+    };
+    let mut frame = CapturedFrame::default();
+    for (failure, action, keeps_target) in [
+        (
+            CaptureFailure::Transient("first".to_string()),
+            CaptureErrorAction::Retry,
+            true,
+        ),
+        (
+            CaptureFailure::Reconnect("second".to_string()),
+            CaptureErrorAction::Reconnect,
+            false,
+        ),
+        (
+            CaptureFailure::Permanent("third".to_string()),
+            CaptureErrorAction::Stop,
+            false,
+        ),
+    ] {
+        let reason = failure.reason().to_string();
+        assert_eq!(engine.record(Err(failure)), Err(reason.clone()));
+        assert_eq!(engine.error_action(), action);
+        assert_eq!(engine.set_target(None).is_ok(), keeps_target);
+        assert_eq!(
+            engine.capture_bgra_inplace(rect(1, 1), &mut frame),
+            Err(reason)
+        );
+    }
+    assert_eq!(engine.record(Ok(())), Ok(()));
+    assert_eq!(engine.error_action(), CaptureErrorAction::Retry);
+}
+
+#[test]
 #[ignore = "requires DISPLAY without Composite 0.2 or MIT-SHM 1.2"]
 fn unavailable_capture_backend_is_deferred_to_set_target() {
     let mut capture = AdaptiveCaptureEngine::new().expect("construct capture engine");

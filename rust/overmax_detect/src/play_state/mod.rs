@@ -234,7 +234,7 @@ impl PlayStateDetector {
                     if let Some(r) = detected_rate {
                         self.push_result_rate_sample(r);
                         if let Some(median_r) = self.median_result_rate() {
-                            let is_max_combo = detect_max_combo_result(frame, rois);
+                            let is_max_combo = detect_max_combo(frame, rois);
                             let record = PatternRecord::Played {
                                 rate: median_r,
                                 is_max_combo,
@@ -710,91 +710,65 @@ pub fn detect_difficulty(frame: &CapturedFrame, rois: &RoiManager) -> (Option<Di
     )
 }
 
-// 선곡창 Perfect Play (100.0%) 뱃지 대표 해시
-const TEMPLATE_SELECT_PERFECT_PHASH: u64 = 0xdca6ef1001714f9e;
-const TEMPLATE_SELECT_PERFECT_DHASH: u64 = 0xe4a5a484b4551545;
-const TEMPLATE_SELECT_PERFECT_AHASH: u64 = 0x3ffdf4600cdcdcb8;
-
-// 선곡창 Max Combo 뱃지 대표 해시
-const TEMPLATE_SELECT_MC_PHASH: u64 = 0xc25a6a8e372b67c8;
-const TEMPLATE_SELECT_MC_DHASH: u64 = 0x4909a11e9266a98f;
-const TEMPLATE_SELECT_MC_AHASH: u64 = 0x15f4f0073effff03;
-
-// 결과창 Perfect Play (100.0%) 뱃지 대표 해시
-const TEMPLATE_RESULT_PERFECT_PHASH: u64 = 0xdea7c998117c851e;
-const TEMPLATE_RESULT_PERFECT_DHASH: u64 = 0xd455544439b5b5a5;
-const TEMPLATE_RESULT_PERFECT_AHASH: u64 = 0x3fbdf4e014ddd450;
-
-// 결과창 Max Combo 뱃지 대표 해시
-const TEMPLATE_RESULT_MC_PHASH: u64 = 0xda5a52d2123b2fe8;
-const TEMPLATE_RESULT_MC_DHASH: u64 = 0x2929137dd4ef210f;
-const TEMPLATE_RESULT_MC_AHASH: u64 = 0xd4fce007fffffc00;
-
-fn calculate_hash_score(
+/// MAX COMBO·PERFECT PLAY 뱃지의 대표 해시
+struct BadgeHashes {
     phash: u64,
     dhash: u64,
     ahash: u64,
-    t_phash: u64,
-    t_dhash: u64,
-    t_ahash: u64,
-) -> f32 {
-    let p_dist = (phash ^ t_phash).count_ones() as f32;
-    let d_dist = (dhash ^ t_dhash).count_ones() as f32;
-    let a_dist = (ahash ^ t_ahash).count_ones() as f32;
-    0.5 * p_dist + 0.3 * d_dist + 0.2 * a_dist
+}
+
+/// 선곡 화면의 뱃지 (PERFECT PLAY, MAX COMBO)
+const SELECT_BADGES: [BadgeHashes; 2] = [
+    BadgeHashes {
+        phash: 0xdca6ef1001714f9e,
+        dhash: 0xe4a5a484b4551545,
+        ahash: 0x3ffdf4600cdcdcb8,
+    },
+    BadgeHashes {
+        phash: 0xc25a6a8e372b67c8,
+        dhash: 0x4909a11e9266a98f,
+        ahash: 0x15f4f0073effff03,
+    },
+];
+
+/// 결과창의 뱃지 (PERFECT PLAY, MAX COMBO)
+const RESULT_BADGES: [BadgeHashes; 2] = [
+    BadgeHashes {
+        phash: 0xdea7c998117c851e,
+        dhash: 0xd455544439b5b5a5,
+        ahash: 0x3fbdf4e014ddd450,
+    },
+    BadgeHashes {
+        phash: 0xda5a52d2123b2fe8,
+        dhash: 0x2929137dd4ef210f,
+        ahash: 0xd4fce007fffffc00,
+    },
+];
+
+impl BadgeHashes {
+    fn distance(&self, (phash, dhash, ahash): (u64, u64, u64)) -> f32 {
+        let bits = |a: u64, b: u64| (a ^ b).count_ones() as f32;
+        0.5 * bits(phash, self.phash)
+            + 0.3 * bits(dhash, self.dhash)
+            + 0.2 * bits(ahash, self.ahash)
+    }
 }
 
 // 뱃지 해시 매칭 허용 임계치 (빈 배경 평균 거리는 29~35이며, 1px 보간 오차 시 12~14점이 발생하므로 20.0으로 통일)
 const BADGE_MATCH_THRESHOLD: f32 = 20.0;
 
 pub fn detect_max_combo(frame: &CapturedFrame, rois: &RoiManager) -> bool {
-    let hashes = rois.and_then_roi(frame, "max_combo_badge", |img| img.compute_hashes(4).ok());
-
-    let Some((phash, dhash, ahash)) = hashes else {
-        return false;
+    let badges = if rois.current_scene().is_result() {
+        &RESULT_BADGES
+    } else {
+        &SELECT_BADGES
     };
-    let score_perfect = calculate_hash_score(
-        phash,
-        dhash,
-        ahash,
-        TEMPLATE_SELECT_PERFECT_PHASH,
-        TEMPLATE_SELECT_PERFECT_DHASH,
-        TEMPLATE_SELECT_PERFECT_AHASH,
-    );
-    let score_mc = calculate_hash_score(
-        phash,
-        dhash,
-        ahash,
-        TEMPLATE_SELECT_MC_PHASH,
-        TEMPLATE_SELECT_MC_DHASH,
-        TEMPLATE_SELECT_MC_AHASH,
-    );
-    score_perfect <= BADGE_MATCH_THRESHOLD || score_mc <= BADGE_MATCH_THRESHOLD
-}
-
-pub fn detect_max_combo_result(frame: &CapturedFrame, rois: &RoiManager) -> bool {
-    let hashes = rois.and_then_roi(frame, "max_combo_badge", |img| img.compute_hashes(4).ok());
-
-    let Some((phash, dhash, ahash)) = hashes else {
-        return false;
-    };
-    let score_perfect = calculate_hash_score(
-        phash,
-        dhash,
-        ahash,
-        TEMPLATE_RESULT_PERFECT_PHASH,
-        TEMPLATE_RESULT_PERFECT_DHASH,
-        TEMPLATE_RESULT_PERFECT_AHASH,
-    );
-    let score_mc = calculate_hash_score(
-        phash,
-        dhash,
-        ahash,
-        TEMPLATE_RESULT_MC_PHASH,
-        TEMPLATE_RESULT_MC_DHASH,
-        TEMPLATE_RESULT_MC_AHASH,
-    );
-    score_perfect <= BADGE_MATCH_THRESHOLD || score_mc <= BADGE_MATCH_THRESHOLD
+    rois.and_then_roi(frame, "max_combo_badge", |img| img.compute_hashes(4).ok())
+        .is_some_and(|hashes| {
+            badges
+                .iter()
+                .any(|badge| badge.distance(hashes) <= BADGE_MATCH_THRESHOLD)
+        })
 }
 
 /// 선곡 화면(1080p)의 rate 영역에 실제 캡처의 `0.00%`(기록 없음) 표시를 붙인다.

@@ -96,103 +96,37 @@ pub fn detect_score(score: &ImageView) -> Option<u32> {
 
 /// Freestyle 결과창 모드 영역을 템플릿 매칭으로 판독합니다.
 pub fn detect_freestyle_mode(mode_img: &ImageView) -> Option<Mode> {
-    let w = mode_img.width;
-    let h = mode_img.height;
-    let region = mode_img.to_image_region();
-    let binary = overmax_cv::binarize_by_global_contrast(
-        &region.bgra,
-        w,
-        h,
-        overmax_cv::LumaMethod::Average,
-    )
-    .ok()?
-    .binary;
-    let fg_count = binary.iter().filter(|&&x| x == 1).count();
-    if fg_count < 20 {
-        return None;
-    }
-    let (target_w, target_h) = (50usize, 68usize);
-    let mut resized_binary = [0u8; 50 * 68];
-    overmax_cv::resize_binary_nearest_into(&binary, w, h, &mut resized_binary, target_w, target_h);
-
-    match_best_template(
-        &resized_binary,
-        target_w,
-        target_h,
-        super::result_mode::RESULT_MODE_TEMPLATES
-            .iter()
-            .map(|t| (t.width, t.height, t.mask, t.mode)),
-        0.75,
-        |_| 0,
-    )
+    let binary = binarize_by_contrast(mode_img)?;
+    match_mask(mode_img, &binary, &super::result_mode::RESULT_MODE_TEMPLATES, 0.75)
 }
 
 /// 결과 화면 전용 난이도 패널 영역을 템플릿 매칭으로 감지합니다.
 pub fn detect_result_difficulty(diff_img: &ImageView) -> Option<Difficulty> {
-    let w = diff_img.width;
-    let h = diff_img.height;
-    let region = diff_img.to_image_region();
-    let binary = overmax_cv::binarize_by_global_contrast(
-        &region.bgra,
-        w,
-        h,
-        overmax_cv::LumaMethod::Average,
-    )
-    .ok()?
-    .binary;
-    let fg_count = binary.iter().filter(|&&x| x == 1).count();
-    if fg_count < 10 {
-        return None;
-    }
-    let (target_w, target_h) = (90usize, 18usize);
-    let mut resized_binary = [0u8; 90 * 18];
-    overmax_cv::resize_binary_nearest_into(&binary, w, h, &mut resized_binary, target_w, target_h);
-
-    match_best_template(
-        &resized_binary,
-        target_w,
-        target_h,
-        super::result_diff::RESULT_DIFF_TEMPLATES
-            .iter()
-            .map(|t| (t.width, t.height, t.mask, t.diff)),
-        0.80,
-        |_| 0,
-    )
+    let binary = binarize_by_contrast(diff_img)?;
+    match_mask(diff_img, &binary, &super::result_diff::RESULT_DIFF_TEMPLATES, 0.80)
 }
 
-/// 오픈매치 결과 화면 전용 난이도 영역을 템플릿 매칭으로 감지합니다. (106x18 해상도 적용)
+/// 오픈매치 결과 화면 전용 난이도 영역을 템플릿 매칭으로 감지합니다.
+/// 배경이 비치는 자리라 주변 밝기를 기준으로 이진화한다.
 pub fn detect_openmatch_result_difficulty(diff_img: &ImageView) -> Option<Difficulty> {
-    let w = diff_img.width;
-    let h = diff_img.height;
-    let region = diff_img.to_image_region();
     let binary = overmax_cv::adaptive_threshold_bradley_roth(
-        &region.bgra,
-        w,
-        h,
+        &diff_img.to_image_region().bgra,
+        diff_img.width,
+        diff_img.height,
         overmax_cv::LumaMethod::Average,
         80,
         0.03,
     )
     .ok()?;
-    let (target_w, target_h) = (106usize, 18usize);
-    let mut resized_binary = [0u8; 106 * 18];
-    overmax_cv::resize_binary_nearest_into(&binary, w, h, &mut resized_binary, target_w, target_h);
+    match_mask(diff_img, &binary, &super::result_diff::RESULT_DIFF_OPEN_TEMPLATES, 0.80)
+}
 
-    match_best_template(
-        &resized_binary,
-        target_w,
-        target_h,
-        super::result_diff::RESULT_DIFF_OPEN_TEMPLATES
-            .iter()
-            .map(|t| (t.width, t.height, t.mask, t.diff)),
-        0.80,
-        |val| match val {
-            Difficulty::NM => 15,
-            Difficulty::HD => 35,
-            Difficulty::MX => 0,
-            Difficulty::SC => 55,
-        },
-    )
+fn binarize_by_contrast(img: &ImageView) -> Option<Vec<u8>> {
+    let region = img.to_image_region();
+    let method = overmax_cv::LumaMethod::Average;
+    overmax_cv::binarize_by_global_contrast(&region.bgra, img.width, img.height, method)
+        .ok()
+        .map(|image| image.binary)
 }
 
 pub fn match_digits_template(
@@ -240,63 +174,38 @@ pub fn match_digits_template(
     Some(matched_str)
 }
 
-fn match_best_template<T: Copy + std::fmt::Display>(
-    resized_binary: &[u8],
-    target_w: usize,
-    target_h: usize,
-    templates: impl IntoIterator<Item = (usize, usize, &'static [u8], T)>,
+/// 이진화한 이미지를 템플릿 크기로 맞춰 가장 비슷한 것을 고른다. 점수는 같은 픽셀의 비율이다.
+fn match_mask<T: Copy + std::fmt::Display>(
+    img: &ImageView,
+    binary: &[u8],
+    templates: &[super::MaskTemplate<T>],
     min_score: f32,
-    safe_x_calc: impl Fn(T) -> usize,
 ) -> Option<T> {
-    let mut best_score = 0.0f32;
-    let mut best_val: Option<T> = None;
-    let mut max_candidate_score = 0.0f32;
-    let mut max_candidate_val: Option<T> = None;
-    let compare_total = target_w * target_h;
-    if compare_total == 0 {
+    // 글자가 없는 화면은 글자가 가는 템플릿(SC)과 90% 넘게 같다
+    if binary.iter().filter(|&&pixel| pixel == 1).count() < 20 {
         return None;
     }
-
-    for (w, h, mask, val) in templates {
-        if w != target_w || h != target_h || mask.len() < compare_total {
-            continue;
-        }
-        let safe_x = safe_x_calc(val);
-        let mut matches = 0usize;
-        for dy in 0..target_h {
-            let row_offset = dy * target_w;
-            for dx in 0..target_w {
-                let i = row_offset + dx;
-                if dx < safe_x || resized_binary[i] == mask[i] {
-                    matches += 1;
-                }
-            }
-        }
-        let score = matches as f32 / compare_total as f32;
-        if score > max_candidate_score {
-            max_candidate_score = score;
-            max_candidate_val = Some(val);
-        }
-        if score > min_score && score > best_score {
-            best_score = score;
-            best_val = Some(val);
-        }
+    let score = |t: &super::MaskTemplate<T>| {
+        let mut resized = vec![0u8; t.width * t.height];
+        overmax_cv::resize_binary_nearest_into(
+            binary, img.width, img.height, &mut resized, t.width, t.height,
+        );
+        let same = resized.iter().zip(t.mask).enumerate();
+        let same = same.filter(|(i, (a, b))| i % t.width < t.skip_left || a == b).count();
+        same as f32 / resized.len() as f32
+    };
+    let (value, score) = templates
+        .iter()
+        .map(|t| (t.value, score(t)))
+        .reduce(|best, next| if next.1 > best.1 { next } else { best })?;
+    if score <= min_score {
+        debug_println!(
+            "      [detect] no result mode/diff: best \"{}\" {:.3} (needs {})",
+            value, score, min_score
+        );
+        return None;
     }
-
-    if best_val.is_none() {
-        if let Some(cand) = max_candidate_val {
-            debug_println!(
-                "      [Debug Result Mode/Diff] Match failed (min_score: {}). Best candidate was '{}' with score {:.3}",
-                min_score, cand, max_candidate_score
-            );
-        } else {
-            debug_println!(
-                "      [Debug Result Mode/Diff] Match failed (min_score: {}). No candidates matched size",
-                min_score
-            );
-        }
-    }
-    best_val
+    Some(value)
 }
 
 fn parse_rate_text(text: &str) -> Option<f32> {
@@ -348,6 +257,18 @@ mod tests {
         assert_eq!(parse_rate_text("99.289%"), Some(99.28));
         assert_eq!(parse_rate_text("99.281"), Some(99.28));
         assert_eq!(parse_rate_text("99.280"), Some(99.28));
+    }
+
+    #[test]
+    fn masks_match_their_declared_size() {
+        fn check<T>(templates: &[crate::templates::MaskTemplate<T>]) {
+            for t in templates {
+                assert_eq!(t.mask.len(), t.width * t.height);
+            }
+        }
+        check(&crate::templates::result_mode::RESULT_MODE_TEMPLATES);
+        check(&crate::templates::result_diff::RESULT_DIFF_TEMPLATES);
+        check(&crate::templates::result_diff::RESULT_DIFF_OPEN_TEMPLATES);
     }
 
     #[test]

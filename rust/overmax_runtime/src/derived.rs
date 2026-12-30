@@ -52,7 +52,7 @@ pub fn recommend_for_state(
                     .join("recommend_provider")
                     .join(provider_name);
 
-                let manifest = recommend_provider::get_cached_manifest(clean_url);
+                let manifest = recommend_provider::cached_manifest(clean_url);
 
                 let reader = ProviderCacheReader::new(
                     provider_name,

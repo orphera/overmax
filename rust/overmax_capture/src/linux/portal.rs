@@ -21,10 +21,13 @@ pub enum PortalStatus {
     Failed(String),
 }
 
+/// A frame older than this no longer shows the current screen.
+const STALE_AFTER: Duration = Duration::from_secs(2);
+
 pub(super) struct Mailbox {
     status: PortalStatus,
     frame: CapturedFrame,
-    ready: bool,
+    /// When the waiting frame arrived; `None` when no frame is waiting.
     received: Option<Instant>,
     format_generation: u64,
     accepting: bool,
@@ -35,7 +38,6 @@ impl Mailbox {
         Self {
             status: PortalStatus::Selecting,
             frame: CapturedFrame::default(),
-            ready: false,
             received: None,
             format_generation: 0,
             accepting: true,
@@ -43,7 +45,6 @@ impl Mailbox {
     }
 
     fn invalidate(&mut self) {
-        self.ready = false;
         self.received = None;
     }
 
@@ -56,12 +57,11 @@ impl Mailbox {
     }
 
     fn take(&mut self, output: &mut CapturedFrame, now: Instant) -> Option<FrameStamp> {
-        if self.status != PortalStatus::Streaming || !self.ready || !self.accepting {
+        if self.status != PortalStatus::Streaming || !self.accepting {
             return None;
         }
-        self.ready = false;
-        let received = self.received?;
-        if now.saturating_duration_since(received) > Duration::from_secs(2) {
+        let received = self.received.take()?;
+        if now.saturating_duration_since(received) > STALE_AFTER {
             return None;
         }
         std::mem::swap(&mut self.frame, output);
@@ -199,7 +199,6 @@ mod tests {
                 height: 1,
                 bgra: vec![1, 2, 3, 255],
             },
-            ready: true,
             received: Some(Instant::now()),
             format_generation: 2,
             accepting: true,

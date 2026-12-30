@@ -182,7 +182,6 @@ impl ReceiverState {
         }
         std::mem::swap(&mut shared.frame, &mut self.scratch);
         shared.received = Some(Instant::now());
-        shared.ready = true;
         shared.status = PortalStatus::Streaming;
     }
 }
@@ -377,7 +376,6 @@ mod tests {
             {
                 let mut mailbox = receiver.shared.lock().unwrap();
                 mailbox.status = PortalStatus::Streaming;
-                mailbox.ready = true;
                 mailbox.received = Some(Instant::now());
                 mailbox.format_generation = 4;
             }
@@ -388,7 +386,7 @@ mod tests {
             );
             {
                 let mailbox = receiver.shared.lock().unwrap();
-                assert!(!mailbox.ready && mailbox.received.is_none());
+                assert!(mailbox.received.is_none());
                 assert_eq!(mailbox.status, PortalStatus::Streaming);
                 assert!(mailbox.format_generation > 4);
             }

@@ -1,7 +1,7 @@
 //! Session-scoped, user-confirmed native Wayland input. The worker owns capture;
 //! UI commands and a single preview are bounded and never invoke Portal on the UI.
 
-use super::{FrameStamp, PortalCapture, PortalStatus};
+use super::{FrameStamp, PortalCapture, PortalStatus, STALE_AFTER};
 use crate::window_tracker::{FocusState, PresentationObservation};
 use overmax_frame::CapturedFrame;
 use std::sync::{mpsc, Arc, Mutex};
@@ -292,7 +292,7 @@ impl PortalConnection {
                         } else if let Some(stamp) = capture.take_frame(output) {
                             reset |= self.last_frame.is_some_and(|previous| {
                                 stamp.received.saturating_duration_since(previous.received)
-                                    > Duration::from_secs(2)
+                                    > STALE_AFTER
                             });
                             let format = (stamp.format_generation, output.width, output.height);
                             reset |= self.format.is_some_and(|old| old != format);
@@ -302,8 +302,7 @@ impl PortalConnection {
                             capture.request_frame();
                         } else {
                             if self.last_frame.is_some_and(|stamp| {
-                                now.saturating_duration_since(stamp.received)
-                                    > Duration::from_secs(2)
+                                now.saturating_duration_since(stamp.received) > STALE_AFTER
                             }) {
                                 self.last_frame = None;
                                 reset = true;
@@ -398,7 +397,6 @@ mod tests {
             height: 1,
             bgra: vec![1, 2, 3, 255],
         };
-        mailbox.ready = true;
         mailbox.accepting = true; // Receiver has acknowledged activation.
         mailbox.format_generation = generation;
         mailbox.received = Some(Instant::now());

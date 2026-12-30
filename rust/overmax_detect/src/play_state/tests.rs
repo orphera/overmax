@@ -162,36 +162,6 @@ fn paint_rect(frame: &mut CapturedFrame, x1: i32, y1: i32, x2: i32, y2: i32, bgr
 }
 
 #[test]
-fn rate_checksum_cache_only_refreshes_on_meaningful_input_change() {
-    let previous = RateInputChecksums {
-        score: 2_000,
-        badge: 500,
-    };
-
-    assert_eq!(
-        previous,
-        RateInputChecksums {
-            score: 2_049,
-            badge: 549,
-        }
-    );
-    assert_ne!(
-        previous,
-        RateInputChecksums {
-            score: 2_051,
-            badge: 500,
-        }
-    );
-    assert_ne!(
-        previous,
-        RateInputChecksums {
-            score: 2_000,
-            badge: 551,
-        }
-    );
-}
-
-#[test]
 fn test_verified_play_event_emits_once_per_result_session() {
     let mut detector = PlayStateDetector::new(3);
     let frame = blank_frame();

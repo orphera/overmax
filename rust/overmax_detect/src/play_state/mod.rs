@@ -14,19 +14,11 @@ const BTN_MODE_MAX_DIST: f32 = 60.0;
 const DIFF_MIN_BRIGHTNESS: f32 = 45.0;
 const DIFF_CONFIDENT_MARGIN: f32 = 15.0;
 const RATE_DETECTION_INTERVAL_SEC: f64 = 0.20;
-const RATE_CHECKSUM_CHANGE_THRESHOLD: u64 = 50;
 
-#[derive(Clone, Copy, Debug, Eq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct RateInputChecksums {
     score: u64,
     badge: u64,
-}
-
-impl PartialEq for RateInputChecksums {
-    fn eq(&self, other: &Self) -> bool {
-        self.score.abs_diff(other.score) <= RATE_CHECKSUM_CHANGE_THRESHOLD
-            && self.badge.abs_diff(other.badge) <= RATE_CHECKSUM_CHANGE_THRESHOLD
-    }
 }
 
 /// rate 칸의 입력이 바뀌었을 때만 다시 읽기 위한 캐시

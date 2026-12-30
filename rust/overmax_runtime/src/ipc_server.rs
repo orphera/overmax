@@ -301,8 +301,8 @@ impl Server {
                 if !(1..=MAX_RPC_BODY).contains(&request.content_length) {
                     return refuse("400 Bad Request", "invalid body length");
                 }
-                let (status, answer) = self.answer(&request.body()?);
-                http::respond_json(&stream, status, "", &answer)
+                let answer = self.answer(&request.body()?);
+                http::respond_json(&stream, "200 OK", "", &answer)
             }
             _ => refuse("404 Not Found", "not found"),
         }
@@ -330,8 +330,8 @@ impl Server {
 type RpcResult = Result<Value, (i32, String)>;
 
 impl Server {
-    /// HTTP status and JSON-RPC response for one request body.
-    fn answer(&self, body: &str) -> (&'static str, Value) {
+    /// JSON-RPC response for one request body. A failed call is still an answered HTTP request.
+    fn answer(&self, body: &str) -> Value {
         let request = serde_json::from_str::<Value>(body);
         let id = request.as_ref().map_or(Value::Null, |r| r["id"].clone());
         let result = match &request {
@@ -342,14 +342,10 @@ impl Server {
             },
         };
         match result {
-            Ok(result) => (
-                "200 OK",
-                json!({"jsonrpc": "2.0", "id": id, "result": result}),
-            ),
-            Err((code, message)) => (
-                "500 Internal Server Error",
-                json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}),
-            ),
+            Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+            Err((code, message)) => {
+                json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+            }
         }
     }
 

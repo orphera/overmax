@@ -83,7 +83,8 @@ impl Server {
 
     fn rpc(&self, method: &str, params: Value) -> Value {
         let body = json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params});
-        let (_, answer) = self.request(&post("application/json", &body.to_string()));
+        let (status, answer) = self.request(&post("application/json", &body.to_string()));
+        assert!(status.contains("200"), "{status}");
         let answer: Value = serde_json::from_str(&answer).unwrap();
         assert_eq!(answer["id"], 7);
         answer

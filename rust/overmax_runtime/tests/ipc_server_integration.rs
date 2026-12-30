@@ -201,6 +201,23 @@ fn stays_on_another_port_while_the_wanted_one_is_busy() {
 }
 
 #[test]
+fn turning_off_or_moving_the_port_closes_open_streams() {
+    let server = Server::start(30191);
+    for (key, value) in [("port", json!(30190)), ("enabled", json!(false))] {
+        let old = server.port();
+        let mut events = server.events();
+        server.settings.lock().unwrap()["ipc"][key] = value;
+        let mut rest = String::new();
+        events.0.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest.matches("event: ").count(), 0, "{rest}");
+        wait_until("moved", || *server.bound.lock().unwrap() != Some(old));
+        if key == "port" {
+            server.port();
+        }
+    }
+}
+
+#[test]
 fn snapshot_has_the_current_scene_and_the_last_stable_song() {
     let server = Server::start(30196);
     let unstable = |scene, is_fullscreen| GameSessionState {

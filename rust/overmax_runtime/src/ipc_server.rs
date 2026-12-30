@@ -227,6 +227,7 @@ impl Server {
             if wanted != port {
                 wanted = port;
                 listener = None;
+                self.clients.close_all();
                 self.announce(None);
             }
             if let (Some(port), None) = (wanted, &listener) {

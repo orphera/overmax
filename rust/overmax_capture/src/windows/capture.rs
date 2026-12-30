@@ -68,11 +68,12 @@ impl AdaptiveCaptureEngine {
         }
     }
 
+    /// `Ok(false)`면 DXGI가 아직 화면을 받지 못했다.
     fn capture_dxgi(
         &mut self,
         rect: WindowRect,
         out_frame: &mut CapturedFrame,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let dxgi = match self.dxgi.take() {
             Some(dxgi) => dxgi,
             None => {
@@ -131,11 +132,14 @@ impl CaptureEngine for AdaptiveCaptureEngine {
             .dxgi_failed_at
             .is_some_and(|at| at.elapsed() < DXGI_RETRY_INTERVAL);
         if !resting {
-            if self.capture_dxgi(rect, out_frame).is_ok() {
-                return Ok(());
+            match self.capture_dxgi(rect, out_frame) {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                Err(_) => {
+                    self.dxgi = None;
+                    self.dxgi_failed_at = Some(Instant::now());
+                }
             }
-            self.dxgi = None;
-            self.dxgi_failed_at = Some(Instant::now());
         }
         self.gdi.capture(rect, out_frame)
     }

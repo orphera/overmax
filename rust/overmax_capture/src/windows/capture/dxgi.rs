@@ -316,20 +316,20 @@ impl DxgiCaptureEngine {
     /// 아틀라스 모드에서 복사할 레이아웃을 정한다. `None`이면 아틀라스 모드를 켜도
     /// 전체 프레임으로 캡처한다.
     pub fn set_atlas_layout(&mut self, layout: Option<AtlasLayout>) {
-        let size = |l: &Option<AtlasLayout>| l.as_ref().map(|l| (l.width, l.height));
-        if size(&self.atlas_layout) != size(&layout) {
-            self.staging = None;
-        }
         self.atlas_layout = layout;
+        self.staging = None;
     }
 
     /// 화면을 받아 스테이징 텍스처로 옮기고, 스테이징 텍스처를 읽는다. 새 화면이 없으면
     /// 마지막에 옮긴 것을 다시 읽는다.
+    ///
+    /// `Ok(false)`면 아직 받은 화면이 하나도 없어 `out_frame`을 채우지 않은 것이다.
+    /// 엔진을 새로 만든 직후가 그렇다.
     pub fn capture(
         &mut self,
         rect: WindowRect,
         out_frame: &mut CapturedFrame,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         if !rect.is_valid() {
             return Err("Capture rect must have positive dimensions".to_string());
         }
@@ -358,9 +358,7 @@ impl DxgiCaptureEngine {
             }),
         };
 
-        // 초기 프레임 미획득 시 50ms 대기하여 안정적으로 첫 프레임을 획득하고, 이후에는 0ms(논블로킹) 폴링
-        let timeout_ms = if out_frame.bgra.is_empty() { 50 } else { 0 };
-        let read = match AcquiredFrame::next(&self.duplication, timeout_ms)? {
+        let read = match AcquiredFrame::next(&self.duplication)? {
             Some(frame) => {
                 let (write, read) = staging.next_slots();
                 let target = &staging.textures[write];
@@ -393,10 +391,10 @@ impl DxgiCaptureEngine {
                 staging.newest = Some(write);
                 read
             }
-            None if out_frame.bgra.is_empty() => {
-                return Err("DXGI initial frame timeout".to_string());
-            }
-            None => staging.newest.unwrap_or(0),
+            None => match staging.newest {
+                Some(newest) => newest,
+                None => return Ok(false),
+            },
         };
 
         let (x, y, width, height) = match atlas {
@@ -414,7 +412,8 @@ impl DxgiCaptureEngine {
             (x as usize, y as usize, width as usize, height as usize),
             self.is_hdr_format.then_some(self.active_sdr_white_level),
             out_frame,
-        )
+        )?;
+        Ok(true)
     }
 }
 
@@ -485,19 +484,21 @@ impl Drop for HeldFrame<'_> {
 }
 
 impl<'a> AcquiredFrame<'a> {
-    /// `None`은 그동안 화면이 바뀌지 않았다는 뜻이다.
-    fn next(
-        duplication: &'a IDXGIOutputDuplication,
-        timeout_ms: u32,
-    ) -> Result<Option<Self>, String> {
+    /// 기다리지 않는다. `None`은 지난번 뒤로 화면이 바뀌지 않았다는 뜻이다.
+    fn next(duplication: &'a IDXGIOutputDuplication) -> Result<Option<Self>, String> {
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut resource = None;
-        match unsafe { duplication.AcquireNextFrame(timeout_ms, &mut info, &mut resource) } {
+        match unsafe { duplication.AcquireNextFrame(0, &mut info, &mut resource) } {
             Ok(()) => {}
             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(None),
             Err(e) => return Err(format!("AcquireNextFrame failed: {e}")),
         }
         let held = HeldFrame(duplication);
+        // 화면이 아니라 마우스만 바뀐 것이다. 엔진을 만든 뒤 처음 받는 것도 이런데, 그때는
+        // 그림이 새까맣다.
+        if info.LastPresentTime == 0 {
+            return Ok(None);
+        }
         let texture = resource
             .ok_or("AcquireNextFrame gave no texture")?
             .cast()

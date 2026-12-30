@@ -68,21 +68,27 @@ impl AdaptiveCaptureEngine {
         }
     }
 
+    fn atlas(&self) -> Option<AtlasLayout> {
+        self.atlas_layout.clone().filter(|_| self.enable_gpu_atlas)
+    }
+
+    fn update_atlas(&mut self) {
+        let atlas = self.atlas();
+        if let Some(dxgi) = &mut self.dxgi {
+            dxgi.set_atlas(atlas);
+        }
+    }
+
     /// `Ok(false)`면 DXGI가 아직 화면을 받지 못했다.
     fn capture_dxgi(
         &mut self,
         rect: WindowRect,
         out_frame: &mut CapturedFrame,
     ) -> Result<bool, String> {
-        let dxgi = match self.dxgi.take() {
+        // 창이 다른 모니터로 옮겨 갔으면 그 모니터로 다시 만든다.
+        let dxgi = match self.dxgi.take().filter(|dxgi| dxgi.covers(rect)) {
             Some(dxgi) => dxgi,
-            None => {
-                let mut dxgi = DxgiCaptureEngine::new()?;
-                dxgi.set_enable_gpu_atlas(self.enable_gpu_atlas);
-                dxgi.set_atlas_layout(self.atlas_layout.clone());
-                dxgi.set_hdr_sdr_white_level(self.hdr_sdr_white_level);
-                dxgi
-            }
+            None => DxgiCaptureEngine::new(rect, self.atlas(), self.hdr_sdr_white_level)?,
         };
         self.dxgi.insert(dxgi).capture(rect, out_frame)
     }
@@ -100,16 +106,12 @@ impl CaptureEngine for AdaptiveCaptureEngine {
 
     fn set_enable_gpu_atlas(&mut self, enable: bool) {
         self.enable_gpu_atlas = enable;
-        if let Some(dxgi) = &mut self.dxgi {
-            dxgi.set_enable_gpu_atlas(enable);
-        }
+        self.update_atlas();
     }
 
     fn set_atlas_layout(&mut self, layout: Option<AtlasLayout>) {
-        if let Some(dxgi) = &mut self.dxgi {
-            dxgi.set_atlas_layout(layout.clone());
-        }
         self.atlas_layout = layout;
+        self.update_atlas();
     }
 
     fn set_hdr_sdr_white_level(&mut self, level: Option<f32>) {

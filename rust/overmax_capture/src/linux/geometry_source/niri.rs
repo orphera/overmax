@@ -63,12 +63,13 @@ impl StreamState {
         title: &str,
         outputs: &HashMap<String, Value>,
     ) -> Option<GameGeometry> {
-        let mut matching = self.windows.values().filter(|window| {
-            window.get("title").and_then(Value::as_str) == Some(title)
-                || window.get("app_id").and_then(Value::as_str) == Some(title)
-        });
+        let mut matching = self
+            .windows
+            .values()
+            .filter(|window| window.get("title").and_then(Value::as_str) == Some(title));
         let window = matching.next().filter(|_| matching.next().is_none());
-        let resolved = resolve_geometry(title, self, outputs);
+        let resolved =
+            window.and_then(|window| resolve_geometry(window, &self.workspaces, outputs));
         if let (Some(window), Some(geometry)) = (window, resolved) {
             self.last_geometry = Some(LastGeometry {
                 window: window.clone(),
@@ -240,22 +241,13 @@ fn parse_outputs(reply: &Value) -> Result<HashMap<String, Value>, String> {
 }
 
 fn resolve_geometry(
-    title: &str,
-    state: &StreamState,
+    window: &Value,
+    workspaces: &HashMap<u64, Value>,
     outputs: &HashMap<String, Value>,
 ) -> Option<GameGeometry> {
-    let mut matching_windows = state.windows.values().filter(|window| {
-        window.get("title").and_then(Value::as_str) == Some(title)
-            || window.get("app_id").and_then(Value::as_str) == Some(title)
-    });
-    let window = matching_windows.next()?;
-    if matching_windows.next().is_some() {
-        return None;
-    }
-
     let window_id = json_u64(window.get("id"))?;
     let workspace_id = json_u64(window.get("workspace_id"))?;
-    let workspace = state.workspaces.get(&workspace_id)?;
+    let workspace = workspaces.get(&workspace_id)?;
     if workspace.get("is_active").and_then(Value::as_bool) != Some(true)
         || json_u64(workspace.get("active_window_id")) != Some(window_id)
     {
@@ -345,7 +337,7 @@ fn round_i32(value: f64) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_outputs, resolve_geometry, GameGeometry, StreamState};
+    use super::{parse_outputs, GameGeometry, StreamState};
     use serde_json::Value;
     use std::collections::HashMap;
 
@@ -540,8 +532,8 @@ mod tests {
 
     #[test]
     fn resolves_active_window_from_output_and_workspace_logical_coordinates() {
-        let (state, outputs) = fixture();
-        let geometry = resolve_geometry("DJMAX RESPECT V", &state, &outputs).unwrap();
+        let (mut state, outputs) = fixture();
+        let geometry = resolve(&mut state, &outputs).unwrap();
         assert_eq!(geometry.output, "DP-1");
         assert_eq!(geometry.rect.left, -1578);
         assert_eq!(geometry.rect.top, 102);
@@ -553,18 +545,18 @@ mod tests {
     fn keeps_manual_placement_for_hidden_ambiguous_or_unmapped_windows() {
         let (mut state, outputs) = fixture();
         state.workspaces.get_mut(&7).unwrap()["is_active"] = Value::Bool(false);
-        assert!(resolve_geometry("DJMAX RESPECT V", &state, &outputs).is_none());
+        assert!(resolve(&mut state, &outputs).is_none());
 
         let (mut state, outputs) = fixture();
         state.windows.insert(
             43,
             serde_json::from_str(&WINDOW.replace("42", "43")).unwrap(),
         );
-        assert!(resolve_geometry("DJMAX RESPECT V", &state, &outputs).is_none());
+        assert!(resolve(&mut state, &outputs).is_none());
 
         let (mut state, outputs) = fixture();
         state.workspaces.get_mut(&7).unwrap()["active_window_id"] = Value::from(41);
-        assert!(resolve_geometry("DJMAX RESPECT V", &state, &outputs).is_none());
+        assert!(resolve(&mut state, &outputs).is_none());
     }
 
     #[test]
@@ -612,10 +604,7 @@ mod tests {
                 }
                 _ => unreachable!(),
             }
-            assert!(
-                resolve_geometry("DJMAX RESPECT V", &state, &outputs).is_none(),
-                "{case}"
-            );
+            assert!(resolve(&mut state, &outputs).is_none(), "{case}");
         }
     }
 

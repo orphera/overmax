@@ -106,7 +106,9 @@ fn collect_matches<'a>(
         inherited_output
     };
     // Floating windows are `floating_con` nodes under a workspace's `floating_nodes`.
-    if matches!(node_type, "con" | "floating_con") && matches_title(node, title) {
+    if matches!(node_type, "con" | "floating_con")
+        && node.get("name").and_then(Value::as_str) == Some(title)
+    {
         // Only windows carry `visible`; Sway already accounts for the workspace and output.
         let visible = node.get("visible").and_then(Value::as_bool) == Some(true);
         let geometry = output.filter(|_| visible).and_then(|output| {
@@ -135,16 +137,6 @@ fn collect_matches<'a>(
             }
         }
     }
-}
-
-fn matches_title(node: &Value, title: &str) -> bool {
-    node.get("name").and_then(Value::as_str) == Some(title)
-        || node.get("app_id").and_then(Value::as_str) == Some(title)
-        || node
-            .get("window_properties")
-            .and_then(|properties| properties.get("title"))
-            .and_then(Value::as_str)
-            == Some(title)
 }
 
 fn json_i32(value: &Value) -> Option<i32> {

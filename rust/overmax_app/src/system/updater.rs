@@ -3,6 +3,8 @@
 use overmax_data::AppUpdateSettings;
 use self_update::backends::github::{Update, UpdateBuilder};
 use self_update::version::bump_is_greater;
+use std::sync::mpsc;
+use std::time::Duration;
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -10,6 +12,9 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const BIN_PATH_IN_ARCHIVE: &str = "overmax.exe";
 #[cfg(not(windows))]
 const BIN_PATH_IN_ARCHIVE: &str = "overmax/overmax";
+
+/// 확인을 기다리는 동안 앱이 뜨지 않으므로, 넘으면 이번에는 건너뛴다.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 스토어로 설치한 앱은 스토어가 업데이트한다.
 pub fn is_self_update_supported() -> bool {
@@ -25,8 +30,8 @@ pub fn install_update(settings: &AppUpdateSettings) -> bool {
     if !settings.enabled {
         return false;
     }
-    let builder = updater(settings, APP_VERSION);
-    let latest = match newer_version(&builder, APP_VERSION) {
+    let check = newer_version_within(CHECK_TIMEOUT, updater(settings, APP_VERSION), APP_VERSION);
+    let latest = match check {
         Ok(Some(latest)) => latest,
         Ok(None) => {
             eprintln!("[AppUpdater] 최신 버전 유지 중: {APP_VERSION}");
@@ -43,7 +48,7 @@ pub fn install_update(settings: &AppUpdateSettings) -> bool {
     }
 
     eprintln!("[AppUpdater] 새 버전 감지: {APP_VERSION} -> {latest}. 업데이트 진행...");
-    match install(builder, &latest) {
+    match install(updater(settings, APP_VERSION), &latest) {
         Ok(installed) => {
             eprintln!("[AppUpdater] 업데이트 끝. 설치함: {installed}");
             installed
@@ -82,6 +87,22 @@ fn updater(settings: &AppUpdateSettings, current: &str) -> UpdateBuilder {
         .no_confirm(true)
         .show_download_progress(false);
     builder
+}
+
+/// 라이브러리는 기다리는 시간을 정할 수 없어 다른 스레드에서 묻는다.
+fn newer_version_within(
+    timeout: Duration,
+    builder: UpdateBuilder,
+    current: &'static str,
+) -> Result<Option<String>, String> {
+    let (answer_tx, answer_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let answer = newer_version(&builder, current).map_err(|error| error.to_string());
+        let _ = answer_tx.send(answer);
+    });
+    answer_rx
+        .recv_timeout(timeout)
+        .unwrap_or_else(|_| Err(format!("{timeout:?} 안에 답이 없습니다")))
 }
 
 /// 가장 최신 정식 릴리스가 `current`보다 새것이면 그 버전.
@@ -248,6 +269,17 @@ mod tests {
             let newer = newer_version(&builder, current).unwrap();
             assert_eq!(newer.as_deref(), expected, "{current}");
         }
+    }
+
+    #[test]
+    fn a_silent_server_does_not_hold_the_app() {
+        // 접속은 되지만 아무도 답하지 않는다.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let builder = builder(&base, "0.4.2", Path::new("unused"));
+        let started = std::time::Instant::now();
+        assert!(newer_version_within(Duration::from_millis(100), builder, "0.4.2").is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

@@ -244,6 +244,8 @@ pub struct NativeApp {
     pub(crate) sheet_meta: Arc<PatternSheetMeta>,
     pub(crate) startup_cache_manager: cache_update::StartupCacheManager,
     pub(crate) image_index_reload_tx: mpsc::Sender<()>,
+    /// 뒤에서 외부 추천을 새로 받았다. 추천을 다시 계산해야 한다.
+    pub(crate) provider_updated: Arc<AtomicBool>,
     pub(crate) recommendations: RecommendResult,
     pub(crate) pattern_tabs: Vec<crate::ui::overlay_recommend_ui::PatternTabInfo>,
     pub(crate) state_tracker: AppStateTracker,
@@ -460,6 +462,7 @@ impl NativeApp {
             sheet_meta,
             startup_cache_manager,
             image_index_reload_tx,
+            provider_updated: Arc::new(AtomicBool::new(false)),
             ipc_songs,
             recommendations: RecommendResult::empty(),
             pattern_tabs: Vec::new(),

@@ -74,7 +74,7 @@ pub fn calculate_uv_rect(
 }
 
 impl D3d11Normalizer {
-    pub fn new_with_format(
+    pub fn new(
         device: &ID3D11Device,
         format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT,
     ) -> Result<Self, String> {

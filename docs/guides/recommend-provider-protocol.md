@@ -89,7 +89,7 @@ GET {endpoint}?song_id={id}&mode={mode}&diff={diff}&v_id={v_id}
 |---|---|---|
 | `protocol` | string | **필수**. `"overmax-recommend/1"` 고정. |
 | `source` | string | Provider 식별용 문자열. |
-| `entries` | array | 추천 곡 엔트리 목록 (Overmax 화면에서는 상위 N개가 자라나 표시됨). |
+| `entries` | array | 추천 곡 엔트리 목록 (`score`가 높은 순서로 6개까지만 씁니다). |
 | `entries[].song_id` | number | **필수**. V-Archive 곡 ID. |
 | `entries[].mode` | string | **필수**. `"4B"`, `"5B"`, `"6B"`, `"8B"`. |
 | `entries[].diff` | string | **필수**. `"NM"`, `"HD"`, `"MX"`, `"SC"`. |

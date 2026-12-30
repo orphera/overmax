@@ -190,6 +190,7 @@ impl Recommender {
                 .partial_cmp(&a.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
+        entries.truncate(ctx.max_results);
         entries
     }
 }

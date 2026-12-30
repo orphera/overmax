@@ -101,6 +101,10 @@ fn external_recommendations_replace_the_local_list() {
         "새 답이 올 때까지 앞의 결과를 보여 준다"
     );
 
+    let mut one = ctx(1);
+    one.max_results = 1;
+    assert_eq!(names(provided.recommend(&one)), ["Song 102"]);
+
     let updated = provided.with_varchive_db(same_floor_songs(&[(1, "One"), (102, "New name")]));
     assert_eq!(names(updated.recommend(&ctx(1))), ["New name", "One"]);
 }

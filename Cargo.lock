@@ -2999,7 +2999,6 @@ name = "overmax-core"
 version = "0.4.3"
 dependencies = [
  "serde",
- "serde_json",
 ]
 
 [[package]]

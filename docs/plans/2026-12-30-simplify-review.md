@@ -102,7 +102,7 @@
 **1-7. 죽은 코드**
 
 - 부르는 곳이 없음: `apply_non_uniform_mask`(32줄), `hog_gray_64`, `Bgr::from_bgr_hex`, `Bgr::swap_rb_slice`, `ImageRegion::as_view`, `binarize_by_luminance`.
-- 테스트만 부름: `GameSessionState`의 `is_valid`, `should_store_rate`, `Display`(`game_state.rs:249`~`292`). 이것을 확인하는 `tests/game_state_fixture.rs`와 `test/fixtures/game_state_cases.json`은 없어진 Python 코드와 맞추려던 것이다. 저장할지는 `play_state`가 따로 정한다.
+- 테스트만 부름: `GameSessionState`의 `is_valid`, `should_store_rate`(`game_state.rs:249`~`255`). 이것을 확인하는 `tests/game_state_fixture.rs`와 `test/fixtures/game_state_cases.json`은 없어진 Python 코드와 맞추려던 것이다. 저장할지는 `play_state`가 따로 정한다.
 - 적용되지 않는 하한: `calculated.max(min + 5)`(`image/mod.rs:784`). 그 갈래에 들어오는 모든 (최대, 최소)에서 0번 적용된다.
 - 두 번 하는 검사: `region_mean_bgr`의 `count == 0`, `detect_rect_edges`의 `count == 0`. 바로 위에서 이미 걸렀다.
 - 같은 변환 두 벌: `RoiRect::from_raw`와 `From<RawRoiRect>`. `compute_pixel_checksum`은 `crop`의 경계 자르기를 다시 쓴다.

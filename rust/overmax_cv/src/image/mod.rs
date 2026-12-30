@@ -418,6 +418,8 @@ pub fn match_character(
     templates: &[CvTemplate],
 ) -> Option<(char, f32)> {
     let cell = char_bin.get(..char_w * char_h)?;
+    // 32px 칸에서는 몸통을 맞추지 않는다. 1080p 프리스타일 결과창의 rate 칸이 32px인데,
+    // 맞추면 큰 해상도의 오독은 줄지만 그 화면에서 8을 3으로 읽는 경우가 생긴다.
     let fit_body = char_h != 32;
     let glyph = Glyph::place(cell, char_w, char_h, 1, 0, fit_body)?;
     let total = glyph.pixels().len() as f32;
@@ -451,8 +453,7 @@ pub fn match_character_soft(
     }
 
     let ink = min + (contrast as f32 * 0.35).round() as u8;
-    let fit_body = char_h != 32;
-    let glyph = Glyph::place(cell, char_w, char_h, ink, min, fit_body)?;
+    let glyph = Glyph::place(cell, char_w, char_h, ink, min, true)?;
 
     // 칸의 가장 어두운 곳을 0, 가장 밝은 곳을 255로 편다.
     let scale = 255.0 / contrast as f32;

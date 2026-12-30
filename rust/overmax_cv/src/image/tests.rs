@@ -429,3 +429,30 @@ fn a_dot_stays_a_dot_on_a_large_screen() {
         );
     }
 }
+
+/// 칸이 32px이라고 글자가 템플릿 크기인 것은 아니다. 몸통이 작으면 똑같이 맞춰야 한다.
+#[test]
+fn soft_matching_fits_the_body_in_a_32px_cell_too() {
+    let mut mask = [0u8; 16 * 32];
+    for y in 4..28 {
+        for x in 4..12 {
+            mask[y * 16 + x] = 1;
+        }
+    }
+    let template = CvTemplate {
+        char_val: 'I',
+        width: 16,
+        height: 32,
+        mask: &mask,
+    };
+
+    let score = |cell_h: usize| {
+        let mut cell = vec![20u8; 12 * cell_h];
+        for y in 3..21 {
+            cell[y * 12 + 3..y * 12 + 9].fill(240);
+        }
+        match_character_soft(&cell, 12, cell_h, &[template]).map(|m| m.1)
+    };
+    assert_eq!(score(32), score(31));
+    assert_eq!(score(32), score(33));
+}

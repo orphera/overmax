@@ -167,9 +167,6 @@ pub enum IpcEvent {
         #[serde(flatten)]
         meta: SongMeta,
     },
-    ContextUpdated {
-        context: Option<Value>,
-    },
 }
 
 impl IpcEvent {
@@ -179,7 +176,6 @@ impl IpcEvent {
                 IpcEvent::SceneDetected { .. } => "scene_detected",
                 IpcEvent::SongDetected { .. } => "song_detected",
                 IpcEvent::PlayVerified { .. } => "play_verified",
-                IpcEvent::ContextUpdated { .. } => "context_updated",
             },
             payload: json!(self),
         }

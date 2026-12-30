@@ -10,8 +10,8 @@ Overmax의 실시간 게임 상태 및 추천 정보를 외부 애플리케이�
 * **기본 주소**: `http://127.0.0.1:30110` (기본 설정: `ipc.enabled = false`)
 * **포트 대역**: `30100` ~ `30199` (포트 충돌 시 fallback 자동 바인딩)
 * **보안 모델**:
-  * Localhost(`127.0.0.1`, `[::1]`) 전용 바인딩
-  * `Host` 헤더 검증을 통한 Web Browser 발 DNS Rebinding 공격 원천 차단
+  * 이 PC에서만 접속할 수 있는 `127.0.0.1`에 바인딩
+  * `Host` 헤더의 이름(`127.0.0.1`, `localhost`, `[::1]`) 검증을 통한 Web Browser 발 DNS Rebinding 공격 원천 차단
 * **레퍼런스 예제 코드**: [`examples/ipc_client_demo.py`](../../examples/ipc_client_demo.py)
 
 ---
@@ -29,7 +29,9 @@ Overmax 실행 시 포트 대역(30100~30199) 중 사용 가능한 포트에 자
     "port": 30110
   }
   ```
-  *(IPC가 비활성화된 경우 `"host": null, "port": null` 로 기록됩니다)*
+  *(IPC가 꺼져 있거나 앱을 끝낸 뒤에는 `"host": null, "port": null` 입니다. 앱이 강제로 끝나면 마지막 포트가 남을 수 있습니다)*
+
+IPC를 끄거나 포트를 바꾸면 열려 있던 `/events` 연결은 끊깁니다. 이 파일을 다시 읽고 접속하면 됩니다.
 
 ---
 
@@ -57,7 +59,6 @@ Overmax 실행 시 포트 대역(30100~30199) 중 사용 가능한 포트에 자
 | **`scene_detected`** | 감지 씬 변경 시 | `scene: "Freestyle" \| "Gameplay" \| "Paused" \| "Unknown" \| "ResultFreestyle" \| ...` |
 | **`song_detected`** | 선곡 화면에서 곡/난이도 인식 시 | `song_id`, `mode`, `diff`, `rate`, `is_max_combo`, `title`, `floor_name` |
 | **`play_verified`** | 결과 화면에서 실제 완주 판정 확정 시 | `song_id`, `mode`, `diff`, `rate`, `is_max_combo`, `is_pb`, `title`, `floor_name` |
-| **`context_updated`** | 실시간 플레이 컨텍스트 갱신 시 | `context: { ... }` |
 
 > 💡 **Keep-Alive Heartbeat**: 15초 동안 이벤트가 없으면 소켓 연결 유지를 위해 `: ping\n\n` 주석 프레임이 자동 전송됩니다.
 

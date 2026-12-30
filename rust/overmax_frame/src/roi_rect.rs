@@ -18,15 +18,6 @@ pub struct RoiRect {
 }
 
 impl RoiRect {
-    pub const fn from_raw(rect: RawRoiRect) -> Self {
-        Self {
-            x1: rect.x,
-            y1: rect.y,
-            x2: rect.x + rect.width,
-            y2: rect.y + rect.height,
-        }
-    }
-
     #[inline]
     pub const fn width(&self) -> i32 {
         self.x2 - self.x1

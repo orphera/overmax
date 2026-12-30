@@ -9,16 +9,6 @@ pub struct ImageRegion {
 }
 
 impl ImageRegion {
-    pub fn as_view(&self) -> ImageView<'_> {
-        ImageView {
-            data: &self.bgra,
-            width: self.width as usize,
-            height: self.height as usize,
-            stride: (self.width * 4) as usize,
-            offset: 0,
-        }
-    }
-
     pub fn compute_hashes(
         &self,
         channels: usize,
@@ -109,17 +99,12 @@ impl<'a> ImageView<'a> {
             return overmax_cv::Bgr::new(0, 0, 0);
         }
         let mut acc = overmax_cv::Bgr::<u64>::default();
-        let mut count = 0u64;
         for y in 0..self.height {
-            let row = self.row(y);
-            for pixel in row.chunks_exact(4) {
+            for pixel in self.row(y).chunks_exact(4) {
                 acc += overmax_cv::Bgr::from_bgra_slice(pixel).to_u64();
-                count += 1;
             }
         }
-        if count == 0 {
-            return overmax_cv::Bgr::new(0, 0, 0);
-        }
+        let count = (self.width * self.height) as u64;
         overmax_cv::Bgr::new(
             (acc.b / count) as u8,
             (acc.g / count) as u8,
@@ -170,29 +155,18 @@ pub fn thumbnail_changed(current: &[u8], previous: Option<&[u8]>, threshold: f32
 }
 
 pub fn compute_pixel_checksum(frame: &CapturedFrame, roi: RoiRect) -> Option<u64> {
-    let x1 = roi.x1.clamp(0, frame.width);
-    let y1 = roi.y1.clamp(0, frame.height);
-    let x2 = roi.x2.clamp(0, frame.width);
-    let y2 = roi.y2.clamp(0, frame.height);
-    if x2 <= x1 || y2 <= y1 {
-        return None;
-    }
-
+    const STEP: usize = 2; // 2픽셀 간격으로 샘플링
+    let view = crop_roi(frame, roi)?;
     let mut sum = 0u64;
-    let step = 2; // 2픽셀 간격으로 샘플링
-    for y in (y1..y2).step_by(step) {
-        for x in (x1..x2).step_by(step) {
-            let idx = ((y * frame.width + x) * 4) as usize;
-            if idx + 2 < frame.bgra.len() {
-                sum += overmax_cv::Bgr::from_bgra_slice(&frame.bgra[idx..])
-                    .to_u64()
-                    .sum_channels();
-            }
+    for y in (0..view.height).step_by(STEP) {
+        for pixel in view.row(y).chunks_exact(4).step_by(STEP) {
+            sum += overmax_cv::Bgr::from_bgra_slice(pixel)
+                .to_u64()
+                .sum_channels();
         }
     }
     Some(sum)
 }
-
 pub fn mean_abs_diff(current: &[u8], previous: &[u8]) -> f32 {
     let sum = current
         .iter()

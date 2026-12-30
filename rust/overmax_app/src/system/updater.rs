@@ -43,7 +43,7 @@ pub fn install_update(settings: &AppUpdateSettings) -> bool {
     }
 
     eprintln!("[AppUpdater] 새 버전 감지: {APP_VERSION} -> {latest}. 업데이트 진행...");
-    match install(&builder) {
+    match install(builder, &latest) {
         Ok(installed) => {
             eprintln!("[AppUpdater] 업데이트 끝. 설치함: {installed}");
             installed
@@ -93,7 +93,9 @@ fn newer_version(
     Ok(bump_is_greater(current, &latest)?.then_some(latest))
 }
 
-fn install(builder: &UpdateBuilder) -> self_update::errors::Result<bool> {
+/// 버전을 정해 주지 않으면 라이브러리가 목록에서 다른 버전을 고를 수 있다.
+fn install(mut builder: UpdateBuilder, version: &str) -> self_update::errors::Result<bool> {
+    builder.target_version_tag(&format!("v{version}"));
     Ok(builder.build()?.update()?.updated())
 }
 
@@ -260,8 +262,15 @@ mod tests {
         fs::write(installed.join("settings.user.json"), b"user-settings").unwrap();
         fs::write(installed.join("cache/record.db"), b"user-records").unwrap();
 
-        let base = serve(&["1.0.1"], "1.0.1", move |_| packed.clone());
-        assert!(install(&builder(&base, "1.0.0", &bin)).unwrap());
+        // 물어본 것은 0.5.0이다. 가까운 0.4.3도, 더 새것인 미리보기도 설치하면 안 된다.
+        let versions = &["0.6.0-preview1", "0.5.0", "0.4.3"];
+        let base = serve(versions, "0.5.0", move |version| {
+            assert_eq!(version, "0.5.0");
+            packed.clone()
+        });
+        let builder = builder(&base, "0.4.2", &bin);
+        let latest = newer_version(&builder, "0.4.2").unwrap().unwrap();
+        assert!(install(builder, &latest).unwrap());
 
         assert_eq!(fs::read(&bin).unwrap(), expected);
         #[cfg(not(windows))]

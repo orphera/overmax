@@ -2,11 +2,6 @@
 
 use crate::Settings;
 
-pub fn first_steam_from_settings(settings: &Settings) -> String {
-    let varchive = &settings.varchive;
-    varchive.user_map.keys().next().cloned().unwrap_or_default()
-}
-
 pub fn account_path_for_steam(settings: &Settings, steam: &str) -> String {
     settings
         .varchive

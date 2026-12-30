@@ -20,7 +20,6 @@ use crate::ui::platform;
 use crate::ui::ui_command::UiCommand;
 use crate::ui::upload_history_ui;
 use eframe::egui;
-use overmax_data::config::varchive_account::first_steam_from_settings;
 use overmax_detect::DetectionOutput;
 use overmax_engine::detection_worker;
 
@@ -336,13 +335,7 @@ impl NativeApp {
             &varchive_db,
         ));
 
-        let steam0 = {
-            let mut sid = first_steam_from_settings(&app_settings);
-            if sid.is_empty() {
-                sid = recent_steam.unwrap_or_default();
-            }
-            sid
-        };
+        let steam0 = recent_steam.unwrap_or_default();
 
         let exit_requested = Arc::new(AtomicBool::new(false));
         let settings_open = Arc::new(AtomicBool::new(false));

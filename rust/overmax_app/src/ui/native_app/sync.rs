@@ -196,9 +196,7 @@ impl NativeApp {
     }
 
     fn spawn_upload(&self, candidate: SyncCandidate, is_quick_upload: bool, ctx: egui::Context) {
-        let Some(key) = candidate.key() else {
-            return;
-        };
+        let key = candidate.key();
         let settings = self.settings.get_merged();
         let steam = self.current_steam_id();
         let account_path = account_path_for_steam(&settings, &steam);

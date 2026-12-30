@@ -9,7 +9,6 @@ pub struct SyncCandidate {
     pub song_id: i32,
     pub song_name: String,
     pub composer: String,
-    pub dlc: String,
     pub button_mode: overmax_core::Mode,
     pub difficulty: overmax_core::Difficulty,
     pub pattern_level: Option<u32>,
@@ -27,10 +26,7 @@ pub const LEVEL_LABELS: [&str; 30] = [
     "SC15",
 ];
 
-pub fn pattern_level_index(
-    difficulty: overmax_core::Difficulty,
-    level: Option<u32>,
-) -> Option<usize> {
+fn pattern_level_index(difficulty: overmax_core::Difficulty, level: Option<u32>) -> Option<usize> {
     let lvl = level?;
     if lvl == 0 || lvl > 15 {
         return None;
@@ -88,20 +84,12 @@ pub fn matches_filter(
 }
 
 impl SyncCandidate {
-    pub fn key(&self) -> Option<RecordKey> {
-        Some((self.song_id, self.button_mode, self.difficulty))
-    }
-
-    pub fn key_ref(&self) -> (i32, &str, &str) {
-        (
-            self.song_id,
-            self.button_mode.as_str(),
-            self.difficulty.as_str(),
-        )
+    pub fn key(&self) -> RecordKey {
+        (self.song_id, self.button_mode, self.difficulty)
     }
 
     pub fn matches_key(&self, key: &RecordKey) -> bool {
-        self.song_id == key.0 && self.button_mode == key.1 && self.difficulty == key.2
+        self.key() == *key
     }
 }
 
@@ -132,23 +120,20 @@ pub fn build_candidates(
     let mut candidates = Vec::with_capacity(raw_rows.len());
 
     for row in raw_rows {
-        let (song_name, composer, dlc, pattern_level) = match varchive_db.search_by_id(row.song_id)
-        {
+        let (song_name, composer, pattern_level) = match varchive_db.search_by_id(row.song_id) {
             Some(s) => (
                 s.name.to_string(),
                 s.composer.to_string(),
-                s.dlc_code.to_string(),
                 s.get_pattern(row.button_mode, row.difficulty)
                     .and_then(|p| p.level),
             ),
-            None => (row.song_id.to_string(), String::new(), String::new(), None),
+            None => (row.song_id.to_string(), String::new(), None),
         };
 
         candidates.push(SyncCandidate {
             song_id: row.song_id,
             song_name,
             composer,
-            dlc,
             button_mode: row.button_mode,
             difficulty: row.difficulty,
             pattern_level,
@@ -246,7 +231,6 @@ mod tests {
             song_id: 1,
             song_name: "Test 1".to_string(),
             composer: "Comp".to_string(),
-            dlc: "R".to_string(),
             button_mode: overmax_core::Mode::B4,
             difficulty: overmax_core::Difficulty::SC,
             pattern_level: Some(5), // SC5 -> level index 19
@@ -262,7 +246,6 @@ mod tests {
             song_id: 2,
             song_name: "Test 2".to_string(),
             composer: "Comp".to_string(),
-            dlc: "R".to_string(),
             button_mode: overmax_core::Mode::B8,
             difficulty: overmax_core::Difficulty::MX,
             pattern_level: Some(14), // MX 14 -> level index 13

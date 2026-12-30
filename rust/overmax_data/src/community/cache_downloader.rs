@@ -454,9 +454,7 @@ mod tests {
         patterns[Mode::B5 as usize][Difficulty::SC as usize] =
             Some(crate::community::client::PatternInfo {
                 level: Some(12),
-                floor: None,
                 floor_name: None,
-                rating: None,
             });
 
         db.songs.push(crate::community::client::Song {

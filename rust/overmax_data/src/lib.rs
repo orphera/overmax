@@ -8,9 +8,7 @@ pub mod store;
 pub use community::cache_downloader::{CacheUpdateResult, PolledUpdates, StartupCacheManager};
 pub use community::client::VArchiveDB;
 pub use community::sheet_meta::{PatternSheetMeta, PatternSheetMetaItem};
-pub use community::sync::{
-    build_candidates, matches_filter, pattern_level_index, SyncCandidate, LEVEL_LABELS,
-};
+pub use community::sync::{build_candidates, matches_filter, SyncCandidate, LEVEL_LABELS};
 pub use community::varchive_api::{
     fetch_records_blocking, fetch_single_song_records_blocking, parse_account_file,
     upload_score_blocking, AccountInfo, UploadResult,

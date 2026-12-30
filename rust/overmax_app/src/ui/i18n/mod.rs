@@ -1416,6 +1416,13 @@ macro_rules! t {
             Ja => "Overmaxはすでに実行中です。既存のインスタンスを終了してから再実行してください。"
         )
     };
+    ("sys-cannot-start", error = $err:expr) => {
+        $crate::t_select!(
+            Ko => format!("Overmax를 시작할 수 없습니다.\n\n사유: {}", $err),
+            En => format!("Overmax cannot start.\n\nReason: {}", $err),
+            Ja => format!("Overmaxを起動できません。\n\n理由: {}", $err)
+        )
+    };
     ("sys-reason") => {
         $crate::t_select!(
             Ko => "사유",

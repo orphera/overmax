@@ -41,7 +41,7 @@ pub fn run_native_app() -> eframe::Result<()> {
         eprintln!("[AppPaths] 디렉터리 생성 및 시딩 실패: {e}");
     }
 
-    let Some(_single) = SingleInstanceGuard::try_acquire() else {
+    let Some(_single) = SingleInstanceGuard::acquire_or_explain() else {
         std::process::exit(0);
     };
     if let Err(e) = crate::system::log_file::redirect_std_streams(paths.data_dir()) {

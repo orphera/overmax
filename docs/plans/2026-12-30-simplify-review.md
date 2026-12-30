@@ -1,6 +1,6 @@
 # 단순화 코드 리뷰 (2026-12-30)
 
-상태: **진행 중**. 모듈 1과 2를 고쳤다. 모듈 3은 읽기만 했고, 무엇을 고칠지 정하지 않았다.
+상태: **진행 중**. 모듈 1, 2, 3을 고쳤다. 모듈 3은 CI에서 Linux 테스트를 통과한 뒤에 합친다.
 
 코드를 모듈별로 하나씩 읽고, 특수 처리를 줄일 곳을 찾는다. 한 번에 한 모듈만 본다: 리뷰 → 고칠 것 결정 → 고침 → 다음 모듈.
 
@@ -28,7 +28,7 @@
 | --- | --- | --- | ---: | --- |
 | 1 | 바탕 | `overmax_cv`, `overmax_frame`, `overmax_core` | 2,973 | **고침** (3절) |
 | 2 | 캡처 공용·Windows | `overmax_capture`의 `windows/`와 공용 파일 | 2,524 | **고침** (4절) |
-| 3 | 캡처 Linux | `overmax_capture`의 `linux/` | 5,807 | 리뷰함 (5절) |
+| 3 | 캡처 Linux | `overmax_capture`의 `linux/` | 5,807 | **고침** (5절), CI 전 |
 | 4 | 판독기 | `overmax_detect`의 `templates/`, `play_state/`, `hysteresis` | 3,627 | |
 | 5 | 감지 파이프라인 | `overmax_detect`의 나머지 (아틀라스, 씬, ROI, 텔레메트리) | 5,127 | |
 | 6 | 데이터: 설정과 저장 | `overmax_data`의 `config/`, `store/` | 4,820 | |
@@ -303,7 +303,7 @@
 
 공개 API가 바뀌었다. `CaptureEngine`은 `Send + Sync`가 아니므로 쓰는 스레드에서 만들어야 한다. Windows의 `AdaptiveCaptureEngine` 설정 함수는 트레이트를 불러와야 보인다. `tone_map_2stage_rational`은 `tone_map`이 되었고, 64KB 표를 쓰던 함수는 없어졌다.
 
-**확인하지 못한 것**: 실제 HDR 모니터, 10비트 SDR 모니터, 모니터 여러 대, 그래픽 카드 두 개, Linux에서의 테스트 실행. Linux 코드는 고치지 않았고 함께 쓰는 트레이트만 바뀌었다. `overmax_capture`는 Linux용 타입 검사를 통과했다(portal 기능 제외). `overmax_engine`과 앱은 이 PC에 Linux용 OpenSSL이 없어 검사하지 못했다.
+**확인하지 못한 것**: 실제 HDR 모니터, 10비트 SDR 모니터, 모니터 여러 대, 그래픽 카드 두 개, Linux에서의 테스트 실행. Linux 코드는 고치지 않았고 함께 쓰는 트레이트만 바뀌었다. `overmax_capture`는 Linux용 타입 검사를 통과했다(portal 기능 제외). `overmax_engine`과 앱은 이때는 검사하지 못했고, 모듈 3에서 C 컴파일러를 흉내 내는 방법으로 검사해 통과했다.
 
 ### 고치는 순서
 
@@ -321,7 +321,7 @@
 
 ## 5. 모듈 3: 캡처 Linux
 
-**읽기만 했고 코드는 고치지 않았다.** 줄 번호는 커밋 `ab0e729` 기준이고, 경로는 `rust/overmax_capture/src/linux/`에서 시작한다.
+아래는 고치기 전의 리뷰이고, 결과는 "고친 결과"에 있다. 줄 번호는 커밋 `ab0e729` 기준이고, 경로는 `rust/overmax_capture/src/linux/`에서 시작한다.
 
 이 PC는 Windows라 Linux 코드를 실행할 수 없다. "확인"이라고 적은 것은 해당 함수를 그대로 떼어 Windows에서 돌렸거나, 컴포지터의 공개 소스·문서와 비교한 것이다. 나머지는 코드만 읽고 적었다.
 
@@ -420,17 +420,46 @@
 - **portal의 `active`, `accepting`, `demand`**: 비슷해 보이지만 각각 "요청한 상태", "받는 쪽이 확인한 상태", "한 장 요청"이다. 합치면 멈추기 전의 화면이 새 화면으로 들어온다.
 - **만든 직후 한 번 미리 캡처한다**(`warmup`): 첫 화면이 늦어지는 것을 막으려는 것으로 보인다. 효과를 이 PC에서 잴 수 없어 건드리지 않는다.
 
+- **`new()`가 실패하지 않으면서 `Result`를 돌려준다**: Windows와 같은 모양이어야 워커가 한 벌로 쓴다. 모듈 9에서 트레이트와 함께 본다.
+- **portal의 멈춤 신호를 두 번 기다린다**: 연결하기 전과 후다. 연결한 뒤에는 멈출 때 연결을 닫아야 해서 하나로 합치지 않았다. 신호를 보는 함수는 하나다.
+
 ### 다른 모듈로 넘기는 것
 
 - `CaptureEngine` 트레이트의 OS별 함수: 쓰는 쪽이 워커뿐이라 모듈 9에서 워커와 함께 정한다.
 - 창 위치 소스의 오류는 `eprintln!`으로만 남는다. 앱 로그로 보내는 길은 앱 플랫폼(모듈 12)에서 정한다.
 
-### 확인하지 못한 것
+### 고친 결과
 
-- 실제 Sway, Hyprland, niri, X 서버, PipeWire에서의 동작
-- `portal` 코드의 타입 검사: PipeWire 개발 파일이 있어야 한다. CI에서는 검사한다.
+커밋 16개로 나눠 고쳤다. `linux/`는 5,807줄에서 5,155줄이 되었다(테스트 포함). "정할 것" 둘은 권장대로 정했다.
 
-### 고치는 순서 (제안)
+창 위치 소스는 소켓만 TCP로 바꿔 Windows에서 그대로 돌렸다. 가짜 컴포지터 셋을 띄워 위치가 나올 때까지의 시간을 쟀다.
+
+| 바뀐 것 | 결과 |
+| --- | --- |
+| Sway의 위치 (3-1) | 전에는 한 번도 나오지 않았다 → 5ms에 나온다 |
+| Sway에서 이벤트 없이 옮긴 창 (3-2) | 전에는 따라가지 못했다 → 1.0초에 따라간다 |
+| Hyprland의 깨진 제목 (3-3) | 연결이 유지되고 6ms에 새 위치가 나온다 |
+| Hyprland의 제목 변경 한 번 (3-4) | 요청 4번 → 2번 |
+| niri | 이벤트가 있으면 6ms, 출력만 움직이면 1.0초. 전과 같은 규칙이다 |
+| 포커스 판단 (3-8) | 입력 18가지에서 예전 코드와 모두 같다 |
+| 캡처 한 번 (3-7) | 서버를 기다리는 왕복이 3번 → 2번. 시간은 재지 못했다 |
+
+리뷰와 달라진 것:
+
+- 게임 창은 **제목 하나로만** 찾는다. niri의 `app_id`와 Sway의 `window_properties.title`은 보지 않는다. 창 추적과 오버레이가 제목만 받으므로, 다른 것으로 찾은 위치는 쓰인 적이 없다.
+- 캡처 엔진은 다시 시도해도 소용없는 실패가 나면 X 연결을 닫는다. 서버가 잡아 둔 것도 함께 풀리므로 `Drop`이 필요 없다.
+- 정리(3-7)를 상태(3-6)보다 먼저 했다. 정리가 한 벌이 되면 상태도 단순해진다.
+
+공개 API에서 `GameGeometrySource`, `NoGeometrySource`, `select_geometry_source`, `GeometryChangedCallback`, `FocusObservation`, `FocusSource`, `copy_mapped_frame`이 없어졌다.
+
+### 확인한 것과 확인하지 못한 것
+
+- Linux용 타입 검사와 clippy: `overmax_capture`, `overmax_engine`, 앱이 통과했다(portal 기능 제외).
+- `portal`은 PipeWire만 가짜로 바꿔 타입 검사와 테스트를 했다. **수신부(`receiver.rs`)와 `pixels.rs`, 예제(`portal_capture_probe.rs`)는 컴파일하지 못했다.** CI에서 확인한다.
+- 캡처 엔진은 X 서버가 필요 없는 테스트만 돌렸다. 실제 캡처(`xcomposite_shm_lifecycle`)와 창 추적(`x11_ewmh_snapshot_lifecycle`)은 CI에서 확인한다.
+- 실제 Sway, Hyprland, niri, PipeWire에서의 동작은 확인하지 못했다.
+
+### 고치는 순서
 
 단계마다 커밋 하나.
 

@@ -283,6 +283,7 @@ Overmax 활성 작업 목록 및 마일스톤 로드맵입니다.
   - [x] 모듈 1: `overmax_cv`, `overmax_frame`, `overmax_core`
   - [x] 모듈 2: `overmax_capture`의 Windows와 공용 코드
   - [ ] 모듈 2에서 남은 확인: 실제 HDR, 10비트 SDR 모니터, 모니터 여러 대, 그래픽 카드 두 개, Linux 테스트 실행(CI)
-  - [ ] 모듈 3: `overmax_capture`의 Linux 코드 (리뷰함, 고칠 것을 정하는 중)
+  - [x] 모듈 3: `overmax_capture`의 Linux 코드
+  - [ ] 모듈 3에서 남은 확인: CI의 X11 캡처·창 추적 테스트와 portal 빌드(합치기 전에), 실제 Sway·Hyprland·niri
   - [ ] 모듈 4~14
   - [ ] 모듈 4에서 정할 것: score와 rate가 다를 때의 우선순위, rate 매처의 32px 예외, 자리를 구별하지 못하는 체크섬

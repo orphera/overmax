@@ -531,7 +531,7 @@ impl CaptureEngine for DxgiCaptureEngine {
                                     self.atlas_layout.as_ref().ok_or("Atlas layout missing")?,
                                 );
                             } else {
-                                // Normalizer path: GPU bilinear blit to 1920x1080 render target
+                                // Normalizer path: GPU blit (nearest pixel) to 1920x1080 render target
                                 let normalizer = self.normalizer.as_mut().unwrap();
                                 let norm_tex = match normalizer.normalize(
                                     &self.context,

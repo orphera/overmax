@@ -5,9 +5,9 @@
 //! 인젝션 없이 OS 캡처 API만 쓰며, 게임 플레이 중 성능 영향을 최소화하는 것을 우선한다.
 //!
 //! # 플랫폼별 구현
-//! - Windows: `AdaptiveCaptureEngine` — DXGI Desktop Duplication / Windows Graphics Capture /
-//!   GDI 중 사용 가능한 것을 고르고 실패 시 전환. HDR(scRGB) 화면은 SDR BGRA로 복원
-//!   (`hdr_pipeline`). 창 추적은 `WindowTracker`, `find_hwnd_by_title`.
+//! - Windows: `AdaptiveCaptureEngine` — DXGI Desktop Duplication과 GDI 중 사용 가능한 것을
+//!   고르고 실패 시 전환. HDR(scRGB) 화면은 SDR BGRA로 복원(`hdr_pipeline`)하며, 이때는 프로세스가
+//!   모니터별 DPI 인식 v2여야 한다. 창 추적은 `WindowTracker`, `find_hwnd_by_title`.
 //! - Linux: `AdaptiveCaptureEngine` — XWayland 창을 XComposite + MIT-SHM으로 캡처.
 //!   `portal-capture` feature로 XDG Desktop Portal(PipeWire) 캡처, `GameGeometrySource`로
 //!   Wayland 컴포지터(Hyprland/niri/sway) 기준 창 위치를 얻는다.

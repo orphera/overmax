@@ -180,7 +180,9 @@ impl D3d11Normalizer {
         }
     }
 
-    /// Normalizes any resolution/aspect game window to 1920x1080 Bilinear intermediate texture.
+    /// Normalizes any resolution/aspect game window to a 1920x1080 intermediate texture.
+    ///
+    /// Point sampling is deliberate: bilinear filtering made the readers take 8 for 3.
     pub fn normalize(
         &mut self,
         context: &ID3D11DeviceContext,

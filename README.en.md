@@ -21,7 +21,7 @@ It displays the **unofficial V-Archive difficulty** and an **intelligent persona
 - **Intelligent multi-dimensional recommendation engine**: analyzes player skill profiles (TrueSkill SC/Pad 2-track) based on Top 50 records to suggest optimal practice/challenge songs with reason badges (`BEST`, `RETRY`, `REST`, `PUSH`, etc.)
 - **Real-time Rate / Max Combo capture**: purely Rust-native template matching detects score and rate without error (with quick V-Archive upload notification on new records)
 - **Ultra-low-latency 0.62ms GPU ROI Atlas screen capture**: 512×512 atlas packaging and double-buffered staging textures deliver sub-millisecond responsiveness without in-game stuttering
-- **Zero-config Windows HDR (scRGB) auto-detection**: detects monitor color space and SDR white level automatically, restoring color fidelity via a 64KB high-speed inverse LUT (DXGI capture)
+- **Zero-config Windows HDR (scRGB) auto-detection**: detects monitor color space and SDR white level automatically, restoring the colors of an SDR screen (DXGI capture)
 - **Real-time local IPC streaming and remote control**: broadcast real-time game events (SSE `GET /events`) and accept JSON-RPC 2.0 remote calls for OBS broadcast widgets and third-party tools
 - **Lite Mode**: compact layout (approx. 60px tall) minimizing screen obstruction with jitter-free automatic corner snapping
 - **Global multilingual support**: native UI in Korean, English, and Japanese with automatic OS display language detection

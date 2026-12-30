@@ -21,7 +21,7 @@ DJMAX RESPECT V 선곡 화면에서 V-Archive 기반 비공식 난이도 정보�
 - **지능형 다차원 추천 엔진**: 플레이어의 Top 50 실력 모델(TrueSkill SC/Pad 2-Track)을 분석하여 최적의 연습/도전 곡을 사유 뱃지(`BEST`, `RETRY`, `REST`, `PUSH` 등)와 함께 맞춤 추천
 - **실시간 Rate / Max Combo 수집**: 순수 Rust 템플릿 매칭으로 점수와 레이트를 오차 없이 실시간 인식 및 로컬 저장 (실시간 신기록 감지 시 V-Archive 간편 업로드 지원)
 - **초저지연 0.62ms GPU ROI Atlas 화면 캡처**: 512×512 아틀라스와 더블 버퍼링으로 인게임 끊김(Stuttering) 없는 서브밀리초 반응 속도 제공
-- **Windows HDR(scRGB) 무설정 자동 감지**: 모니터 색역 및 SDR 백색 레벨을 자동 감지하여 64KB 고속 역변환 LUT를 통한 왜곡 없는 색상 복원 (DXGI 캡처)
+- **Windows HDR(scRGB) 무설정 자동 감지**: 모니터 색역 및 SDR 백색 레벨을 자동 감지하여 SDR 화면과 같은 색으로 복원 (DXGI 캡처)
 - **실시간 로컬 IPC 스트리밍 및 원격 제어**: OBS 방송 위젯이나 서드파티 도구에서 실시간 게임 상태 수신(SSE `GET /events`) 및 JSON-RPC 2.0 원격 호출 연동 지원
 - **라이트 모드 (Lite Mode)**: 화면 가림을 최소화하는 콤팩트 레이아웃(세로 높이 약 60px) 및 흔들림 없는 모서리 자동 스냅 제공
 - **글로벌 다국어 지원**: 한국어, English, 日本語 3개 국어 UI 및 OS 표시 언어 자동 감지

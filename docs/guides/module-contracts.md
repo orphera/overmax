@@ -177,7 +177,7 @@ overmax-groundtruth = { git = "https://github.com/orphera/overmax", package = "o
 |:---|:---|:---|:---|:---|
 | `overmax_cv` | 이미지 해시(aHash/dHash/pHash), HOG, 그리드 히스토그램, 이진화, 비트마스크 문자 템플릿 매칭 | 전체 (순수 Rust, 외부 의존 없음) | 없음 | ✅ 그대로 사용 가능 |
 | `overmax-frame` | BGRA 프레임 버퍼, ROI 사각형·크롭 뷰, 썸네일 변화 감지, 픽셀 체크섬, 창 기하 타입 | 전체 | 없음 (DJMAX 슬롯 표는 `overmax-detect`에 있음) | ✅ 그대로 사용 가능 |
-| `overmax-capture` | 게임 창 추적 + 저부하 화면 캡처 (Windows: DXGI/WGC/GDI 적응형, HDR→SDR 복원 / Linux: XComposite·MIT-SHM, XDG Portal) | Windows, Linux | 없음 (GPU 아틀라스 모드는 호출자가 `set_atlas_layout`으로 넘긴 범용 `AtlasLayout`대로 복사) | ✅ 그대로 사용 가능 |
+| `overmax-capture` | 게임 창 추적 + 저부하 화면 캡처 (Windows: DXGI/GDI 적응형, HDR→SDR 복원. HDR은 프로세스가 모니터별 DPI 인식 v2일 때만 / Linux: XComposite·MIT-SHM, XDG Portal) | Windows, Linux | 없음 (GPU 아틀라스 모드는 호출자가 `set_atlas_layout`으로 넘긴 범용 `AtlasLayout`대로 복사) | ✅ 그대로 사용 가능 |
 | `overmax-groundtruth` | 판독 도구 검증용 정답 라벨: JSONL 형식(이미지는 SHA-256으로 연결), `value`/`zero`/`absent`/`illegible` 판독 상태, 비교 규칙. 예제 `measure_luma`는 회색조 방식별 글자 분리를 측정 | 전체 | 없음 (프레임 라벨의 씬·모드·난이도는 문자열) | ✅ 그대로 사용 가능 |
 | `overmax-core` | 게임 상태·기록 도메인 타입 | 전체 | 전부 | ❌ 앱 전용 (`publish = false`) |
 | `overmax-detect` | DJMAX 화면 판독 파이프라인 | 전체 | 전부 | ❌ 앱 전용 |

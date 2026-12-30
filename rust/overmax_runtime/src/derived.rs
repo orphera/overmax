@@ -4,7 +4,7 @@
 //! 다시 계산되므로 허브 관찰자가 아닌 호출자가 필요할 때 부른다.
 
 use overmax_core::GameSessionState;
-use overmax_data::service::recommend_provider_fetch;
+use overmax_data::gateway::recommend_provider;
 use overmax_data::{
     ProviderCacheReader, RecommendContext, RecommendResult, RecommendStrategy, Recommender,
     Settings,
@@ -52,7 +52,7 @@ pub fn recommend_for_state(
                     .join("recommend_provider")
                     .join(provider_name);
 
-                let manifest = recommend_provider_fetch::get_cached_manifest(clean_url);
+                let manifest = recommend_provider::get_cached_manifest(clean_url);
 
                 let reader = ProviderCacheReader::new(
                     provider_name,
@@ -81,8 +81,8 @@ pub fn recommend_for_state(
                 if should_fetch {
                     std::thread::spawn(move || {
                         let manifest =
-                            recommend_provider_fetch::fetch_manifest_blocking(&clean_url_clone);
-                        let _ = recommend_provider_fetch::fetch_recommend_blocking(
+                            recommend_provider::fetch_manifest_blocking(&clean_url_clone);
+                        let _ = recommend_provider::fetch_recommend_blocking(
                             &clean_url_clone,
                             &manifest,
                             &rec_ctx_clone,

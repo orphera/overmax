@@ -1,6 +1,4 @@
-//! External Recommendation Provider Gateway.
-//!
-//! Implements `overmax-recommend/1` protocol client using `GatewayHttpClient`.
+//! 외부 추천 서버(`overmax-recommend/1`).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -8,7 +6,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use crate::gateway::error::{GatewayError, GatewayResult};
-use crate::gateway::http_client::{GatewayHttpClient, FAST_TIMEOUT};
+use crate::gateway::http_client::{get, FAST_TIMEOUT};
 use crate::replace_file::replace_file;
 use crate::service::recommend::{RecommendContext, VaryDim};
 use serde::{Deserialize, Serialize};
@@ -49,39 +47,18 @@ impl Default for ProviderManifest {
 }
 
 /// Gateway for interacting with external recommendation provider servers.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct RecommendProviderGateway {
-    client: GatewayHttpClient,
     manifest_cache: Mutex<HashMap<String, (ProviderManifest, Instant)>>,
 }
 
 impl RecommendProviderGateway {
-    pub fn new(client: GatewayHttpClient) -> Self {
-        Self {
-            client,
-            manifest_cache: Mutex::new(HashMap::new()),
-        }
-    }
-
-    pub fn client(&self) -> &GatewayHttpClient {
-        &self.client
-    }
-
     /// Tests the connection to the provider and verifies the manifest protocol version.
     pub fn test_connection(&self, provider_url: &str) -> GatewayResult<ProviderManifest> {
         let clean_url = provider_url.trim_end_matches('/');
         let manifest_url = format!("{}/manifest", clean_url);
 
-        let response = self.client.get(&manifest_url, Some(FAST_TIMEOUT)).send()?;
-
-        if !response.status().is_success() {
-            return Err(GatewayError::HttpError {
-                status: response.status().as_u16(),
-                message: format!("서버 응답 오류 (HTTP {})", response.status()),
-            });
-        }
-
-        let manifest: ProviderManifest = response.json()?;
+        let manifest: ProviderManifest = get(&manifest_url, FAST_TIMEOUT)?.json()?;
 
         if manifest.protocol != RECOMMEND_PROTOCOL_ID {
             return Err(GatewayError::InvalidProtocol {
@@ -147,16 +124,7 @@ impl RecommendProviderGateway {
             endpoint, ctx.song_id, mode_str, diff_str, v_id_str
         );
 
-        let response = self.client.get(&full_url, Some(FAST_TIMEOUT)).send()?;
-
-        if !response.status().is_success() {
-            return Err(GatewayError::HttpError {
-                status: response.status().as_u16(),
-                message: format!("서버 응답 오류 (HTTP {})", response.status()),
-            });
-        }
-
-        let body = response.text()?;
+        let body = get(&full_url, FAST_TIMEOUT)?.text()?;
 
         replace_file(save_path, body.as_bytes())?;
 
@@ -192,20 +160,6 @@ fn resolve_endpoint(clean_url: &str, endpoint: &str) -> GatewayResult<String> {
         });
     }
     Ok(endpoint.to_string())
-}
-
-impl Default for RecommendProviderGateway {
-    fn default() -> Self {
-        Self::new(GatewayHttpClient::default())
-    }
-}
-
-// ── Backward-compatible top-level helper functions ───────────────────────────
-
-pub fn test_provider_connection_blocking(provider_url: &str) -> Result<ProviderManifest, String> {
-    RecommendProviderGateway::default()
-        .test_connection(provider_url)
-        .map_err(|e| e.to_string())
 }
 
 pub fn fetch_manifest_blocking(provider_url: &str) -> ProviderManifest {

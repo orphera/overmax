@@ -4,7 +4,7 @@
 //! 호출자가 주입한다.
 
 use overmax_core::Mode;
-use overmax_data::community::varchive_api;
+use overmax_data::gateway::varchive;
 use overmax_data::{build_candidates, RecordDB, SyncCandidate, VArchiveDB};
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
@@ -57,7 +57,7 @@ pub fn spawn_fetch(
                 log(format!("[VArchiveClient] 증분 조회 적용 (since={})", s));
             }
 
-            match varchive_api::fetch_records_blocking(&v_id, b, since.as_deref()) {
+            match varchive::fetch_records_blocking(&v_id, b, since.as_deref()) {
                 Ok(data) => {
                     let clear_first = since.is_none();
                     let save_res = record_db.merge_varchive_fetched_records(
@@ -76,7 +76,7 @@ pub fn spawn_fetch(
                     }
                 }
                 Err(e) => {
-                    let _ = tx.send((v_id.clone(), b, Err(e)));
+                    let _ = tx.send((v_id.clone(), b, Err(e.to_string())));
                 }
             }
         }
@@ -123,10 +123,10 @@ pub fn spawn_upload(
         if account_path.is_empty() || !path.exists() {
             return on_done(UploadOutcome::AccountPathMissing);
         }
-        let Some(account) = varchive_api::parse_account_file(path) else {
+        let Some(account) = varchive::parse_account_file(path) else {
             return on_done(UploadOutcome::AccountParseFailed);
         };
-        let res = varchive_api::upload_score_blocking(
+        let res = varchive::upload_score_blocking(
             &account,
             &candidate.song_name,
             candidate.button_mode,
@@ -157,7 +157,7 @@ fn sync_varchive_cache_after_upload(
     let btn = mode.button_count();
 
     if !v_id.is_empty() {
-        match varchive_api::fetch_single_song_records_blocking(v_id, btn, candidate.song_id) {
+        match varchive::fetch_single_song_records_blocking(v_id, btn, candidate.song_id) {
             Ok(data) => record_db
                 .merge_varchive_fetched_records(steam, mode, &data, false)
                 .map_err(UploadCacheError::ApiOkMergeFailed)?,
@@ -166,7 +166,7 @@ fn sync_varchive_cache_after_upload(
                 record_db
                     .merge_varchive_fetched_records(steam, mode, &payload, false)
                     .map_err(|ue| UploadCacheError::ApiAndFallbackFailed {
-                        api: e,
+                        api: e.to_string(),
                         fallback: ue,
                     })?
             }

@@ -6,7 +6,7 @@ use overmax_core::{Difficulty, Mode};
 use serde::Deserialize;
 
 use crate::community::client::VArchiveDB;
-use crate::service::recommend_provider_fetch::RECOMMEND_PROTOCOL_ID;
+use crate::gateway::recommend_provider::RECOMMEND_PROTOCOL_ID;
 use crate::service::record_manager::{RecordManager, RecordSource};
 
 use super::local::LocalFloorRecommender;

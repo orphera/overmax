@@ -121,11 +121,13 @@ fn refresh_list<T: DeserializeOwned>(
     }
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let timeout = Duration::from_secs(settings.download_timeout_sec);
-    let received = download_asset_bytes(url, Some(timeout)).and_then(|bytes| {
-        let list = parse_list(&bytes)?;
-        replace_file(path, &bytes)?;
-        Ok(list)
-    });
+    let received = download_asset_bytes(url, timeout)
+        .map_err(BoxError::from)
+        .and_then(|bytes| {
+            let list = parse_list(&bytes)?;
+            replace_file(path, &bytes)?;
+            Ok(list)
+        });
     match received {
         Ok(list) => {
             log(format!("[Cache] {name} 갱신 완료"));
@@ -168,7 +170,7 @@ fn fetch_pattern_meta(varchive_db: &VArchiveDB) -> Result<Vec<PatternMetaEntry>,
     }
     let mut entries = Vec::new();
     for (mode, gid) in SHEET_GIDS {
-        let csv = download_asset_text(&sheet_csv_url(gid), Some(Duration::from_secs(10)))
+        let csv = download_asset_text(&sheet_csv_url(gid), Duration::from_secs(10))
             .map_err(|e| format!("{mode}: {e}"))?;
         let found = sheet_entries(*mode, &csv, varchive_db);
         if found.is_empty() {
@@ -190,7 +192,8 @@ fn refresh_image_index(path: &Path, log: LogFn<'_>) -> bool {
         log(format!("[ImageDBUpdater] 최신 버전 유지 중: {tag}"));
         return false;
     }
-    let received = download_asset_bytes(&url, Some(Duration::from_secs(60)))
+    let received = download_asset_bytes(&url, Duration::from_secs(60))
+        .map_err(BoxError::from)
         .and_then(|bytes| replace_image_index(path, &bytes));
     match &received {
         Ok(()) => {

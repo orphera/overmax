@@ -367,7 +367,6 @@ fn test_scale_sweep() {
 
         let hist_diff: u32 = entry
             .grid_hist
-            .unwrap()
             .iter()
             .zip(q_grid_hist.iter())
             .map(|(&e, &q)| e.abs_diff(q) as u32)
@@ -426,7 +425,6 @@ fn test_scale_sweep() {
 
         let hist_diff: u32 = entry
             .grid_hist
-            .unwrap()
             .iter()
             .zip(q_grid_hist.iter())
             .map(|(&e, &q)| e.abs_diff(q) as u32)
@@ -474,14 +472,12 @@ fn test_scale_sweep() {
             let a_dist = ((entry.ahash ^ q_ahash) & hash_mask).count_ones();
             let hamming = p_dist + d_dist + a_dist;
 
-            let hist_diff: u32 = if let Some(h) = entry.grid_hist {
-                h.iter()
-                    .zip(q_grid_hist.iter())
-                    .map(|(&e, &q)| e.abs_diff(q) as u32)
-                    .sum()
-            } else {
-                3072
-            };
+            let hist_diff: u32 = entry
+                .grid_hist
+                .iter()
+                .zip(q_grid_hist.iter())
+                .map(|(&e, &q)| e.abs_diff(q) as u32)
+                .sum();
 
             let hist_sim = 1.0 - (hist_diff as f32 / 3072.0).clamp(0.0, 1.0);
             let hash_sim = 1.0 - (hamming as f32 / 160.0);

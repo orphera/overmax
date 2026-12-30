@@ -95,7 +95,7 @@ impl StartupCacheManager {
                     let new_meta_opt = if meta_path.exists() {
                         new_vdb_opt
                             .as_ref()
-                            .map(|vdb| PatternSheetMeta::load_cache(meta_path, vdb))
+                            .map(|_| PatternSheetMeta::load_cache(meta_path))
                     } else {
                         None
                     };

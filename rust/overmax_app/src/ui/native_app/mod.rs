@@ -330,10 +330,7 @@ impl NativeApp {
             record_manager.clone(),
         ));
 
-        let sheet_meta = Arc::new(PatternSheetMeta::load_cache(
-            paths.pattern_meta_json(),
-            &varchive_db,
-        ));
+        let sheet_meta = Arc::new(PatternSheetMeta::load_cache(paths.pattern_meta_json()));
 
         let steam0 = recent_steam.unwrap_or_default();
 

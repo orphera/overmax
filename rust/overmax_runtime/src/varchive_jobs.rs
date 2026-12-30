@@ -40,7 +40,7 @@ pub fn spawn_fetch(
     v_id: String,
     button: i32,
     record_db: Arc<RecordDB>,
-    tx: Sender<(String, i32, Result<usize, String>)>,
+    tx: Sender<(String, i32, Result<(), String>)>,
     log: LogSink,
     notify: Notify,
 ) {
@@ -57,28 +57,22 @@ pub fn spawn_fetch(
                 log(format!("[VArchiveClient] 증분 조회 적용 (since={})", s));
             }
 
-            match varchive::fetch_records_blocking(&v_id, b, since.as_deref()) {
-                Ok(data) => {
-                    let clear_first = since.is_none();
-                    let save_res = record_db.merge_varchive_fetched_records(
+            let result = varchive::fetch_records_blocking(&v_id, b, since.as_deref())
+                .map_err(|e| e.to_string())
+                .and_then(|data| {
+                    let saved = record_db.merge_varchive_fetched_records(
                         &steam_id,
                         mode,
                         &data,
-                        clear_first,
+                        since.is_none(),
                     );
-
-                    if let Err(e) = save_res {
-                        log(format!("[VArchiveClient] 캐시 저장 실패: {}", e));
-                        let _ = tx.send((v_id.clone(), b, Err(e)));
-                    } else {
-                        log(format!("[VArchiveClient] 캐시 저장 완료 ({}B)", b));
-                        let _ = tx.send((v_id.clone(), b, Ok(1)));
-                    }
-                }
-                Err(e) => {
-                    let _ = tx.send((v_id.clone(), b, Err(e.to_string())));
-                }
-            }
+                    log(match &saved {
+                        Ok(()) => format!("[VArchiveClient] 캐시 저장 완료 ({}B)", b),
+                        Err(e) => format!("[VArchiveClient] 캐시 저장 실패: {}", e),
+                    });
+                    saved
+                });
+            let _ = tx.send((v_id.clone(), b, result));
         }
         notify();
     });
@@ -156,27 +150,22 @@ fn sync_varchive_cache_after_upload(
     let mode = candidate.button_mode;
     let btn = mode.button_count();
 
-    if !v_id.is_empty() {
-        match varchive::fetch_single_song_records_blocking(v_id, btn, candidate.song_id) {
-            Ok(data) => record_db
-                .merge_varchive_fetched_records(steam, mode, &data, false)
-                .map_err(UploadCacheError::ApiOkMergeFailed)?,
-            Err(e) => {
-                let payload = upload_fallback_payload(candidate);
-                record_db
-                    .merge_varchive_fetched_records(steam, mode, &payload, false)
-                    .map_err(|ue| UploadCacheError::ApiAndFallbackFailed {
-                        api: e.to_string(),
-                        fallback: ue,
-                    })?
-            }
-        }
-    } else {
-        let payload = upload_fallback_payload(candidate);
-        record_db
-            .merge_varchive_fetched_records(steam, mode, &payload, false)
-            .map_err(UploadCacheError::FallbackFailed)?
+    let save = |data: &serde_json::Value| {
+        record_db.merge_varchive_fetched_records(steam, mode, data, false)
     };
+    if v_id.is_empty() {
+        save(&uploaded_record(candidate)).map_err(UploadCacheError::FallbackFailed)?;
+    } else {
+        match varchive::fetch_single_song_records_blocking(v_id, btn, candidate.song_id) {
+            Ok(data) => save(&data).map_err(UploadCacheError::ApiOkMergeFailed)?,
+            Err(e) => save(&uploaded_record(candidate)).map_err(|fallback| {
+                UploadCacheError::ApiAndFallbackFailed {
+                    api: e.to_string(),
+                    fallback,
+                }
+            })?,
+        }
+    }
 
     let top50 = record_db.get_varchive_top50_summary(steam, mode);
     let key = (candidate.song_id, mode, candidate.difficulty);
@@ -184,7 +173,7 @@ fn sync_varchive_cache_after_upload(
 }
 
 /// 서버에서 다시 읽지 못했을 때 대신 넣는 기록. 서버만 아는 레이팅과 시각은 적지 않는다.
-fn upload_fallback_payload(candidate: &SyncCandidate) -> serde_json::Value {
+fn uploaded_record(candidate: &SyncCandidate) -> serde_json::Value {
     serde_json::json!({
         "records": [
             {

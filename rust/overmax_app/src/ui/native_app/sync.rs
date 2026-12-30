@@ -345,7 +345,7 @@ impl NativeApp {
         let mut refreshed = false;
         while let Ok((v_id, btn, res)) = self.sync_channels.fetch_res_rx.try_recv() {
             match res {
-                Ok(_) => {
+                Ok(()) => {
                     refreshed = true;
                 }
                 Err(e) => {

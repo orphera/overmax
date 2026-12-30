@@ -136,4 +136,4 @@ python examples/recommend_mock_server.py
 앱 내부에서는 문자열 리터럴 대신 상수를 사용해야 합니다 (불일치 방지):
 
 * `overmax-recommend/1`: `rust/overmax_data/src/gateway/recommend_provider.rs`의 `RECOMMEND_PROTOCOL_ID`
-* `overmax-ipc/1`: `rust/overmax_app/src/system/ipc_server.rs`의 `PROTOCOL_ID`
+* `overmax-ipc/1`: `rust/overmax_runtime/src/ipc_server.rs`의 `PROTOCOL_ID`

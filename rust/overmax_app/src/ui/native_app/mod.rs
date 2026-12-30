@@ -267,6 +267,7 @@ pub struct NativeApp {
     pub(crate) last_telemetry_snapshot: Option<overmax_detect::PipelineTelemetrySnapshot>,
     #[cfg(any(debug_assertions, feature = "telemetry"))]
     pub(crate) runtime_telemetry: Option<Arc<overmax_detect::RuntimeTelemetry>>,
+    pub(crate) ipc_publisher: crate::system::ipc_server::IpcPublisher,
     pub(crate) ipc_bound_port: crate::system::ipc_server::BoundPortSlot,
     pub(crate) ipc_handle: crate::system::ipc_server::IpcServerHandle,
     pub(crate) ipc_cmd_rx: Receiver<crate::system::ipc_server::IpcCommand>,
@@ -409,7 +410,7 @@ impl NativeApp {
             );
         let runtime =
             overmax_runtime::hub::Runtime::new(record_manager.clone()).with_observer(Box::new(
-                overmax_runtime::ipc_observer::IpcObserver::new(ipc_publisher),
+                overmax_runtime::ipc_observer::IpcObserver::new(ipc_publisher.clone()),
             ));
 
         let ui_state = SharedUiState {
@@ -481,6 +482,7 @@ impl NativeApp {
             last_telemetry_snapshot: None,
             #[cfg(any(debug_assertions, feature = "telemetry"))]
             runtime_telemetry,
+            ipc_publisher,
             ipc_bound_port,
             ipc_handle,
             ipc_cmd_rx,

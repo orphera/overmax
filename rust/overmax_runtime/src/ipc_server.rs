@@ -7,7 +7,8 @@ use crate::transport::{
     format_sse_frame as transport_format_sse, now_ms, spawn_loopback_service, LoopbackServerConfig,
     TransportHandle,
 };
-use overmax_core::{GameSessionState, PlayContext, SceneType};
+use overmax_core::{lock_or_recover, Difficulty, GameSessionState, Mode, PlayContext, SceneType};
+use overmax_data::config::settings::{IpcSettings, IPC_PORT_BAND};
 use overmax_data::{RecordManager, VArchiveDB};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -21,15 +22,36 @@ pub const PROTOCOL_ID: &str = "overmax-ipc/1";
 // Public Handles & Types
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Handle for the GUI thread to publish real-time game events.
+/// Handle for the GUI thread to publish real-time game events and the state that RPC answers with.
 #[derive(Clone)]
 pub struct IpcPublisher {
     tx: SyncSender<IpcEvent>,
+    state: Arc<Mutex<IpcState>>,
 }
 
 impl IpcPublisher {
     pub fn publish(&self, event: IpcEvent) {
         let _ = self.tx.try_send(event);
+    }
+
+    /// The last stable song stays until another one is stable.
+    pub fn update_state(&self, state: &GameSessionState) {
+        let mut shared = lock_or_recover(&self.state);
+        let last_stable_context = if state.is_stable {
+            state.context.clone()
+        } else {
+            shared.snapshot.take().and_then(|s| s.last_stable_context)
+        };
+        shared.snapshot = Some(IpcSnapshot {
+            scene: state.scene,
+            is_stable: state.is_stable,
+            is_fullscreen: state.is_fullscreen,
+            last_stable_context,
+        });
+    }
+
+    pub fn update_recommendations(&self, recommendations: Value) {
+        lock_or_recover(&self.state).recommendations = Some(recommendations);
     }
 }
 
@@ -65,22 +87,26 @@ pub fn spawn_ipc_manager(
         root,
         protocol_id: PROTOCOL_ID,
         manifest_name: "overmax",
-        port_band: overmax_data::config::settings::IPC_PORT_BAND,
+        port_band: IPC_PORT_BAND,
     };
 
-    let (hub_tx, handle, bound_slot) = spawn_loopback_service(
+    let state = Arc::new(Mutex::new(IpcState::default()));
+    let first = state.clone();
+    let shared = state.clone();
+    let (tx, handle, bound_slot) = spawn_loopback_service(
         transport_config,
         move || read_ipc_settings(&settings),
         move |event: &IpcEvent, seq| format_sse_frame(event, seq, app_version),
-        || {
-            latest_snapshot().map(|state| IpcEvent::StateSnapshot {
-                payload: snapshot_json(&state),
+        move || {
+            let shared = lock_or_recover(&first);
+            shared.snapshot.as_ref().map(|s| IpcEvent::StateSnapshot {
+                payload: snapshot_json(s),
             })
         },
-        move |body| dispatch_rpc_endpoint(body, &cmd_tx, &data),
+        move |body| dispatch_rpc_endpoint(body, &shared, &cmd_tx, &data),
     );
 
-    (IpcPublisher { tx: hub_tx }, handle, bound_slot)
+    (IpcPublisher { tx, state }, handle, bound_slot)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -166,151 +192,118 @@ fn format_sse_frame(event: &IpcEvent, seq: u64, app_version: &str) -> String {
     transport_format_sse(name, &data.to_string())
 }
 
-fn read_ipc_settings(settings: &Arc<Mutex<Value>>) -> (bool, u16) {
-    let default_port = overmax_data::config::settings::IpcSettings::default().port;
-    let guard = settings.lock().ok();
-    let Some(v) = guard else {
-        return (false, default_port);
-    };
-    let ipc = v.get("ipc");
-    let enabled = ipc
-        .and_then(|i| i.get("enabled"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let port = ipc
-        .and_then(|i| i.get("port"))
-        .and_then(Value::as_u64)
-        .and_then(|p| u16::try_from(p).ok())
-        .filter(|&p| (1024..=65535).contains(&p))
-        .unwrap_or(default_port);
-    (enabled, port)
+fn read_ipc_settings(settings: &Mutex<Value>) -> (bool, u16) {
+    let ipc = lock_or_recover(settings).get("ipc").cloned();
+    let ipc: IpcSettings = ipc
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    (ipc.enabled, ipc.port)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Domain RPC Dispatcher (JSON-RPC 2.0)
 // ─────────────────────────────────────────────────────────────────────────────
 
+type RpcResult = Result<Value, (i32, String)>;
+
 fn dispatch_rpc_endpoint(
     body: &str,
-    cmd_tx: &Sender<IpcCommand>,
+    state: &Mutex<IpcState>,
+    commands: &Sender<IpcCommand>,
     data: &IpcDataSources,
 ) -> (u16, &'static str, Value) {
-    let outcome = dispatch_rpc(body, cmd_tx, data);
-    let (status, reason) = if outcome.is_error {
-        (500, "Internal Server Error")
-    } else {
-        (200, "OK")
+    let request = serde_json::from_str::<Value>(body);
+    let id = request.as_ref().map_or(Value::Null, |r| r["id"].clone());
+    let result = match &request {
+        Err(_) => Err((-32700, "Parse error".to_string())),
+        Ok(request) => match request["method"].as_str() {
+            None => Err((-32600, "Invalid Request".to_string())),
+            Some(method) => call(method, &request["params"], state, commands, data),
+        },
     };
-    (status, reason, outcome.body)
-}
-
-struct RpcOutcome {
-    body: Value,
-    is_error: bool,
-}
-
-fn rpc_error(id: Value, code: i32, message: &str) -> RpcOutcome {
-    RpcOutcome {
-        body: json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}),
-        is_error: true,
+    match result {
+        Ok(result) => (
+            200,
+            "OK",
+            json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        ),
+        Err((code, message)) => (
+            500,
+            "Internal Server Error",
+            json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}),
+        ),
     }
 }
 
-fn dispatch_rpc(body: &str, cmd_tx: &Sender<IpcCommand>, data: &IpcDataSources) -> RpcOutcome {
-    let Ok(req) = serde_json::from_str::<Value>(body) else {
-        return rpc_error(Value::Null, -32700, "Parse error");
-    };
-
-    let id = req.get("id").cloned().unwrap_or(Value::Null);
-    let Some(method) = req.get("method").and_then(Value::as_str) else {
-        return rpc_error(id, -32600, "Invalid Request");
-    };
-
-    let params = req.get("params").and_then(|p| p.as_array()).cloned();
-    let arg = |i: usize| -> Option<Value> { params.as_ref().and_then(|p| p.get(i).cloned()) };
-
+fn call(
+    method: &str,
+    params: &Value,
+    state: &Mutex<IpcState>,
+    commands: &Sender<IpcCommand>,
+    data: &IpcDataSources,
+) -> RpcResult {
+    let invalid = |what: &str| (-32602, format!("invalid params: {what}"));
+    let missing = |what: &str| (-32001, what.to_string());
     match method {
-        "list_methods" => RpcOutcome {
-            body: json!({
-                "jsonrpc":"2.0","id":id,
-                "result": {"methods": ["get_current_context", "get_recommendations", "get_song_info",
-                                       "get_recent_plays", "set_overlay_visibility", "list_methods"],
-                           "protocol": PROTOCOL_ID}
-            }),
-            is_error: false,
-        },
-        "get_current_context" => match latest_snapshot() {
-            Some(state) => RpcOutcome {
-                body: json!({"jsonrpc":"2.0","id":id,"result":snapshot_json(&state)}),
-                is_error: false,
-            },
-            None => rpc_error(id, -32001, "no session snapshot available"),
-        },
-        "get_recommendations" => match latest_recommendations() {
-            Some(recs) => RpcOutcome {
-                body: json!({"jsonrpc":"2.0","id":id,"result":recs}),
-                is_error: false,
-            },
-            None => rpc_error(id, -32001, "no recommendations available"),
-        },
+        "list_methods" => Ok(json!({
+            "methods": ["get_current_context", "get_recommendations", "get_song_info",
+                        "get_recent_plays", "set_overlay_visibility", "list_methods"],
+            "protocol": PROTOCOL_ID,
+        })),
+        "get_current_context" => lock_or_recover(state)
+            .snapshot
+            .as_ref()
+            .map(snapshot_json)
+            .ok_or_else(|| missing("no session snapshot available")),
+        "get_recommendations" => lock_or_recover(state)
+            .recommendations
+            .clone()
+            .ok_or_else(|| missing("no recommendations available")),
         "get_song_info" => {
-            let Some(song_id) = arg(0).and_then(|v| v.as_i64().map(|n| n as i32)) else {
-                return rpc_error(id, -32602, "invalid params: song_id (number) required");
-            };
-            const MODE_NAMES: [&str; 4] = ["4B", "5B", "6B", "8B"];
-            const DIFF_NAMES: [&str; 4] = ["NM", "HD", "MX", "SC"];
-            let songs = overmax_core::lock_or_recover(&data.varchive_db).clone();
-            let result = songs.search_by_id(song_id).map(|song| {
-                let patterns: Vec<Value> = song
-                    .patterns
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(mi, per_mode)| {
-                        per_mode.iter().enumerate().filter_map(move |(di, p)| {
-                            p.as_ref().map(move |pat| {
-                                json!({
-                                    "mode": MODE_NAMES[mi],
-                                    "diff": DIFF_NAMES[di],
-                                    "level": pat.level,
-                                    "floor_name": pat.floor_name.as_deref(),
-                                })
-                            })
-                        })
-                    })
-                    .collect();
-                json!({
-                    "song_id": song_id,
-                    "title": song.name,
-                    "composer": song.composer,
-                    "dlc": song.dlc_code,
-                    "patterns": patterns,
+            let song_id = params[0]
+                .as_i64()
+                .ok_or_else(|| invalid("song_id (number) required"))?
+                as i32;
+            let songs = lock_or_recover(&data.varchive_db).clone();
+            let song = songs
+                .search_by_id(song_id)
+                .ok_or_else(|| missing("song not found"))?;
+            let patterns: Vec<Value> = Mode::ALL
+                .into_iter()
+                .flat_map(|mode| Difficulty::ALL.map(|diff| (mode, diff)))
+                .filter_map(|(mode, diff)| {
+                    let pattern = song.get_pattern(mode, diff)?;
+                    Some(json!({
+                        "mode": mode.as_str(),
+                        "diff": diff.as_str(),
+                        "level": pattern.level,
+                        "floor_name": pattern.floor_name.as_deref(),
+                    }))
                 })
-            });
-            match result {
-                Some(info) => RpcOutcome {
-                    body: json!({"jsonrpc":"2.0","id":id,"result":info}),
-                    is_error: false,
-                },
-                None => rpc_error(id, -32001, "song not found"),
-            }
+                .collect();
+            Ok(json!({
+                "song_id": song_id,
+                "title": song.name,
+                "composer": song.composer,
+                "dlc": song.dlc_code,
+                "patterns": patterns,
+            }))
         }
         "get_recent_plays" => {
-            let mode = arg(0)
-                .and_then(|v| v.as_str().and_then(overmax_core::Mode::from_str))
-                .or_else(|| latest_snapshot().and_then(|s| s.last_stable_context.map(|c| c.mode)));
-            let limit = arg(1)
-                .and_then(|v| v.as_u64())
-                .map(|n| n.clamp(1, 100) as usize)
-                .unwrap_or(20);
-            let Some(mode) = mode else {
-                return rpc_error(
-                    id,
-                    -32602,
-                    "invalid params: mode required (no active session to infer from)",
-                );
+            let current = || {
+                let shared = lock_or_recover(state);
+                let song = shared.snapshot.as_ref()?.last_stable_context.as_ref()?;
+                Some(song.mode)
             };
-            let plays = data.record_manager.get_recent_records(mode, limit);
-            let entries: Vec<Value> = plays
+            let mode = params[0]
+                .as_str()
+                .and_then(Mode::from_str)
+                .or_else(current)
+                .ok_or_else(|| invalid("mode required (no active session to infer from)"))?;
+            let limit = params[1].as_u64().map_or(20, |n| n.clamp(1, 100) as usize);
+            let plays: Vec<Value> = data
+                .record_manager
+                .get_recent_records(mode, limit)
                 .iter()
                 .map(|r| {
                     json!({
@@ -323,59 +316,35 @@ fn dispatch_rpc(body: &str, cmd_tx: &Sender<IpcCommand>, data: &IpcDataSources) 
                     })
                 })
                 .collect();
-            RpcOutcome {
-                body: json!({"jsonrpc":"2.0","id":id,"result":{"plays":entries}}),
-                is_error: false,
-            }
+            Ok(json!({ "plays": plays }))
         }
         "set_overlay_visibility" => {
-            let visible = arg(0).and_then(|v| v.as_bool()).unwrap_or(false);
-            let _ = cmd_tx.send(IpcCommand::SetOverlayVisibility(visible));
-            RpcOutcome {
-                body: json!({"jsonrpc":"2.0","id":id,"result":null}),
-                is_error: false,
-            }
+            let visible = params[0].as_bool().unwrap_or(false);
+            let _ = commands.send(IpcCommand::SetOverlayVisibility(visible));
+            Ok(Value::Null)
         }
-        other => rpc_error(id, -32601, &format!("method not found: {other}")),
+        other => Err((-32601, format!("method not found: {other}"))),
     }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// State & Recommendation Snapshot Caches
+// State shared between the publisher and the server
 // ─────────────────────────────────────────────────────────────────────────────
+
+#[derive(Default)]
+struct IpcState {
+    snapshot: Option<IpcSnapshot>,
+    recommendations: Option<Value>,
+}
 
 /// Scene status is current; retained song context may belong to an earlier scene.
 /// Keep this IPC projection separate from the pipeline's verified session state.
-#[derive(Clone)]
 struct IpcSnapshot {
     scene: SceneType,
     is_stable: bool,
     is_fullscreen: bool,
     last_stable_context: Option<PlayContext>,
 }
-
-static LATEST_STATE: Mutex<Option<IpcSnapshot>> = Mutex::new(None);
-
-pub fn update_latest_state(state: GameSessionState) {
-    if let Ok(mut slot) = LATEST_STATE.try_lock() {
-        let last_stable_context = if state.is_stable {
-            state.context
-        } else {
-            slot.as_mut().and_then(|s| s.last_stable_context.take())
-        };
-        *slot = Some(IpcSnapshot {
-            scene: state.scene,
-            is_stable: state.is_stable,
-            is_fullscreen: state.is_fullscreen,
-            last_stable_context,
-        });
-    }
-}
-
-fn latest_snapshot() -> Option<IpcSnapshot> {
-    LATEST_STATE.lock().ok().and_then(|s| s.clone())
-}
-
 fn snapshot_json(state: &IpcSnapshot) -> Value {
     let context = state.last_stable_context.as_ref().map(|ctx| {
         json!({
@@ -392,16 +361,4 @@ fn snapshot_json(state: &IpcSnapshot) -> Value {
         "fullscreen": state.is_fullscreen,
         "context": context,
     })
-}
-
-static LATEST_RECOMMENDATIONS: Mutex<Option<Value>> = Mutex::new(None);
-
-pub fn update_latest_recommendations(recs: Value) {
-    if let Ok(mut slot) = LATEST_RECOMMENDATIONS.try_lock() {
-        *slot = Some(recs);
-    }
-}
-
-fn latest_recommendations() -> Option<Value> {
-    LATEST_RECOMMENDATIONS.lock().ok().and_then(|r| r.clone())
 }

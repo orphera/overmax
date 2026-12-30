@@ -8,10 +8,7 @@
 
 use overmax_core::{GameSessionState, PlayContext, SceneType};
 use overmax_data::{RecordDB, RecordManager, VArchiveDB};
-use overmax_runtime::ipc_server::{
-    spawn_ipc_manager, update_latest_recommendations, update_latest_state, BoundPortSlot,
-    IpcDataSources, IpcEvent,
-};
+use overmax_runtime::ipc_server::{spawn_ipc_manager, BoundPortSlot, IpcDataSources, IpcEvent};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -148,7 +145,7 @@ fn ipc_sse_stream_and_rpc_end_to_end() {
     );
 
     // Starting the app during gameplay must expose a scene without inventing a song.
-    update_latest_state(GameSessionState {
+    publisher.update_state(&GameSessionState {
         scene: SceneType::Gameplay,
         is_fullscreen: true,
         ..GameSessionState::detecting()
@@ -159,7 +156,7 @@ fn ipc_sse_stream_and_rpc_end_to_end() {
     );
 
     // ── 안정화 상태 등록 → 이후 접속의 state_snapshot 원천이 됨 ──
-    update_latest_state(stable_state(1234));
+    publisher.update_state(&stable_state(1234));
 
     // ── SSE 접속: 정상 Host ──
     let stream = http_get_events(port, "127.0.0.1").expect("connect /events");
@@ -279,7 +276,7 @@ fn ipc_sse_stream_and_rpc_end_to_end() {
             // An unverified selection must not replace the cached song.
             state.context = stable_state(9999).context;
         }
-        update_latest_state(state);
+        publisher.update_state(&state);
         assert_snapshot_over_sse_and_rpc(
             port,
             json!({
@@ -294,7 +291,7 @@ fn ipc_sse_stream_and_rpc_end_to_end() {
     result.scene = SceneType::ResultFreestyle;
     result.context.as_mut().unwrap().mode = overmax_core::Mode::B8;
     result.context.as_mut().unwrap().rate = 99.5;
-    update_latest_state(result);
+    publisher.update_state(&result);
     assert_snapshot_over_sse_and_rpc(
         port,
         json!({
@@ -302,7 +299,7 @@ fn ipc_sse_stream_and_rpc_end_to_end() {
             "context":{"song_id":4321, "mode":"8B", "diff":"SC", "rate":99.5, "is_max_combo":false},
         }),
     );
-    update_latest_state(stable_state(1234));
+    publisher.update_state(&stable_state(1234));
 
     // ── Host 검증 가드: 외부 호칭은 403 ──
     let mut evil = TcpStream::connect(("127.0.0.1", port)).expect("connect evil");
@@ -355,7 +352,7 @@ fn ipc_sse_stream_and_rpc_end_to_end() {
     );
 
     // ── JSON-RPC: get_recommendations (캐시 등록 후 조회) ──
-    update_latest_recommendations(json!({"entries": [], "avg_rate": -1.0}));
+    publisher.update_recommendations(json!({"entries": [], "avg_rate": -1.0}));
     let mut rpc2 = TcpStream::connect(("127.0.0.1", port)).expect("connect rpc2");
     let body2 = json!({"jsonrpc":"2.0","id":8,"method":"get_recommendations"});
     let payload2 = body2.to_string();

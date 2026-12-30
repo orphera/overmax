@@ -79,81 +79,11 @@ pub fn detect_rect_edges(
     Ok(image::detect_rect_edges(data, width, height, margin))
 }
 
-pub use image::CvTemplate;
-
-pub fn segment_characters(
-    binary: &[u8],
-    width: usize,
-    height: usize,
-) -> Result<Vec<(usize, usize)>, error::CvError> {
-    Ok(image::segment_characters(binary, width, height))
-}
-
-pub fn match_character(
-    char_bin: &[u8],
-    char_w: usize,
-    char_h: usize,
-    templates: &[CvTemplate],
-) -> Result<Option<(char, f32)>, error::CvError> {
-    Ok(image::match_character(char_bin, char_w, char_h, templates))
-}
-
-pub fn match_character_soft(
-    char_luma: &[u8],
-    char_w: usize,
-    char_h: usize,
-    templates: &[CvTemplate],
-) -> Result<Option<(char, f32)>, error::CvError> {
-    Ok(image::match_character_soft(
-        char_luma, char_w, char_h, templates,
-    ))
-}
-
-pub fn binarize_by_global_contrast(
-    data: &[u8],
-    width: usize,
-    height: usize,
-    method: LumaMethod,
-    foreground_value: u8,
-) -> Result<(Vec<u8>, u8, u8), error::CvError> {
-    image::validate_image(data, width, height, 4, "binarize_by_global_contrast")?;
-    Ok(image::binarize_by_global_contrast(
-        data,
-        width,
-        height,
-        method,
-        foreground_value,
-    ))
-}
-
-pub fn binarize_by_global_contrast_with_luma(
-    data: &[u8],
-    width: usize,
-    height: usize,
-    method: LumaMethod,
-    foreground_value: u8,
-) -> Result<(Vec<u8>, u8, u8, Vec<u8>), error::CvError> {
-    image::validate_image(
-        data,
-        width,
-        height,
-        4,
-        "binarize_by_global_contrast_with_luma",
-    )?;
-    Ok(image::binarize_by_global_contrast_with_luma(
-        data,
-        width,
-        height,
-        method,
-        foreground_value,
-    ))
-}
-
 pub use image::{
-    adaptive_threshold_bradley_roth, resize_binary_nearest_into, stretch_contrast, to_gray,
-    LumaMethod,
+    adaptive_threshold_bradley_roth, binarize_by_global_contrast, match_character,
+    match_character_soft, resize_binary_nearest_into, segment_characters, stretch_contrast,
+    to_gray, Binarized, CvTemplate, LumaMethod,
 };
-
 /// 4x4 그리드 × RGB 3채널 × 8-bin 히스토그램 (총 384바이트).
 ///
 /// - 입력: BGRA 4채널 이미지 데이터 (channels=4)

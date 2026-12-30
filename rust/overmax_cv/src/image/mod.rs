@@ -682,90 +682,46 @@ impl LumaMethod {
     }
 }
 
-pub fn binarize_by_luminance_with_luma<F>(
-    bgra: &[u8],
-    width: usize,
-    height: usize,
-    method: LumaMethod,
-    threshold_calc: F,
-    foreground_value: u8,
-) -> (Vec<u8>, u8, u8, Vec<u8>)
-where
-    F: FnOnce(u8, u8) -> u8,
-{
-    let total = width * height;
-    if total == 0 || bgra.len() < total * 4 {
-        return (vec![0u8; total], 0, 0, vec![0u8; total]);
-    }
-
-    let mut max_y = 0u8;
-    let mut min_y = 255u8;
-    let mut luma_vals = vec![0u8; total];
-    for y in 0..height {
-        for x in 0..width {
-            let idx = (y * width + x) * 4;
-            let luma = Bgr::from_bgra_slice(&bgra[idx..]).luma(method);
-
-            luma_vals[y * width + x] = luma;
-            if luma > max_y {
-                max_y = luma;
-            }
-            if luma < min_y {
-                min_y = luma;
-            }
-        }
-    }
-
-    let threshold = threshold_calc(max_y, min_y);
-    let mut binary = vec![0u8; total];
-    for i in 0..total {
-        binary[i] = if luma_vals[i] >= threshold {
-            foreground_value
-        } else {
-            0
-        };
-    }
-    (binary, threshold, max_y, luma_vals)
+/// [`binarize_by_global_contrast`]의 결과. 둘 다 `width * height` 바이트다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binarized {
+    /// 전경은 `foreground_value`, 배경은 0
+    pub binary: Vec<u8>,
+    /// 이진화하기 전의 휘도
+    pub luma: Vec<u8>,
 }
 
-/// 전역 대비(Global Contrast) 기반 유동 임계치를 사용하여 이미지의 휘도를 이진화합니다.
+/// 가장 어두운 휘도와 가장 밝은 휘도 사이의 65% 지점을 기준으로 이진화한다.
+/// 대비가 거의 없는 이미지는 고정값 180을 기준으로 한다.
 pub fn binarize_by_global_contrast(
     bgra: &[u8],
     width: usize,
     height: usize,
     method: LumaMethod,
     foreground_value: u8,
-) -> (Vec<u8>, u8, u8) {
-    let (binary, threshold, max_y, _) =
-        binarize_by_global_contrast_with_luma(bgra, width, height, method, foreground_value);
-    (binary, threshold, max_y)
+) -> Result<Binarized, CvError> {
+    validate_image(bgra, width, height, 4, "binarize_by_global_contrast")?;
+    let luma = luma_values(bgra, method);
+    let (min, max) = luma
+        .iter()
+        .fold((255u8, 0u8), |(min, max), &v| (min.min(v), max.max(v)));
+    let threshold = if max > 40 && max - min > 15 {
+        (min as f32 + (max - min) as f32 * 0.65) as u8
+    } else {
+        180
+    };
+    let binary = luma
+        .iter()
+        .map(|&v| if v >= threshold { foreground_value } else { 0 })
+        .collect();
+    Ok(Binarized { binary, luma })
 }
 
-/// 전역 대비 기반 이진화 결과와 함께 Luma 값 배열을 동시에 반환합니다 (Zero Duplicate Calculation).
-pub fn binarize_by_global_contrast_with_luma(
-    bgra: &[u8],
-    width: usize,
-    height: usize,
-    method: LumaMethod,
-    foreground_value: u8,
-) -> (Vec<u8>, u8, u8, Vec<u8>) {
-    binarize_by_luminance_with_luma(
-        bgra,
-        width,
-        height,
-        method,
-        |max, min| {
-            if max > 40 && max.saturating_sub(min) > 15 {
-                let contrast = max.saturating_sub(min) as f32;
-                (min as f32 + contrast * 0.65) as u8
-            } else {
-                180
-            }
-        },
-        foreground_value,
-    )
+fn luma_values(bgra: &[u8], method: LumaMethod) -> Vec<u8> {
+    bgra.chunks_exact(4)
+        .map(|pixel| Bgr::from_bgra_slice(pixel).luma(method))
+        .collect()
 }
-
 pub fn adaptive_threshold_bradley_roth(
     bgra: &[u8],
     width: usize,
@@ -776,13 +732,7 @@ pub fn adaptive_threshold_bradley_roth(
     foreground_value: u8,
 ) -> Vec<u8> {
     let total = width * height;
-    let mut luma_vals = vec![0u8; total];
-    for y in 0..height {
-        for x in 0..width {
-            let idx = (y * width + x) * 4;
-            luma_vals[y * width + x] = Bgr::from_bgra_slice(&bgra[idx..]).luma(method);
-        }
-    }
+    let luma_vals = luma_values(bgra, method);
 
     // 1. 적분 이미지 계산 (Integral Image)
     let mut integral = vec![0u64; total];

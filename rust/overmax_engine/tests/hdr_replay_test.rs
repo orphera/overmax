@@ -1581,34 +1581,33 @@ fn test_diagnose_score_rate_anomalies() {
                     overmax_cv::LumaMethod::Average,
                     255,
                 );
-                if let Ok((bin, thresh, max_y)) = b_res {
-                    let segs = overmax_cv::segment_characters(&bin, img.width, img.height);
-                    let det = templates::detect_rate(&img);
+                if let Ok(overmax_cv::Binarized { binary: bin, luma }) = b_res {
+                    let s = overmax_cv::segment_characters(&bin, img.width, img.height);
                     println!(
-                        "  [Rate] detect_rate: {:?}, thresh: {}, max_y: {}",
-                        det, thresh, max_y
+                        "  [Rate] detect_rate: {:?}, luma: {:?}..{:?}",
+                        templates::detect_rate(&img),
+                        luma.iter().min(),
+                        luma.iter().max()
                     );
-                    if let Ok(s) = segs {
-                        println!("  [Rate] segments count: {}, ranges: {:?}", s.len(), s);
-                        for (i, &(x1, x2)) in s.iter().enumerate() {
-                            let cw = x2 - x1;
-                            let mut cbin = vec![0u8; cw * img.height];
-                            for y in 0..img.height {
-                                for x in 0..cw {
-                                    cbin[y * cw + x] = bin[y * img.width + (x1 + x)];
-                                }
+                    println!("  [Rate] segments count: {}, ranges: {:?}", s.len(), s);
+                    for (i, &(x1, x2)) in s.iter().enumerate() {
+                        let cw = x2 - x1;
+                        let mut cbin = vec![0u8; cw * img.height];
+                        for y in 0..img.height {
+                            for x in 0..cw {
+                                cbin[y * cw + x] = bin[y * img.width + (x1 + x)];
                             }
-                            let m = overmax_cv::match_character(
-                                &cbin,
-                                cw,
-                                img.height,
-                                templates::digit::DIGIT_TEMPLATES_RATE,
-                            );
-                            println!(
-                                "    rate char #{}: [{}..{}] (w={}) -> {:?}",
-                                i, x1, x2, cw, m
-                            );
                         }
+                        let m = overmax_cv::match_character(
+                            &cbin,
+                            cw,
+                            img.height,
+                            templates::digit::DIGIT_TEMPLATES_RATE,
+                        );
+                        println!(
+                            "    rate char #{}: [{}..{}] (w={}) -> {:?}",
+                            i, x1, x2, cw, m
+                        );
                     }
                 }
             }
@@ -1663,35 +1662,35 @@ fn test_diagnose_score_rate_anomalies() {
                         255,
                     );
                     let det = templates::detect_score(&img);
-                    if let Ok((bin, thresh, max_y)) = b_res {
+                    if let Ok(overmax_cv::Binarized { binary: bin, luma }) = b_res {
                         let segs = overmax_cv::segment_characters(&bin, img.width, img.height);
-                        let seg_cnt = segs.as_ref().map(|s| s.len()).unwrap_or(0);
                         let seg_chars: Vec<Option<char>> = segs
-                            .ok()
-                            .map(|s| {
-                                s.iter()
-                                    .map(|&(x1, x2)| {
-                                        let cw = x2 - x1;
-                                        let mut cbin = vec![0u8; cw * img.height];
-                                        for y in 0..img.height {
-                                            for x in 0..cw {
-                                                cbin[y * cw + x] = bin[y * img.width + (x1 + x)];
-                                            }
-                                        }
-                                        overmax_cv::image::match_character(
-                                            &cbin,
-                                            cw,
-                                            img.height,
-                                            templates::digit::DIGIT_TEMPLATES_SCORE,
-                                        )
-                                        .map(|m| m.0)
-                                    })
-                                    .collect()
+                            .iter()
+                            .map(|&(x1, x2)| {
+                                let cw = x2 - x1;
+                                let mut cbin = vec![0u8; cw * img.height];
+                                for y in 0..img.height {
+                                    for x in 0..cw {
+                                        cbin[y * cw + x] = bin[y * img.width + (x1 + x)];
+                                    }
+                                }
+                                overmax_cv::match_character(
+                                    &cbin,
+                                    cw,
+                                    img.height,
+                                    templates::digit::DIGIT_TEMPLATES_SCORE,
+                                )
+                                .map(|m| m.0)
                             })
-                            .unwrap_or_default();
+                            .collect();
                         println!(
-                            "    [{}] Score={:?}, thresh={}, max_y={}, segs={}, chars={:?}",
-                            mode_desc.0, det, thresh, max_y, seg_cnt, seg_chars
+                            "    [{}] Score={:?}, luma={:?}..{:?}, segs={}, chars={:?}",
+                            mode_desc.0,
+                            det,
+                            luma.iter().min(),
+                            luma.iter().max(),
+                            segs.len(),
+                            seg_chars
                         );
                     }
                 }

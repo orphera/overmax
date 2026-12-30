@@ -158,14 +158,33 @@ impl TrackerConnection {
         if !rect.is_valid() {
             return Ok((None, None));
         }
+        let Some(state) = reply_or_window_gone(
+            self.conn
+                .get_property(
+                    false,
+                    window,
+                    self.atoms._NET_WM_STATE,
+                    AtomEnum::ATOM,
+                    0,
+                    32,
+                )
+                .map_err(|error| error.to_string())?
+                .reply(),
+        )?
+        else {
+            return Ok((None, None));
+        };
+        let state = parse_atom_list(&state).unwrap_or_default();
+        let fullscreen = state.contains(&self.atoms._NET_WM_STATE_FULLSCREEN);
+        let focused_state = self.supports(self.atoms._NET_WM_STATE)
+            && self.supports(self.atoms._NET_WM_STATE_FOCUSED)
+            && state.contains(&self.atoms._NET_WM_STATE_FOCUSED);
         #[cfg_attr(
             not(any(debug_assertions, feature = "telemetry")),
             allow(unused_variables)
         )]
-        let (focus, active_window) = self.focus(window, search.client_list.as_deref())?;
-        let Some(fullscreen) = self.is_fullscreen(window)? else {
-            return Ok((None, None));
-        };
+        let (focus, active_window) =
+            self.focus(window, focused_state, search.client_list.as_deref())?;
         #[cfg(any(debug_assertions, feature = "telemetry"))]
         let focus_telemetry = Some(WindowFocusTelemetry {
             target_xid: u64::from(window),
@@ -276,6 +295,7 @@ impl TrackerConnection {
     fn focus(
         &self,
         target: Window,
+        target_focused_state: bool,
         client_list: Option<&[Window]>,
     ) -> Result<(FocusState, Option<Window>), String> {
         let active_window = if self.supports(self.atoms._NET_ACTIVE_WINDOW) {
@@ -283,23 +303,13 @@ impl TrackerConnection {
         } else {
             None
         };
-        let input_window = match self
-            .conn
-            .get_input_focus()
-            .map_err(|error| error.to_string())?
-            .reply()
-        {
-            Ok(reply) => Some(reply.focus),
-            Err(ReplyError::X11Error(_)) => None,
-            Err(ReplyError::ConnectionError(error)) => return Err(error.to_string()),
-        };
-        let target_focused_state = self.supports(self.atoms._NET_WM_STATE)
-            && self.supports(self.atoms._NET_WM_STATE_FOCUSED)
-            && self.window_has_atom(
-                target,
-                self.atoms._NET_WM_STATE,
-                self.atoms._NET_WM_STATE_FOCUSED,
-            )?;
+        let input_window = reply_or_refused(
+            self.conn
+                .get_input_focus()
+                .map_err(|error| error.to_string())?
+                .reply(),
+        )?
+        .map(|reply| reply.focus);
         let evidence = FocusEvidence {
             active: self.normalize_managed_client(active_window, target, client_list)?,
             input: self.normalize_managed_client(input_window, target, client_list)?,
@@ -309,44 +319,15 @@ impl TrackerConnection {
     }
 
     fn property_window(&self, window: Window, property: Atom) -> Result<Option<Window>, String> {
-        let reply = self
-            .conn
-            .get_property(false, window, property, AtomEnum::WINDOW, 0, 1)
-            .map_err(|error| error.to_string())?
-            .reply();
-        let reply = match reply {
-            Ok(reply) => reply,
-            Err(ReplyError::X11Error(_)) => return Ok(None),
-            Err(ReplyError::ConnectionError(error)) => return Err(error.to_string()),
-        };
-        Ok(
-            (reply.type_ == u32::from(AtomEnum::WINDOW) && reply.format == 32)
-                .then(|| reply.value32().and_then(|mut values| values.next()))
-                .flatten(),
-        )
-    }
-
-    fn window_has_atom(
-        &self,
-        window: Window,
-        property: Atom,
-        expected: Atom,
-    ) -> Result<bool, String> {
-        let reply = self
-            .conn
-            .get_property(false, window, property, AtomEnum::ATOM, 0, 32)
-            .map_err(|error| error.to_string())?
-            .reply();
-        let reply = match reply {
-            Ok(reply) => reply,
-            Err(ReplyError::X11Error(_)) => return Ok(false),
-            Err(ReplyError::ConnectionError(error)) => return Err(error.to_string()),
-        };
-        Ok(reply.type_ == u32::from(AtomEnum::ATOM)
-            && reply.format == 32
-            && reply
-                .value32()
-                .is_some_and(|atoms| atoms.into_iter().any(|atom| atom == expected)))
+        let reply = reply_or_refused(
+            self.conn
+                .get_property(false, window, property, AtomEnum::WINDOW, 0, 1)
+                .map_err(|error| error.to_string())?
+                .reply(),
+        )?;
+        Ok(reply
+            .filter(|reply| reply.type_ == u32::from(AtomEnum::WINDOW) && reply.format == 32)
+            .and_then(|reply| reply.value32()?.next()))
     }
 
     fn normalize_managed_client(
@@ -368,15 +349,14 @@ impl TrackerConnection {
             if client_list.is_some_and(|clients| clients.contains(&window)) {
                 return Ok(Some(ManagedClient::Other));
             }
-            let tree = match self
-                .conn
-                .query_tree(window)
-                .map_err(|error| error.to_string())?
-                .reply()
-            {
-                Ok(tree) => tree,
-                Err(ReplyError::X11Error(_)) => return Ok(None),
-                Err(ReplyError::ConnectionError(error)) => return Err(error.to_string()),
+            let tree = reply_or_refused(
+                self.conn
+                    .query_tree(window)
+                    .map_err(|error| error.to_string())?
+                    .reply(),
+            )?;
+            let Some(tree) = tree else {
+                return Ok(None);
             };
             if tree.parent == x11rb::NONE || tree.parent == window {
                 return Ok(None);
@@ -388,31 +368,6 @@ impl TrackerConnection {
 
     fn supports(&self, atom: Atom) -> bool {
         self.supported_atoms.contains(&atom)
-    }
-
-    fn is_fullscreen(&self, window: Window) -> Result<Option<bool>, String> {
-        let reply = reply_or_window_gone(
-            self.conn
-                .get_property(
-                    false,
-                    window,
-                    self.atoms._NET_WM_STATE,
-                    AtomEnum::ATOM,
-                    0,
-                    32,
-                )
-                .map_err(|error| error.to_string())?
-                .reply(),
-        )?;
-        Ok(reply.map(|reply| {
-            reply.type_ == u32::from(AtomEnum::ATOM)
-                && reply.format == 32
-                && reply.value32().is_some_and(|atoms| {
-                    atoms
-                        .into_iter()
-                        .any(|atom| atom == self.atoms._NET_WM_STATE_FULLSCREEN)
-                })
-        }))
     }
 
     fn activate(&self, window: Window) -> Result<(), String> {
@@ -468,15 +423,14 @@ fn query_supported_atoms(
     root: Window,
     property: Atom,
 ) -> Result<Vec<Atom>, String> {
-    let reply = conn
-        .get_property(false, root, property, AtomEnum::ATOM, 0, u32::MAX)
-        .map_err(|error| error.to_string())?
-        .reply();
-    match reply {
-        Ok(reply) => Ok(parse_atom_list(&reply).unwrap_or_default()),
-        Err(ReplyError::X11Error(_)) => Ok(Vec::new()),
-        Err(ReplyError::ConnectionError(error)) => Err(error.to_string()),
-    }
+    let reply = reply_or_refused(
+        conn.get_property(false, root, property, AtomEnum::ATOM, 0, u32::MAX)
+            .map_err(|error| error.to_string())?
+            .reply(),
+    )?;
+    Ok(reply
+        .and_then(|reply| parse_atom_list(&reply))
+        .unwrap_or_default())
 }
 
 fn parse_atom_list(reply: &GetPropertyReply) -> Option<Vec<Atom>> {
@@ -525,6 +479,16 @@ fn unique_window(windows: &[Window]) -> Option<Window> {
     }
 }
 
+/// For optional evidence: any X11 error means there is none. Only a lost connection fails.
+fn reply_or_refused<T>(reply: Result<T, ReplyError>) -> Result<Option<T>, String> {
+    match reply {
+        Ok(reply) => Ok(Some(reply)),
+        Err(ReplyError::X11Error(_)) => Ok(None),
+        Err(ReplyError::ConnectionError(error)) => Err(error.to_string()),
+    }
+}
+
+/// For the game window itself: `None` only when it is gone. Any other error fails.
 fn reply_or_window_gone<T>(reply: Result<T, ReplyError>) -> Result<Option<T>, String> {
     match reply {
         Ok(reply) => Ok(Some(reply)),

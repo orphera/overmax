@@ -375,7 +375,6 @@ impl NativeApp {
         let (image_index_reload_tx, image_index_reload_rx) = mpsc::channel();
         let _worker_control = detection_worker::spawn(
             AppPaths::clone(&paths),
-            app_settings.clone(),
             settings.merged.clone(),
             log_tx.clone(),
             game_found_tx,

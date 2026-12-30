@@ -49,7 +49,6 @@ pub struct WorkerControl {
 #[allow(clippy::too_many_arguments)]
 pub fn spawn(
     paths: AppPaths,
-    settings: Settings,
     merged_settings: Arc<Mutex<serde_json::Value>>,
     log_tx: Sender<String>,
     game_found_tx: Sender<()>,
@@ -65,7 +64,6 @@ pub fn spawn(
         initialize_winrt(&log_tx);
         let mut worker = DetectionWorker::new(
             paths,
-            settings,
             merged_settings,
             log_tx,
             game_found_tx,
@@ -119,6 +117,8 @@ struct DetectionWorker {
     telemetry_log_path: PathBuf,
     settings: Settings,
     merged_settings: Arc<Mutex<serde_json::Value>>,
+    /// `settings`를 만든 값. 이것과 달라지면 다시 읽는다.
+    read_settings: serde_json::Value,
     log_tx: Sender<String>,
     game_found_tx: Sender<()>,
     detection_tx: Sender<DetectionOutput>,
@@ -147,7 +147,6 @@ impl DetectionWorker {
     #[allow(clippy::too_many_arguments)]
     fn new(
         paths: AppPaths,
-        settings: Settings,
         merged_settings: Arc<Mutex<serde_json::Value>>,
         log_tx: Sender<String>,
         game_found_tx: Sender<()>,
@@ -167,8 +166,9 @@ impl DetectionWorker {
         Self {
             paths,
             telemetry_log_path,
-            settings,
+            settings: Settings::default(),
             merged_settings,
+            read_settings: serde_json::Value::Null,
             log_tx,
             game_found_tx,
             detection_tx,
@@ -197,9 +197,9 @@ impl DetectionWorker {
     }
 
     fn run(&mut self) {
+        self.read_changed_settings();
         let mut tracker = WindowTracker::new(&window_title(&self.settings));
         let mut capturer = AdaptiveCaptureEngine::new();
-        self.configure_capture(&mut capturer);
         let mut pipeline = self.build_pipeline();
         self.log("[Detection] Pure Rust Native Engine initialized".to_string());
 
@@ -208,7 +208,7 @@ impl DetectionWorker {
             if let Some(telemetry) = &self.runtime_telemetry {
                 telemetry.maybe_log();
             }
-            self.sync_live_settings(&mut capturer);
+            self.read_changed_settings();
             self.reload_image_index_if_requested(&mut pipeline);
             match self.tick_platform(&mut tracker, &mut capturer, &mut pipeline) {
                 TickFlow::Sleep => {}
@@ -219,15 +219,13 @@ impl DetectionWorker {
         }
     }
 
-    fn sync_live_settings(&mut self, capturer: &mut AdaptiveCaptureEngine) {
-        if let Ok(guard) = self.merged_settings.lock() {
-            if let Ok(new_settings) = serde_json::from_value::<Settings>(guard.clone()) {
-                self.sync_capture_settings(&new_settings, capturer);
-                self.settings = new_settings;
-            }
+    fn read_changed_settings(&mut self) {
+        let merged = overmax_core::lock_or_recover(&self.merged_settings);
+        if *merged != self.read_settings {
+            self.read_settings = merged.clone();
+            self.settings = serde_json::from_value(merged.clone()).unwrap_or_default();
         }
     }
-
     fn request_repaint(&self) {
         (self.repaint_callback)();
     }
@@ -591,7 +589,6 @@ impl WindowQueryScheduler {
 mod tests {
     use super::{DetectionOutput, DetectionWorker, JacketMatchStatus, RepaintFingerprint};
     use overmax_core::{Difficulty, GameSessionState, Mode, PlayContext, SceneType};
-    use overmax_data::Settings;
     use overmax_frame::{WindowRect, WindowSnapshot};
     use std::sync::mpsc;
 
@@ -604,7 +601,6 @@ mod tests {
         let (detection_tx, detection_rx) = mpsc::channel();
         let worker = DetectionWorker::new(
             overmax_data::AppPaths::new_portable(""),
-            Settings::default(),
             std::sync::Arc::new(std::sync::Mutex::new(serde_json::Value::Null)),
             log_tx,
             mpsc::channel().0,

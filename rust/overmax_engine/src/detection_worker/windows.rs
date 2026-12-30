@@ -15,6 +15,8 @@ pub(super) struct PlatformState {
     pub(super) cached_window_id: Option<u64>,
     /// 캡처에 마지막으로 넘긴 오픈매치 결과창 패널 쪽 (아틀라스 원본 좌표 갱신용).
     pub(super) atlas_panel_side: overmax_core::PanelSide,
+    /// 엔진에 마지막으로 넣은 설정.
+    capture_settings: Option<overmax_data::ScreenCaptureSettings>,
     /// 로그에 마지막으로 남긴 DXGI 실패 이유.
     logged_dxgi_failure: Option<String>,
 }
@@ -24,69 +26,31 @@ impl PlatformState {
         Self {
             cached_window_id: None,
             atlas_panel_side: overmax_core::PanelSide::Left,
+            capture_settings: None,
             logged_dxgi_failure: None,
         }
     }
 }
 
 impl DetectionWorker {
-    pub(super) fn configure_capture(&self, capturer: &mut AdaptiveCaptureEngine) {
-        let pref = self
-            .settings
-            .screen_capture
-            .engine
-            .parse()
-            .unwrap_or_default();
-        capturer.set_preferred_engine(pref);
-        let atlas_enabled = self.settings.screen_capture.enable_gpu_atlas;
-        capturer.set_enable_gpu_atlas(atlas_enabled);
+    /// 캡처 설정이 바뀌었으면 엔진에 넣는다.
+    fn apply_capture_settings(&mut self, capturer: &mut AdaptiveCaptureEngine) {
+        let wanted = &self.settings.screen_capture;
+        if self.platform.capture_settings.as_ref() == Some(wanted) {
+            return;
+        }
+        self.log(format!(
+            "[Detection] capture engine={} gpu_atlas={} hdr_sdr_white_level={:?}",
+            wanted.engine, wanted.enable_gpu_atlas, wanted.hdr_sdr_white_level
+        ));
+        capturer.set_preferred_engine(wanted.engine.parse().unwrap_or_default());
+        capturer.set_enable_gpu_atlas(wanted.enable_gpu_atlas);
         capturer.set_atlas_layout(Some(overmax_detect::atlas_layout_for_side(
             self.platform.atlas_panel_side,
         )));
-        let white_level = self.settings.screen_capture.hdr_sdr_white_level;
-        capturer.set_hdr_sdr_white_level(white_level);
+        capturer.set_hdr_sdr_white_level(wanted.hdr_sdr_white_level);
+        self.platform.capture_settings = Some(wanted.clone());
     }
-
-    pub(super) fn sync_capture_settings(
-        &self,
-        new_settings: &Settings,
-        capturer: &mut AdaptiveCaptureEngine,
-    ) {
-        let old_pref: overmax_capture::PreferredCaptureEngine = self
-            .settings
-            .screen_capture
-            .engine
-            .parse()
-            .unwrap_or_default();
-        let new_pref: overmax_capture::PreferredCaptureEngine = new_settings
-            .screen_capture
-            .engine
-            .parse()
-            .unwrap_or_default();
-        if old_pref != new_pref {
-            self.log(format!(
-                "[Detection] capture backend updated: {old_pref:?} -> {new_pref:?}"
-            ));
-            capturer.set_preferred_engine(new_pref);
-        }
-        let old_atlas = self.settings.screen_capture.enable_gpu_atlas;
-        let new_atlas = new_settings.screen_capture.enable_gpu_atlas;
-        if old_atlas != new_atlas {
-            self.log(format!(
-                "[Detection] gpu atlas updated: {old_atlas} -> {new_atlas}"
-            ));
-            capturer.set_enable_gpu_atlas(new_atlas);
-        }
-        let old_white_level = self.settings.screen_capture.hdr_sdr_white_level;
-        let new_white_level = new_settings.screen_capture.hdr_sdr_white_level;
-        if old_white_level != new_white_level {
-            self.log(format!(
-                "[Detection] hdr sdr white level updated: {old_white_level:?} -> {new_white_level:?}"
-            ));
-            capturer.set_hdr_sdr_white_level(new_white_level);
-        }
-    }
-
     pub(super) fn initial_detecting_output(&self, rect: WindowRect) -> DetectionOutput {
         self.detecting_output(Some(rect), None, None)
     }
@@ -97,6 +61,7 @@ impl DetectionWorker {
         capturer: &mut AdaptiveCaptureEngine,
         pipeline: &mut DetectionPipeline,
     ) -> TickFlow {
+        self.apply_capture_settings(capturer);
         self.tick(tracker, capturer, pipeline);
         TickFlow::Sleep
     }
@@ -240,6 +205,7 @@ impl DetectionWorker {
 #[cfg(test)]
 mod tests {
     use crate::detection_worker::tests::test_worker;
+    use overmax_capture::AdaptiveCaptureEngine;
 
     #[test]
     fn dxgi_failures_are_logged_once_per_change() {
@@ -251,6 +217,21 @@ mod tests {
         assert_eq!(lines.len(), 3, "{lines:?}");
         assert!(lines[0].ends_with("lost") && lines[1].ends_with("edge"));
         assert!(lines[2].contains("works again"));
+    }
+
+    #[test]
+    fn capture_settings_reach_the_engine_once_per_change() {
+        let (mut worker, log_rx, _detection_rx) = test_worker();
+        let mut capturer = AdaptiveCaptureEngine::new();
+        for engine in ["auto", "auto", "gdi", "gdi"] {
+            *worker.merged_settings.lock().unwrap() =
+                serde_json::json!({"screen_capture": {"engine": engine}});
+            worker.read_changed_settings();
+            worker.apply_capture_settings(&mut capturer);
+        }
+        let lines: Vec<_> = log_rx.try_iter().collect();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[1].contains("engine=gdi"));
     }
 
     #[test]

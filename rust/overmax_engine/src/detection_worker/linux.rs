@@ -113,15 +113,6 @@ impl PlatformState {
 }
 
 impl DetectionWorker {
-    pub(super) fn configure_capture(&self, _capturer: &mut AdaptiveCaptureEngine) {}
-
-    pub(super) fn sync_capture_settings(
-        &self,
-        _new_settings: &Settings,
-        _capturer: &mut AdaptiveCaptureEngine,
-    ) {
-    }
-
     pub(super) fn initial_detecting_output(&self, _rect: WindowRect) -> DetectionOutput {
         self.linux_detecting_output(None)
     }

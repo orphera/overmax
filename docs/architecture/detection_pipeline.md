@@ -38,13 +38,13 @@ Overmax 디텍션 파이프라인은 DJMAX RESPECT V 인게임 화면을 실시�
 * **타입 안전 Enum 체계**: 모든 모드/난이도는 `Mode` (`B4`, `B5`, `B6`, `B8`) 및 `Difficulty` (`Normal`, `Hard`, `Maximum`, `SC`) enum을 활용하여 타입 안전성 확보.
 * **버튼 모드**: 선곡창 ROI BGR 평균 색상 대조(<=60) / 결과창 독립 템플릿 매칭(`result_mode.rs`).
 * **난이도**: 선곡창 패널 상대 밝기 / 결과창 독립 템플릿 매칭(`result_diff.rs`).
-* **Max Combo 뱃지**: 사전 정의 대표 뱃지와 해시 거리 대조 (선곡창 <=10.0, 결과창 <=20.0).
+* **Max Combo 뱃지**: 사전 정의 대표 뱃지와 해시 거리 대조 (<=20.0).
 * **Rate & Score**: 픽셀 체크섬(`compute_pixel_checksum`) 변화 시에만 200ms 간격 1-Pass 템플릿 매칭(`digit.rs`) 실행. Score 역산값(`Rate = Score / 10,000`) 대조를 통한 교차 검증 및 오차 자동 보정 (불일치 시 Score 우선 판정).
 
 ### Stage 4: 원자적 상태 확정 및 DB 저장 (Atomic Commit & Sync)
 * **주요 모듈**: `rust/overmax_engine/src/detector/detection_pipeline.rs`, `rust/overmax_data/src/store/record_db.rs`
 * 추출된 정보를 단일 구조체 `PlayContext`로 결합.
-* 연속 3프레임 이상 100% 동일 시 `is_stable = true` 승인 후 `cache/record.db`에 upsert.
+* 연속 5프레임 100% 동일 시 `is_stable = true` 승인 후 `cache/record.db`에 upsert.
 
 ---
 
@@ -93,7 +93,7 @@ ROI 좌표 및 크기는 `rust/overmax_data/src/config/scene_config.rs` 및 `rus
 캡처 백엔드가 제공하는 단 **한 장의 `CapturedFrame` 메모리 버퍼**를 통째로 파이프라인에 전달하며, 모든 ROI 크롭과 CV/템플릿 매칭 연산이 그 단일 프레임에서 동시에 실행된다. 프레임 찢어짐(Tearing)이나 서로 다른 프레임의 정보가 섞이지 않는다.
 
 ### 2) 5중 DB 오기록 방지 통제망 (5-Layer Safeguards)
-1. **N프레임 다수결 검증 가드 (`is_stable == true`)**: `PlayContext` 전체 튜플이 연속 3프레임 이상 100% 토씨 하나 틀리지 않고 동일해야만 승인. 연출 롤링 중 노이즈는 저장 차단.
+1. **N프레임 다수결 검증 가드 (`is_stable == true`)**: `PlayContext` 전체 튜플이 연속 5프레임 100% 토씨 하나 틀리지 않고 동일해야만 승인. 연출 롤링 중 노이즈는 저장 차단.
 2. **최소 유효 판정률 가드 (`MIN_VALID_RATE = 80.0%`)**: DJMAX RESPECT V 유효 판정 기준인 80% 미만 수치나 미플레이(`0.0%`) 수치는 DB 저장 시도 100% 차단.
 3. **Score ↔ Rate 교차 역산 검증**: Rate 템플릿 매칭과 Score 템플릿 매칭(`Rate = Score / 10,000`) 대조로 0.1% 미만 오차 자동 보정 및 100% 초과 이상치 제거 (불일치 시 Score 우선 적용).
 4. **기록 갱신 전용 승인 (`only_if_improved`)**: 기존 DB 기록보다 Rate가 높거나 Max Combo를 새로 달성한 경우에만 DB를 업데이트.

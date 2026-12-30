@@ -103,11 +103,11 @@ impl Player {
             self.top50.cutoff_rating,
             self.top50.total_recorded_count,
         );
-        let flow = self
-            .session
-            .map_or(0.0, |session| session_flow_score(c.floor, rate, &session));
+        let flow = self.session.map_or(0.0, |session| {
+            session_flow_score(c.skill_floor, rate, &session)
+        });
         let skill = self.skill.for_diff(c.diff);
-        let reason = derive_recommend_reason(retry, top50, flow, rank, trend, c.floor, skill);
+        let reason = derive_recommend_reason(retry, top50, flow, rank, trend, c.skill_floor, skill);
         (retry + top50 + flow, reason)
     }
 }

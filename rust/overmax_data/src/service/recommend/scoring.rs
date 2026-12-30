@@ -114,7 +114,7 @@ pub fn rating_to_effective_floor(rating: f64, target_rate: f64) -> f64 {
     }
     // rating / (ratio * (200.0 / 15.0))
     // 16.1 / 16.2층 보스곡(Rating 최대 ~206) 수용을 위해 상한을 17.0으로 설정
-    (rating / (ratio * (200.0 / 15.0))).clamp(1.0, 17.0)
+    (rating / (ratio * (200.0 / 15.0))).min(17.0)
 }
 
 /// 상대 상승 모멘텀 판별 레이팅 편차 기준치 (개인 세션 평균 대비 +3.0점 이상)
@@ -266,7 +266,7 @@ impl GaussianSkill {
     };
 
     pub const DEFAULT_PAD: Self = Self {
-        mu: 8.0,
+        mu: 5.0,
         sigma: 2.0,
         sample_count: 0,
     };
@@ -310,7 +310,6 @@ impl SkillProfile {
 /// - 각 곡의 난이도와 정확도를 기준 적정 달성률(99.0%) 기준의 환산 실력 난이도(Effective Floor)로
 ///   바꾸어, 단순 액면 난이도 대신 실질 실력 분포를 추정한다.
 ///   (예: SC 12 100% -> 12.63층 상향 인정, SC 15 95% -> 10.26층 하향 환산)
-/// - 샘플이 부족할 경우 Cross-Track Fallback을 통해 상호 보완한다.
 pub(crate) fn derive_skill_profile<F>(
     top50: &crate::store::record_db::VArchiveTop50Summary,
     find_floor: &F,
@@ -329,7 +328,7 @@ where
             let floor = find_floor(sid, m, d);
             let rate = top50.rate_map.get(&(sid, m, d)).copied().unwrap_or(0.0);
             let eff_floor = if floor > 0.0 && rate > 0.0 {
-                (floor * (rate_to_rate_ratio(rate) / target_ratio)).clamp(1.0, 17.0)
+                (floor * (rate_to_rate_ratio(rate) / target_ratio)).min(17.0)
             } else {
                 0.0
             };
@@ -368,17 +367,12 @@ where
     let mut sc_skill = compute_gaussian(&sc_floors, GaussianSkill::DEFAULT_SC);
     let mut pad_skill = compute_gaussian(&pad_floors, GaussianSkill::DEFAULT_PAD);
 
-    // Cross-Track Fallback: 한쪽 트랙의 기록이 전무할 때 상대 트랙으로부터 유연하게 실력대 추정
-    // sample_count는 derive_recommended_level에서 글로벌 앵커 유효성 게이트(sample_count > 0)를
-    // 활성화하기 위한 가상 표본 수로 상속된다.
-    if sc_skill.sample_count > 0 && pad_skill.sample_count == 0 {
-        let pad_mu = (sc_skill.mu + 1.0).clamp(1.0, 15.0);
-        pad_skill = GaussianSkill::new(pad_mu, sc_skill.sigma, sc_skill.sample_count);
-    } else if pad_skill.sample_count > 0 && sc_skill.sample_count == 0 {
-        let sc_mu = (pad_skill.mu - 1.0).clamp(1.0, 15.0);
-        sc_skill = GaussianSkill::new(sc_mu, pad_skill.sigma, pad_skill.sample_count);
+    // 한쪽에만 기록이 있으면 다른 쪽도 같은 실력으로 본다. 층은 SC와 NM/HD/MX가 같은 눈금이다.
+    if pad_skill.sample_count == 0 {
+        pad_skill = sc_skill;
+    } else if sc_skill.sample_count == 0 {
+        sc_skill = pad_skill;
     }
-
     SkillProfile {
         sc: sc_skill,
         pad: pad_skill,
@@ -387,6 +381,7 @@ where
 
 /// SkillProfile 기반 장기 실력대 및 최근 세션 모멘텀을 결합하여 인게임 공식 레벨 라벨(예: "SC 13", "12")을 도출한다.
 /// - 선곡창 커서(현재 곡)에 반응하지 않고 플레이어의 실력/세션 상태만으로 결정된다.
+/// - 계산은 모두 층으로 하고, NM/HD/MX는 적을 때만 공식 레벨로 바꾼다.
 /// - SC 및 일반(Pad) 2-Track 실력 프로필을 기반으로 하여, 패턴 변경 시에도 일관된 기준을 유지한다.
 /// - 세션 주력곡 플레이가 누적됨에 따라 세션 데이터를 점진적으로(스근하게) 블렌딩한다.
 pub(crate) fn derive_recommended_level(
@@ -461,66 +456,57 @@ pub(crate) fn derive_recommended_level(
         }
     };
 
-    // 5. 컨디션 모멘텀 오프셋 적용
+    // 5. 컨디션 모멘텀 오프셋 적용. 1층 아래에서는 0.3층이 세 레벨이라 그대로 둔다.
     let target_floor = match trend_state.map(|s| s.trend) {
-        Some(SessionTrend::Climbing) => base_floor + 0.3,
-        Some(SessionTrend::Recovery) => (base_floor - 0.3).max(1.0),
-        Some(SessionTrend::Steady) | None => base_floor,
+        Some(SessionTrend::Climbing) if base_floor >= 1.0 => base_floor + 0.3,
+        Some(SessionTrend::Recovery) if base_floor >= 1.0 => (base_floor - 0.3).max(1.0),
+        _ => base_floor,
     };
-
-    let level_num = target_floor.round() as u32;
-    let clamped_level = level_num.clamp(1, 15);
+    let sc_level = |floor: f64| (floor.round() as u32).clamp(1, 15);
 
     if is_sc {
-        Some(format!("SC {}", clamped_level))
-    } else if clamped_level <= 10 {
-        // 패드 10 이하: SC 대응이 없는 순수 패드 난이도 영역이므로 단독 표기
-        Some(format!("{}", clamped_level))
+        return Some(format!("SC {}", sc_level(target_floor)));
+    }
+    let level = floor_to_pad_level(target_floor);
+    if level <= 10 {
+        return Some(level.to_string());
+    }
+    // 고난도 구간이므로 SC 실력을 함께 적는다.
+    let sc = &skill_profile.sc;
+    let sc_floor = if sc.sample_count > 0 {
+        sc.mu
     } else {
-        // 패드 11~15: 고난도 구간이므로 대응 SC 레벨을 친절히 병기
-        let sc_equiv = if skill_profile.sc.sample_count > 0 {
-            (skill_profile.sc.mu.round() as u32).clamp(1, 15)
-        } else {
-            pad_level_to_sc_equivalent(clamped_level).unwrap_or(clamped_level)
-        };
-        Some(format!("{} (SC {})", clamped_level, sc_equiv))
-    }
+        target_floor
+    };
+    Some(format!("{level} (SC {})", sc_level(sc_floor)))
 }
 
-/// 패드 공식 레벨(1~15)을 V-Archive 비공식 난이도 중앙값(Median) 기준의 SC 레벨로 환산한다.
-/// - 10 이하: 순수 패드 영역 (SC 대응 없음 -> None)
-/// - 11~12: SC 2~3 (중앙값 SC 2.3)
-/// - 13: SC 4 (중앙값 SC 4.3)
-/// - 14: SC 7 (중앙값 SC 7.1)
-/// - 15: SC 9 (중앙값 SC 9.1)
-pub fn pad_level_to_sc_equivalent(pad_level: u32) -> Option<u32> {
-    match pad_level {
-        15 => Some(9),
-        14 => Some(7),
-        13 => Some(4),
-        12 => Some(3),
-        11 => Some(2),
-        _ => None,
-    }
-}
-
-/// SC Floor(1.0 ~ 15.0)를 패드 공식 레벨(1~15)로 환산한다.
-pub fn sc_floor_to_pad_equivalent(sc_floor: f64) -> u32 {
-    if sc_floor >= 8.5 {
+/// 층(비공식 난이도)에 해당하는 NM/HD/MX의 공식 레벨. SC는 층과 레벨이 거의 같아서 바꾸지 않는다.
+/// V-Archive는 공식 10레벨 이하에 층을 거의 매기지 않는다. 그 아래는 1층 밑을 똑같이 나눠 쓴다.
+pub(crate) fn floor_to_pad_level(floor: f64) -> u32 {
+    if floor >= 8.5 {
         15
-    } else if sc_floor >= 5.8 {
+    } else if floor >= 5.8 {
         14
-    } else if sc_floor >= 3.5 {
+    } else if floor >= 3.5 {
         13
-    } else if sc_floor >= 1.5 {
+    } else if floor >= 1.5 {
         12
-    } else if sc_floor >= 1.0 {
-        11
     } else {
-        (sc_floor.round() as u32).clamp(1, 10)
+        ((floor * 11.0).round() as u32).clamp(1, 11)
     }
 }
 
+/// 층이 없는 NM/HD/MX 패턴의 층. `floor_to_pad_level`의 거꾸로다.
+pub(crate) fn pad_level_to_floor(level: u32) -> f64 {
+    match level {
+        15.. => 9.0,
+        14 => 7.0,
+        13 => 4.5,
+        12 => 2.5,
+        _ => f64::from(level) / 11.0,
+    }
+}
 /// 후보 곡의 각 레인별 점수를 바탕으로 가장 지배적인 추천 사유를 도출한다.
 /// - 실력 분포(GaussianSkill)를 기반으로 도메인 가드를 적용하여 비정상적인 뱃지(고난도 REST 등) 부여를 원천 차단한다.
 pub(crate) fn derive_recommend_reason(

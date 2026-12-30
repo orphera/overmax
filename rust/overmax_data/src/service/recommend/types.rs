@@ -136,7 +136,9 @@ pub(crate) struct RawCandidate<'a> {
     pub mode: Mode,
     pub diff: Difficulty,
     pub level: Option<u32>,
+    /// 화면과 IPC로 나가는 값. 비공식 난이도가 없으면 공식 레벨이다.
     pub floor: f64,
+    pub skill_floor: f64,
     pub floor_name: Option<Arc<str>>,
     pub rate: Option<f64>,
     pub is_max_combo: bool,

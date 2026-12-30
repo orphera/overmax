@@ -8,8 +8,9 @@ use crate::community::client::VArchiveDB;
 use crate::service::recommend::local::LocalFloorRecommender;
 use crate::service::recommend::scoring::{
     calculate_performance_rating, derive_recommend_reason, derive_recommended_level,
-    derive_skill_profile, retry_priority, session_flow_score, top50_boundary_score, GaussianSkill,
-    SessionPlayInfo, SessionTrend, SessionTrendState, SkillProfile,
+    derive_skill_profile, floor_to_pad_level, pad_level_to_floor, retry_priority,
+    session_flow_score, top50_boundary_score, GaussianSkill, SessionPlayInfo, SessionTrend,
+    SessionTrendState, SkillProfile,
 };
 use crate::service::recommend::strategy::now_unix;
 use crate::service::recommend::{
@@ -318,33 +319,24 @@ fn test_derive_recommended_level() {
         None
     );
 
-    // 6. Top 50 기록이 없고 세션 기록만 1판 있을 때:
-    // 6-1. 패드 11 (고난도, SC 대응 구간) -> "11 (SC 2)" 병기
-    let normal_play_11 = vec![SessionPlayInfo {
-        rating: 139.3,
-        floor: 11.0,
-        rate: 99.0,
-        diff: Difficulty::MX,
-        is_max_combo: false,
-        updated_at: now - 100,
-    }];
+    // 6. Top 50 기록이 없고 세션 기록만 1판 있을 때
+    let one_play = |floor| {
+        let play = SessionPlayInfo {
+            rating: calculate_performance_rating(floor, 99.0),
+            floor,
+            rate: 99.0,
+            diff: Difficulty::MX,
+            is_max_combo: false,
+            updated_at: now - 100,
+        };
+        derive_recommended_level(None, &[play], Difficulty::MX, &empty_profile, 99.0).unwrap()
+    };
+    assert_eq!(one_play(2.3), "12 (SC 2)");
+    assert_eq!(one_play(7.0), "14 (SC 7)");
     assert_eq!(
-        derive_recommended_level(None, &normal_play_11, Difficulty::MX, &empty_profile, 99.0),
-        Some("11 (SC 2)".to_string())
-    );
-
-    // 5-2. 패드 8 (저난도, 패드 10 이하) -> "8" 단독 표기
-    let normal_play_8 = vec![SessionPlayInfo {
-        rating: 101.3,
-        floor: 8.0,
-        rate: 99.0,
-        diff: Difficulty::HD,
-        is_max_combo: false,
-        updated_at: now - 100,
-    }];
-    assert_eq!(
-        derive_recommended_level(None, &normal_play_8, Difficulty::HD, &empty_profile, 99.0),
-        Some("8".to_string())
+        one_play(pad_level_to_floor(8)),
+        "8",
+        "10 이하는 SC를 함께 적지 않는다"
     );
 }
 
@@ -1081,9 +1073,8 @@ fn test_skill_profile_estimation_and_cross_track_fallback() {
     assert!((profile.sc.mu - 12.4).abs() < 0.001);
     assert!(profile.sc.sigma >= 0.8 && profile.sc.sigma <= 2.5);
 
-    // Pad Profile (Cross-track fallback from SC mu 12.4 -> 13.4 clamped, inheriting SC sample strength)
-    assert_eq!(profile.pad.sample_count, 5);
-    assert!((profile.pad.mu - 13.4).abs() < 0.001);
+    // NM/HD/MX 기록이 없으면 SC와 같은 실력으로 본다.
+    assert_eq!(profile.pad, profile.sc);
 }
 
 #[test]
@@ -1253,7 +1244,7 @@ fn test_pad_patterns_maintain_consistent_footer_level_across_nm_hd_mx() {
     assert!(db.initialize());
 
     let conn = db.open_conn().unwrap();
-    // Top 50에 SC 12.2 기록 (Rating 154.5) -> SC 실력 mu ~ 12.2, Pad 실력 mu ~ 13.2
+    // Top 50에 SC 12.2 기록 (Rating 154.5) -> SC 실력 mu ~ 12.2, Pad 실력도 같다
     let json = serde_json::json!({
         "score": 99.5,
         "maxCombo": true,
@@ -1285,7 +1276,7 @@ fn test_pad_patterns_maintain_consistent_footer_level_across_nm_hd_mx() {
     let footer_sc1 = recommender.recommend(&ctx_sc1);
     assert_eq!(footer_sc1.recommended_level, Some("SC 12".to_string()));
 
-    // 2. 패드 패턴 NM 조회 (Song 1 NM - 공식 레벨 4) -> Pad 추천 "13"
+    // 2. 패드 패턴 NM 조회 (Song 1 NM - 공식 레벨 4) -> Pad 추천 "15"
     let ctx_nm = RecommendContext {
         song_id: 1,
         button_mode: Mode::B4,
@@ -1297,7 +1288,7 @@ fn test_pad_patterns_maintain_consistent_footer_level_across_nm_hd_mx() {
     };
     let footer_nm = recommender.recommend(&ctx_nm);
 
-    // 3. 패드 패턴 HD 조회 (Song 2 HD - 비공식 floor 3.2 존재) -> Pad 추천 동일하게 "13" 유지!
+    // 3. 패드 패턴 HD 조회 (Song 2 HD - 비공식 floor 3.2 존재) -> Pad 추천 동일하게 "15" 유지!
     let ctx_hd = RecommendContext {
         song_id: 2,
         button_mode: Mode::B4,
@@ -1309,7 +1300,7 @@ fn test_pad_patterns_maintain_consistent_footer_level_across_nm_hd_mx() {
     };
     let footer_hd = recommender.recommend(&ctx_hd);
 
-    // 4. 패드 패턴 MX 조회 (Song 2 MX - 비공식 floor 5.1 존재) -> Pad 추천 동일하게 "13" 유지!
+    // 4. 패드 패턴 MX 조회 (Song 2 MX - 비공식 floor 5.1 존재) -> Pad 추천 동일하게 "15" 유지!
     let ctx_mx = RecommendContext {
         song_id: 2,
         button_mode: Mode::B4,
@@ -1324,7 +1315,7 @@ fn test_pad_patterns_maintain_consistent_footer_level_across_nm_hd_mx() {
     // [핵심 검증]: NM, HD, MX 어느 패턴을 가리키든 Pad 추천 레벨은 100% 동일하게 일관성 유지!
     assert_eq!(
         footer_nm.recommended_level,
-        Some("13 (SC 12)".to_string()),
+        Some("15 (SC 12)".to_string()),
         "NM cursor recommendation"
     );
     assert_eq!(
@@ -1552,12 +1543,43 @@ fn test_skill_profile_estimation_uses_effective_floor_from_performance_rating() 
     assert_eq!(footer_level, Some("SC 11".to_string()));
 }
 
+/// NM/HD/MX만 99%로 친 사람의 권장 레벨은 친 레벨이다. 층이 있든 없든 같다.
+#[test]
+fn recommended_pad_level_is_the_level_that_was_played() {
+    let songs = [
+        (1, 15, Some("9.2")),
+        (2, 13, Some("4.2")),
+        (3, 13, None),
+        (4, 10, None),
+        (5, 6, None),
+    ];
+    for (id, level, floor_name) in songs {
+        let song = serde_json::json!({
+            "name": "Song", "title": id.to_string(), "composer": "Artist", "dlcCode": "RV",
+            "patterns": { "4B": { "MX": { "level": level, "floorName": floor_name } } }
+        });
+        let mut vdb = VArchiveDB::new();
+        vdb.songs = vec![serde_json::from_value(song).unwrap()];
+        let dir = tempfile::tempdir().unwrap();
+        let mut db =
+            crate::store::record_db::RecordDB::new(dir.path().join("record.db"), Some("1"));
+        assert!(db.initialize());
+        db.upsert(id, Mode::B4, Difficulty::MX, 99.0, false, false);
+        let recommender =
+            Recommender::new(Arc::new(vdb), Arc::new(RecordManager::new(Arc::new(db))));
+        let mut ctx = ctx(id);
+        ctx.difficulty = Difficulty::MX;
+        let shown = recommender.recommend(&ctx).recommended_level.unwrap();
+        assert_eq!(
+            shown.split(' ').next(),
+            Some(level.to_string().as_str()),
+            "{shown}"
+        );
+    }
+}
+
 #[test]
 fn test_varchive_unofficial_floor_offsets_and_pad_integration() {
-    use crate::service::recommend::scoring::{
-        pad_level_to_sc_equivalent, sc_floor_to_pad_equivalent,
-    };
-
     // 1. 비공식 난이도 .1 (-0.3), .2 (0.0), .3 (+0.3) 오프셋 파싱 검증
     let str_13_2: std::sync::Arc<str> = "13.2".into();
     let str_13_1: std::sync::Arc<str> = "13.1".into();
@@ -1573,39 +1595,14 @@ fn test_varchive_unofficial_floor_offsets_and_pad_integration() {
         (LocalFloorRecommender::parse_floor_value(Some(&str_13_3)).unwrap() - 13.3).abs() < 1e-6
     );
 
-    // 2. 패드 레벨 <-> SC 레벨 상호 환산 매핑 검증
-    assert_eq!(pad_level_to_sc_equivalent(15), Some(9));
-    assert_eq!(pad_level_to_sc_equivalent(14), Some(7));
-    assert_eq!(pad_level_to_sc_equivalent(13), Some(4));
-    assert_eq!(pad_level_to_sc_equivalent(12), Some(3));
-    assert_eq!(pad_level_to_sc_equivalent(11), Some(2));
-    assert_eq!(pad_level_to_sc_equivalent(10), None); // 패드 10 이하는 SC 대응 없음
-
-    assert_eq!(sc_floor_to_pad_equivalent(9.1), 15);
-    assert_eq!(sc_floor_to_pad_equivalent(7.1), 14);
-    assert_eq!(sc_floor_to_pad_equivalent(4.3), 13);
-    assert_eq!(sc_floor_to_pad_equivalent(2.3), 12);
-
-    // 3. 푸터 권장 난이도 포맷팅 검증
+    // 2. 공식 레벨을 층으로 바꿨다가 되돌리면 그대로다.
+    for level in 1..=15 {
+        assert_eq!(floor_to_pad_level(pad_level_to_floor(level)), level);
+    }
     let empty_profile = SkillProfile {
         sc: GaussianSkill::DEFAULT_SC,
         pad: GaussianSkill::DEFAULT_PAD,
     };
-
-    // 패드 14 플레이 시 -> "14 (SC 7)"
-    let play_14 = vec![SessionPlayInfo {
-        rating: 177.3,
-        floor: 14.0,
-        rate: 99.0,
-        diff: Difficulty::MX,
-        is_max_combo: false,
-        updated_at: 1000,
-    }];
-    assert_eq!(
-        derive_recommended_level(None, &play_14, Difficulty::MX, &empty_profile, 99.0),
-        Some("14 (SC 7)".to_string())
-    );
-
     // 4. 비공식 16층 보스곡 (16.1, 16.2) 처리 및 인게임 표기(SC 15) 클램프 검증
     let str_16_1: std::sync::Arc<str> = "16.1".into();
     let str_16_2: std::sync::Arc<str> = "16.2".into();

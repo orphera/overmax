@@ -115,7 +115,7 @@ impl Recommender {
         let mut candidates = local.same_floor(ctx);
         let player =
             (ctx.strategy == RecommendStrategy::Smart && !candidates.is_empty()).then(|| {
-                let find_floor = |id, mode, diff| local.find_pattern_floor(id, mode, diff);
+                let find_floor = |id, mode, diff| local.skill_floor(id, mode, diff);
                 Player::load(&local.rdb, find_floor, ctx.button_mode, ctx.target_rate)
             });
 

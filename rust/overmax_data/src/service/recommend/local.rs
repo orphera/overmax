@@ -6,14 +6,31 @@ use overmax_core::{Difficulty, Mode};
 use crate::community::client::{PatternInfo, VArchiveDB};
 use crate::service::record_manager::RecordManager;
 
+use super::scoring::pad_level_to_floor;
 use super::types::{RawCandidate, RecommendContext};
 
-/// 난이도를 견줄 수 있는 묶음. 비공식 난이도가 없는 패턴은 공식 레벨로 견준다.
+/// 패턴의 난이도. 비공식 난이도(층)가 없으면 공식 레벨이다. 같은 것끼리만 추천한다.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Scale {
-    Unofficial,
-    OfficialSc,
-    OfficialPad,
+enum Floor {
+    Unofficial(f64),
+    OfficialSc(u32),
+    OfficialPad(u32),
+}
+
+impl Floor {
+    fn value(self) -> f64 {
+        match self {
+            Self::Unofficial(floor) => floor,
+            Self::OfficialSc(level) | Self::OfficialPad(level) => f64::from(level),
+        }
+    }
+
+    fn on_skill_scale(self) -> f64 {
+        match self {
+            Self::OfficialPad(level) => pad_level_to_floor(level),
+            _ => self.value(),
+        }
+    }
 }
 
 /// 같은 층의 패턴을 찾는다.
@@ -52,18 +69,16 @@ impl LocalFloorRecommender {
         s.parse::<f64>().ok()
     }
 
-    fn floor(pattern: &PatternInfo, diff: Difficulty) -> Option<(Scale, f64)> {
+    fn floor(pattern: &PatternInfo, diff: Difficulty) -> Option<Floor> {
         if let Some(floor) = Self::parse_floor_value(pattern.floor_name.as_ref()) {
-            return Some((Scale::Unofficial, floor));
+            return Some(Floor::Unofficial(floor));
         }
-        let scale = if diff.is_sc() {
-            Scale::OfficialSc
+        Some(if diff.is_sc() {
+            Floor::OfficialSc(pattern.level?)
         } else {
-            Scale::OfficialPad
-        };
-        Some((scale, f64::from(pattern.level?)))
+            Floor::OfficialPad(pattern.level?)
+        })
     }
-
     /// 고른 패턴과 같은 모드, 같은 층의 패턴과 그 기록. 고른 패턴도 들어 있다.
     pub fn same_floor(&self, ctx: &RecommendContext) -> Vec<RawCandidate<'_>> {
         let mode = ctx.button_mode;
@@ -90,7 +105,8 @@ impl LocalFloorRecommender {
                     mode,
                     diff,
                     level: p.level,
-                    floor: floor.1,
+                    floor: floor.value(),
+                    skill_floor: floor.on_skill_scale(),
                     floor_name: p.floor_name.clone(),
                     rate: None,
                     is_max_combo: false,
@@ -130,14 +146,13 @@ impl LocalFloorRecommender {
         owned
     }
 
-    /// 실력을 잴 때 쓰는 층. 비공식 난이도가 없으면 공식 레벨이다.
-    pub fn find_pattern_floor(&self, song_id: i32, mode: Mode, diff: Difficulty) -> f64 {
+    /// 실력을 잴 때 쓰는 층. 비공식 난이도가 없으면 공식 레벨에서 짐작한다. 모르면 0이다.
+    pub fn skill_floor(&self, song_id: i32, mode: Mode, diff: Difficulty) -> f64 {
         self.vdb
             .search_by_id(song_id)
             .and_then(|song| Self::floor(song.get_pattern(mode, diff)?, diff))
-            .map_or(0.0, |(_, floor)| floor)
+            .map_or(0.0, |floor| floor.on_skill_scale())
     }
-
     fn merge_record_rates(&self, candidates: &mut [RawCandidate<'_>]) {
         let song_ids: Vec<i32> = candidates.iter().map(|c| c.song_id).collect();
         let rate_map = self.rdb.get_rate_map(&song_ids);

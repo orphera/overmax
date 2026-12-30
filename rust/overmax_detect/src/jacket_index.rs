@@ -16,15 +16,6 @@ pub trait JacketIndex {
     /// 매칭 성공으로 볼 최소 유사도.
     fn similarity_threshold(&self) -> f32;
 
-    /// 자켓 ROI가 자켓 DB 대표 분포 근처인지 보는 사전 게이트.
-    fn check_centroid_kernel(
-        &self,
-        data: &[u8],
-        width: usize,
-        height: usize,
-        channels: usize,
-    ) -> bool;
-
     /// 가장 유사한 자켓을 찾는다.
     fn match_jacket(
         &self,

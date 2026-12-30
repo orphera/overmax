@@ -771,11 +771,9 @@ fn test_diagnose_unknown_snapshots() {
             image::ColorType::Rgba8,
         );
 
-        let centroid_pass = matcher.check_centroid_kernel(&fs_jacket, 60, 60, 4);
         let res = matcher.match_jacket(&fs_jacket, 60, 60, 4);
 
         println!("\n--- Diagnostic for {} ---", fname);
-        println!("  Centroid kernel pass: {}", centroid_pass);
         if let Some(m) = res {
             println!(
                 "  Best Match (threshold=0.0): ID={}, Similarity={:.4}",
@@ -1111,14 +1109,8 @@ fn test_all_snapshots_summary() {
             fs_j.extend_from_slice(&bgra[start..start + 60 * 4]);
         }
         let fs_match = matcher.match_jacket(&fs_j, 60, 60, 4);
-        let fs_cpass = matcher.check_centroid_kernel(&fs_j, 60, 60, 4);
         let fs_str = if let Some(m) = fs_match {
-            format!(
-                "ID={}, s={:.3}{}",
-                m.image_id,
-                m.similarity,
-                if fs_cpass { "" } else { " (C-FAIL)" }
-            )
+            format!("ID={}, s={:.3}", m.image_id, m.similarity)
         } else {
             "None".to_string()
         };
@@ -1130,14 +1122,8 @@ fn test_all_snapshots_summary() {
             res_j.extend_from_slice(&bgra[start..start + 60 * 4]);
         }
         let res_match = matcher.match_jacket(&res_j, 60, 60, 4);
-        let res_cpass = matcher.check_centroid_kernel(&res_j, 60, 60, 4);
         let res_str = if let Some(m) = res_match {
-            format!(
-                "ID={}, s={:.3}{}",
-                m.image_id,
-                m.similarity,
-                if res_cpass { "" } else { " (C-FAIL)" }
-            )
+            format!("ID={}, s={:.3}", m.image_id, m.similarity)
         } else {
             "None".to_string()
         };

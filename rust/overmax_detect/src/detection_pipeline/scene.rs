@@ -107,18 +107,6 @@ fn detect_result_scene_via_edge(
     if gate_ok {
         let jacket = jacket_roi.and_then(frame, |jacket_img| Some(jacket_img.to_image_region()))?;
 
-        // 1차 초고속 게이트: Centroid Kernel 사전 검사 (결과창 노이즈로 인한 98ms 스파이크 차단)
-        let kernel_ok = matcher.check_centroid_kernel(
-            &jacket.bgra,
-            jacket.width as usize,
-            jacket.height as usize,
-            4,
-        );
-
-        if !kernel_ok {
-            return None;
-        }
-
         // 결과창 재킷 매칭 시도
         let mut song_id = None;
         if let Some(match_res) = matcher.match_jacket(
@@ -155,7 +143,7 @@ fn detect_result_scene_via_edge(
 }
 
 /// 선곡 계열 씬의 공통 자켓 게이트 체인:
-/// ROI 크롭 → Centroid Kernel 게이트 → 카테고리 띠 단색성 검사 → 자켓 유사도 매칭.
+/// ROI 크롭 → 카테고리 띠 단색성 검사 → 자켓 유사도 매칭.
 /// 성공 시 (song_id, similarity), 실패 시 거절 단계가 기록된 SceneMissDiag를 반환한다.
 fn run_jacket_match_gate(
     frame: &CapturedFrame,
@@ -172,18 +160,6 @@ fn run_jacket_match_gate(
         return (None, diag);
     };
 
-    // 1차 게이트: Centroid Kernel 사전 검사
-    if !matcher.check_centroid_kernel(
-        &jacket.bgra,
-        jacket.width as usize,
-        jacket.height as usize,
-        4,
-    ) {
-        diag.centroid_rejected = true;
-        return (None, diag);
-    }
-
-    // 2차 게이트: 카테고리 띠 단색성 검사
     if !check_category_band_solid(frame, jacket_roi, rois.scale()) {
         diag.band_rejected = true;
         return (None, diag);
@@ -224,7 +200,6 @@ pub(super) fn parse_static_scene(
 
     // 실패 원인 진단: 두 후보 중 관측된 최악의 게이트 상태를 병합
     let diag = SceneMissDiag {
-        centroid_rejected: fs_diag.centroid_rejected && om_diag.centroid_rejected,
         band_rejected: fs_diag.band_rejected && om_diag.band_rejected,
         top_similarity: match (fs_diag.top_similarity, om_diag.top_similarity) {
             (Some(a), Some(b)) => Some(a.max(b)),

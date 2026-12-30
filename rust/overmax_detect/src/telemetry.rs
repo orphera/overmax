@@ -579,8 +579,6 @@ pub struct PipelineTelemetrySnapshot {
     pub scene_poll_misses: u32,
     /// 미스 시 관측된 썸네일 diff 최댓값 (게이트 임계 2.5 대조용)
     pub scene_miss_max_thumb_diff: f32,
-    /// Centroid Kernel 게이트 동시 거절 횟수
-    pub scene_miss_centroid_rejects: u32,
     /// 카테고리 띠 검사 동시 탈락 횟수
     pub scene_miss_band_rejects: u32,
     /// 유사도 미달로 탈락한 경우의 최저 top-similarity (0.0 = 해당 없음)
@@ -599,7 +597,6 @@ pub struct PipelineStatsCollector {
     pub unknown_frames: u32,
     pub scene_poll_misses: u32,
     pub scene_miss_max_thumb_diff: f32,
-    pub scene_miss_centroid_rejects: u32,
     pub scene_miss_band_rejects: u32,
     pub scene_miss_min_top_similarity: f32,
     pub match_jacket_count: u32,
@@ -624,7 +621,6 @@ impl PipelineStatsCollector {
             unknown_frames: 0,
             scene_poll_misses: 0,
             scene_miss_max_thumb_diff: 0.0,
-            scene_miss_centroid_rejects: 0,
             scene_miss_band_rejects: 0,
             scene_miss_min_top_similarity: 0.0,
             match_jacket_count: 0,
@@ -644,9 +640,7 @@ impl PipelineStatsCollector {
                 self.scene_miss_max_thumb_diff = diff;
             }
         }
-        if diag.centroid_rejected {
-            self.scene_miss_centroid_rejects += 1;
-        } else if diag.band_rejected {
+        if diag.band_rejected {
             self.scene_miss_band_rejects += 1;
         }
         if let Some(sim) = diag.top_similarity {
@@ -693,7 +687,6 @@ impl PipelineStatsCollector {
             unknown_frames: self.unknown_frames,
             scene_poll_misses: self.scene_poll_misses,
             scene_miss_max_thumb_diff: self.scene_miss_max_thumb_diff,
-            scene_miss_centroid_rejects: self.scene_miss_centroid_rejects,
             scene_miss_band_rejects: self.scene_miss_band_rejects,
             scene_miss_min_top_similarity: if self.scene_miss_min_top_similarity == f32::MAX {
                 0.0
@@ -717,7 +710,6 @@ impl PipelineStatsCollector {
         self.unknown_frames = 0;
         self.scene_poll_misses = 0;
         self.scene_miss_max_thumb_diff = 0.0;
-        self.scene_miss_centroid_rejects = 0;
         self.scene_miss_band_rejects = 0;
         self.scene_miss_min_top_similarity = 0.0;
         self.match_jacket_count = 0;

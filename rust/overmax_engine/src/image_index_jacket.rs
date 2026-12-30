@@ -32,18 +32,6 @@ impl JacketIndex for ImageIndexJacket {
     }
 
     #[inline]
-    fn check_centroid_kernel(
-        &self,
-        data: &[u8],
-        width: usize,
-        height: usize,
-        channels: usize,
-    ) -> bool {
-        self.matcher
-            .check_centroid_kernel(data, width, height, channels)
-    }
-
-    #[inline]
     fn match_jacket(
         &self,
         data: &[u8],

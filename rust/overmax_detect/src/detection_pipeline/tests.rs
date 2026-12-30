@@ -3,7 +3,7 @@ use crate::jacket_index::{JacketHit, JacketIndex};
 use overmax_frame::CapturedFrame;
 
 /// 적재되지 않은 `ImageIndexDb`(엔트리 0개)와 같은 동작을 하는 테스트용 자켓 인덱스:
-/// 매칭 결과 없음, centroid 게이트 통과, 지정한 임계값.
+/// 매칭 결과 없음, 지정한 임계값.
 struct StubJacketIndex {
     ready: bool,
     threshold: f32,
@@ -24,9 +24,6 @@ impl JacketIndex for StubJacketIndex {
     }
     fn similarity_threshold(&self) -> f32 {
         self.threshold
-    }
-    fn check_centroid_kernel(&self, _: &[u8], _: usize, _: usize, _: usize) -> bool {
-        true
     }
     fn match_jacket(&self, _: &[u8], _: usize, _: usize, _: usize) -> Option<JacketHit> {
         None
@@ -422,7 +419,7 @@ fn scene_poll_miss_flips_to_unknown_and_records_diag() {
 
     let snap = pipeline.stats.maybe_take_snapshot(0.0).unwrap();
     assert_eq!(snap.scene_poll_misses, 1);
-    assert!(snap.scene_miss_band_rejects > 0 || snap.scene_miss_centroid_rejects > 0);
+    assert_eq!(snap.scene_miss_band_rejects, 1);
 }
 
 #[test]

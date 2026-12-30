@@ -51,8 +51,6 @@ pub struct DetectionOutput {
 /// 씬 폴링 파싱 실패 시의 원인 진단 정보 (텔레메트리 수집용)
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SceneMissDiag {
-    /// 자켓 Centroid Kernel 1차 게이트에서 거절된 경우
-    pub centroid_rejected: bool,
     /// 카테고리 띠 단색성 검사에서 탈락한 경우
     pub band_rejected: bool,
     /// 매칭은 했으나 유사도 임계 미달일 때의 최고 유사도

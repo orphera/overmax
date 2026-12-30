@@ -391,7 +391,7 @@ impl DetectionWorker {
     fn log_telemetry_snapshot(&self, snap: &overmax_detect::PipelineTelemetrySnapshot) {
         use overmax_detect::format_duration_us;
         let msg = format!(
-            "[Telemetry] 5s snap ({:.1}s): capture={}(max {}) detect={}(max {}) [scene={}(max {}), jacket={}(max {}), play={}(max {})] | active={} unknown={} match_hits={} miss={} maxdiff={:.1} cg={} band={} minsim={:.3}",
+            "[Telemetry] 5s snap ({:.1}s): capture={}(max {}) detect={}(max {}) [scene={}(max {}), jacket={}(max {}), play={}(max {})] | active={} unknown={} match_hits={} miss={} maxdiff={:.1} band={} minsim={:.3}",
             snap.period_sec,
             format_duration_us(snap.capture_avg_us),
             format_duration_us(snap.capture_max_us),
@@ -408,7 +408,6 @@ impl DetectionWorker {
             snap.match_jacket_count,
             snap.scene_poll_misses,
             snap.scene_miss_max_thumb_diff,
-            snap.scene_miss_centroid_rejects,
             snap.scene_miss_band_rejects,
             snap.scene_miss_min_top_similarity
         );

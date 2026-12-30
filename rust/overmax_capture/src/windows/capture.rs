@@ -37,7 +37,8 @@ const DXGI_RETRY_INTERVAL: Duration = Duration::from_secs(3);
 pub struct AdaptiveCaptureEngine {
     gdi: GdiCaptureEngine,
     dxgi: Option<DxgiCaptureEngine>,
-    dxgi_failed_at: Option<Instant>,
+    /// DXGI를 쓰지 못하고 있는 이유와 마지막으로 실패한 때.
+    dxgi_failure: Option<(Instant, String)>,
     preferred_engine: PreferredCaptureEngine,
     enable_gpu_atlas: bool,
     atlas_layout: Option<AtlasLayout>,
@@ -50,7 +51,7 @@ impl AdaptiveCaptureEngine {
         Ok(Self {
             gdi: GdiCaptureEngine::default(),
             dxgi: None,
-            dxgi_failed_at: None,
+            dxgi_failure: None,
             preferred_engine: PreferredCaptureEngine::Gdi,
             enable_gpu_atlas: false,
             atlas_layout: None,
@@ -121,6 +122,12 @@ impl CaptureEngine for AdaptiveCaptureEngine {
         }
     }
 
+    fn dxgi_failure(&self) -> Option<&str> {
+        self.dxgi_failure
+            .as_ref()
+            .map(|(_, reason)| reason.as_str())
+    }
+
     fn capture_bgra_inplace(
         &mut self,
         rect: WindowRect,
@@ -128,18 +135,23 @@ impl CaptureEngine for AdaptiveCaptureEngine {
     ) -> Result<(), String> {
         if !self.wants_dxgi() {
             self.dxgi = None;
+            self.dxgi_failure = None;
             return self.gdi.capture(rect, out_frame);
         }
         let resting = self
-            .dxgi_failed_at
-            .is_some_and(|at| at.elapsed() < DXGI_RETRY_INTERVAL);
+            .dxgi_failure
+            .as_ref()
+            .is_some_and(|(at, _)| at.elapsed() < DXGI_RETRY_INTERVAL);
         if !resting {
             match self.capture_dxgi(rect, out_frame) {
-                Ok(true) => return Ok(()),
+                Ok(true) => {
+                    self.dxgi_failure = None;
+                    return Ok(());
+                }
                 Ok(false) => {}
-                Err(_) => {
+                Err(reason) => {
                     self.dxgi = None;
-                    self.dxgi_failed_at = Some(Instant::now());
+                    self.dxgi_failure = Some((Instant::now(), reason));
                 }
             }
         }

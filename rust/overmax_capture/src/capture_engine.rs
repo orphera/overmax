@@ -31,6 +31,12 @@ pub trait CaptureEngine {
         CaptureErrorAction::Retry
     }
 
+    /// DXGI를 써야 하는데 못 써서 GDI로 읽고 있으면 그 이유.
+    #[cfg(target_os = "windows")]
+    fn dxgi_failure(&self) -> Option<&str> {
+        None
+    }
+
     #[cfg(target_os = "windows")]
     fn set_preferred_engine(&mut self, _preferred: crate::windows::PreferredCaptureEngine) {}
 

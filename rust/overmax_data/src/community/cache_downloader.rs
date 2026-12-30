@@ -41,6 +41,7 @@ struct CacheUpdate {
     /// `image_index.db` 파일이 새 버전으로 교체됨 (이미 메모리에 로드된 인덱스는 낡은 상태)
     image_index: bool,
 }
+
 /// `StartupCacheManager::poll_updates`가 이번 호출에서 반영한 갱신 종류.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PolledUpdates {
@@ -68,6 +69,7 @@ impl StartupCacheManager {
         });
         Self { rx }
     }
+
     pub fn poll_updates(
         &self,
         varchive_db: &mut Arc<VArchiveDB>,
@@ -221,6 +223,7 @@ fn check_image_index(path: &Path) -> Result<(), BoxError> {
         _ => Ok(()),
     }
 }
+
 fn is_stale(path: &Path, ttl: Duration) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return true;
@@ -284,6 +287,7 @@ fn sheet_entry(
         meta,
     })
 }
+
 fn pattern_meta_value(mode: Mode, values: &HashMap<String, String>) -> PatternSheetMetaItem {
     let raw_gold = pick(values, &["황배 여부", "황배여부"]);
     let gold = if raw_gold.is_empty() {

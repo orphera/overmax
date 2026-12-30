@@ -110,6 +110,7 @@ impl PatternSheetMeta {
             .collect();
         Self { items }
     }
+
     pub fn get(&self, song_id: i32, mode: Mode, diff: Difficulty) -> PatternSheetMetaItem {
         self.items
             .get(&(song_id, mode, diff))

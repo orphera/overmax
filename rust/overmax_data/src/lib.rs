@@ -5,7 +5,7 @@ mod replace_file;
 pub mod service;
 pub mod store;
 
-pub use community::cache_downloader::{CacheUpdateResult, PolledUpdates, StartupCacheManager};
+pub use community::cache_downloader::{PolledUpdates, StartupCacheManager};
 pub use community::client::VArchiveDB;
 pub use community::sheet_meta::{PatternSheetMeta, PatternSheetMetaItem};
 pub use community::sync::{build_candidates, matches_filter, SyncCandidate, LEVEL_LABELS};

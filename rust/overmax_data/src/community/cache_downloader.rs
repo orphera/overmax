@@ -9,12 +9,14 @@ use crate::community::sheet_meta::{
     AssistMeta, GoldMeta, PatternMetaEntry, PatternSheetMeta, PatternSheetMetaItem,
 };
 use crate::config::paths::AppPaths;
-use crate::config::settings::Settings;
+use crate::config::settings::{Settings, VArchiveSettings};
 use crate::gateway::asset_download::{
     download_asset_bytes, download_asset_text, fetch_github_release_asset_url,
 };
 use crate::replace_file::replace_file;
-use overmax_core::Mode;
+use crate::store::image_index::ImageIndexDb;
+use overmax_core::{Difficulty, Mode};
+use serde::de::DeserializeOwned;
 
 const IMAGE_DB_OWNER: &str = "orphera";
 const IMAGE_DB_REPO: &str = "overmax-image-db";
@@ -30,15 +32,15 @@ const SHEET_GIDS: &[(Mode, &str)] = &[
     (Mode::B8, "1833696991"),
 ];
 
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
 type LogFn<'a> = &'a mut dyn FnMut(String);
 
-pub struct CacheUpdateResult {
-    pub updated_varchive_db: Option<VArchiveDB>,
-    pub updated_sheet_meta: Option<PatternSheetMeta>,
+/// 뒤에서 새로 받은 것. 바뀌지 않은 것은 `None`.
+struct CacheUpdate {
+    data: Option<(VArchiveDB, PatternSheetMeta)>,
     /// `image_index.db` 파일이 새 버전으로 교체됨 (이미 메모리에 로드된 인덱스는 낡은 상태)
-    pub updated_image_index: bool,
+    image_index: bool,
 }
-
 /// `StartupCacheManager::poll_updates`가 이번 호출에서 반영한 갱신 종류.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PolledUpdates {
@@ -49,85 +51,41 @@ pub struct PolledUpdates {
 }
 
 pub struct StartupCacheManager {
-    rx: Receiver<CacheUpdateResult>,
+    rx: Receiver<CacheUpdate>,
 }
 
 impl StartupCacheManager {
     pub fn init(paths: &AppPaths, settings: &Settings, log_tx: Sender<String>) -> Self {
-        let paths_clone = paths.clone();
-        let settings_clone = settings.clone();
+        let paths = paths.clone();
+        let settings = settings.clone();
         let (tx, rx) = mpsc::channel();
+        let mut log = move |msg| {
+            let _ = log_tx.send(msg);
+        };
 
-        if !has_all_required_caches(paths) {
-            let log_tx_clone = log_tx.clone();
-            refresh_startup_caches(paths, settings, &mut |msg| {
-                let _ = log_tx_clone.send(msg);
-            });
+        if !has_all_required_caches(&paths) {
+            refresh_startup_caches(&paths, &settings, &mut log);
         } else {
             std::thread::spawn(move || {
-                let mut logs = Vec::new();
-                let mut updated_any = false;
-                let image_path = paths_clone.image_index_db();
-                let image_version_before = local_version(&image_path);
-
-                refresh_startup_caches(&paths_clone, &settings_clone, &mut |msg| {
-                    if msg.contains("갱신 완료") || msg.contains("업데이트 완료") {
-                        updated_any = true;
-                    }
-                    logs.push(msg);
-                });
-
-                for msg in logs {
-                    let _ = log_tx.send(msg);
-                }
-
-                if updated_any {
-                    let songs_path = paths_clone.songs_json();
-                    let dlcs_path = paths_clone.dlcs_json();
-                    let meta_path = paths_clone.pattern_meta_json();
-
-                    let mut new_vdb = VArchiveDB::new();
-                    let _ = new_vdb.load_dlcs_from_file(&dlcs_path);
-                    let vdb_ok = new_vdb.load_from_file(&songs_path).is_ok();
-
-                    let new_vdb_opt = if vdb_ok { Some(new_vdb) } else { None };
-
-                    let new_meta_opt = if meta_path.exists() {
-                        new_vdb_opt
-                            .as_ref()
-                            .map(|_| PatternSheetMeta::load_cache(meta_path))
-                    } else {
-                        None
-                    };
-
-                    let _ = tx.send(CacheUpdateResult {
-                        updated_varchive_db: new_vdb_opt,
-                        updated_sheet_meta: new_meta_opt,
-                        updated_image_index: local_version(&image_path) != image_version_before,
-                    });
-                }
+                let _ = tx.send(refresh_startup_caches(&paths, &settings, &mut log));
             });
         }
 
         Self { rx }
     }
-
     pub fn poll_updates(
         &self,
         varchive_db: &mut Arc<VArchiveDB>,
         sheet_meta: &mut Arc<PatternSheetMeta>,
     ) -> PolledUpdates {
         let mut polled = PolledUpdates::default();
-        while let Ok(res) = self.rx.try_recv() {
-            if let Some(new_vdb) = res.updated_varchive_db {
-                *varchive_db = Arc::new(new_vdb);
+        while let Ok(update) = self.rx.try_recv() {
+            if let Some((songs, meta)) = update.data {
+                *varchive_db = Arc::new(songs);
+                *sheet_meta = Arc::new(meta);
                 polled.data = true;
             }
-            if let Some(new_meta) = res.updated_sheet_meta {
-                *sheet_meta = Arc::new(new_meta);
-                polled.data = true;
-            }
-            polled.image_index |= res.updated_image_index;
+            polled.image_index |= update.image_index;
         }
         polled
     }
@@ -147,121 +105,138 @@ fn is_valid_file(path: &Path) -> bool {
             .unwrap_or(false)
 }
 
-fn refresh_startup_caches(paths: &AppPaths, settings: &Settings, log: LogFn<'_>) {
-    let songs_path = paths.songs_json();
-    let dlcs_path = paths.dlcs_json();
-    refresh_songs_json(&songs_path, settings, &mut *log);
-    refresh_dlcs_json(&dlcs_path, settings, &mut *log);
-
-    // Load VArchiveDB dynamically to map CSV rows to song IDs
-    let mut varchive_db = VArchiveDB::new();
-
-    // Load dlcs first if available
-    let _ = varchive_db.load_dlcs_from_file(&dlcs_path);
-
-    if let Err(e) = varchive_db.load_from_file(&songs_path) {
-        log(format!(
-            "[Cache] songs.json 로드 실패 (패턴 메타 매칭용): {e}"
-        ));
-    }
-
-    refresh_pattern_meta(&paths.pattern_meta_json(), &varchive_db, &mut *log);
-    refresh_image_index(&paths.image_index_db(), &mut *log);
-}
-
-fn refresh_songs_json(path: &Path, settings: &Settings, log: LogFn<'_>) {
+/// 받은 것을 읽을 수 있을 때만 파일을 바꾼다. 실패하면 옛 파일과 옛 시각이 남아
+/// 다음에 켤 때 다시 받는다. 읽을 수 없는 파일은 없는 파일과 같다.
+fn refresh_startup_caches(paths: &AppPaths, settings: &Settings, log: LogFn<'_>) -> CacheUpdate {
     let varchive = &settings.varchive;
-    let ttl = varchive.cache_ttl_sec;
-    if !is_stale(path, Duration::from_secs(ttl)) {
-        return;
-    }
-    let url = &varchive.songs_api_url;
-    let timeout = varchive.download_timeout_sec;
-    match download_asset_bytes(url, Some(Duration::from_secs(timeout))) {
-        Ok(bytes) => {
-            if let Err(e) = replace_file(path, &bytes) {
-                log(format!("[Cache] songs.json 저장 실패: {e}"));
-            } else {
-                log("[Cache] songs.json 갱신 완료".into());
-            }
-        }
-        Err(e) => log(format!("[Cache] songs.json 갱신 실패: {e}")),
+    let (songs, new_songs) =
+        refresh_list(&paths.songs_json(), &varchive.songs_api_url, varchive, log);
+    let (dlcs, new_dlcs) = refresh_list(&paths.dlcs_json(), &varchive.dlcs_api_url, varchive, log);
+    let db = VArchiveDB { songs, dlcs };
+
+    let meta_path = paths.pattern_meta_json();
+    let new_meta = refresh_pattern_meta(&meta_path, &db, log);
+    let image_index = refresh_image_index(&paths.image_index_db(), log);
+    CacheUpdate {
+        data: (new_songs || new_dlcs || new_meta)
+            .then(|| (db, PatternSheetMeta::load_cache(meta_path))),
+        image_index,
     }
 }
 
-fn refresh_dlcs_json(path: &Path, settings: &Settings, log: LogFn<'_>) {
-    let varchive = &settings.varchive;
-    let ttl = varchive.cache_ttl_sec;
-    if !is_stale(path, Duration::from_secs(ttl)) {
-        return;
+/// 목록 파일을 필요하면 새로 받는다. 지금 쓸 목록과 바뀌었는지를 돌려준다.
+fn refresh_list<T: DeserializeOwned>(
+    path: &Path,
+    url: &str,
+    settings: &VArchiveSettings,
+    log: LogFn<'_>,
+) -> (Vec<T>, bool) {
+    let current = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| parse_list(&bytes).ok());
+    let ttl = Duration::from_secs(settings.cache_ttl_sec);
+    if current.is_some() && !is_stale(path, ttl) {
+        return (current.unwrap_or_default(), false);
     }
-    let url = &varchive.dlcs_api_url;
-    let timeout = varchive.download_timeout_sec;
-    match download_asset_bytes(url, Some(Duration::from_secs(timeout))) {
-        Ok(bytes) => {
-            if let Err(e) = replace_file(path, &bytes) {
-                log(format!("[Cache] dlcs.json 저장 실패: {e}"));
-            } else {
-                log("[Cache] dlcs.json 갱신 완료".into());
-            }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let timeout = Duration::from_secs(settings.download_timeout_sec);
+    let received = download_asset_bytes(url, Some(timeout)).and_then(|bytes| {
+        let list = parse_list(&bytes)?;
+        replace_file(path, &bytes)?;
+        Ok(list)
+    });
+    match received {
+        Ok(list) => {
+            log(format!("[Cache] {name} 갱신 완료"));
+            (list, true)
         }
-        Err(e) => log(format!("[Cache] dlcs.json 갱신 실패: {e}")),
+        Err(e) => {
+            log(format!("[Cache] {name} 갱신 실패: {e}"));
+            (current.unwrap_or_default(), false)
+        }
     }
 }
 
-fn refresh_pattern_meta(path: &Path, varchive_db: &VArchiveDB, log: LogFn<'_>) {
-    if !is_stale(path, DAY) {
-        return;
+fn parse_list<T: DeserializeOwned>(bytes: &[u8]) -> Result<Vec<T>, BoxError> {
+    let list: Vec<T> = serde_json::from_slice(bytes)?;
+    if list.is_empty() {
+        return Err("빈 목록".into());
     }
-    type Key = (String, overmax_core::Mode, overmax_core::Difficulty);
-    let mut items: HashMap<Key, PatternSheetMetaItem> = HashMap::new();
+    Ok(list)
+}
+
+fn refresh_pattern_meta(path: &Path, varchive_db: &VArchiveDB, log: LogFn<'_>) -> bool {
+    let readable =
+        std::fs::read(path).is_ok_and(|bytes| parse_list::<PatternMetaEntry>(&bytes).is_ok());
+    if readable && !is_stale(path, DAY) {
+        return false;
+    }
+    let received = fetch_pattern_meta(varchive_db)
+        .and_then(|entries| Ok(replace_file(path, &serde_json::to_vec_pretty(&entries)?)?));
+    match &received {
+        Ok(()) => log("[Cache] pattern_meta.json 갱신 완료".into()),
+        Err(e) => log(format!("[Cache] pattern_meta.json 갱신 실패: {e}")),
+    }
+    received.is_ok()
+}
+
+/// 시트 넷을 모두 읽어야 성공이다. 하나라도 빠지면 그 모드의 메모가 사라진다.
+fn fetch_pattern_meta(varchive_db: &VArchiveDB) -> Result<Vec<PatternMetaEntry>, BoxError> {
+    if varchive_db.songs.is_empty() {
+        return Err("곡 목록이 없어 메모를 곡에 붙일 수 없음".into());
+    }
+    let mut entries = Vec::new();
     for (mode, gid) in SHEET_GIDS {
-        match download_asset_text(&sheet_csv_url(gid), Some(Duration::from_secs(10))) {
-            Ok(csv) => merge_sheet_meta(&mut items, *mode, &csv, varchive_db),
-            Err(e) => log(format!("[Cache] pattern meta {mode} 갱신 실패: {e}")),
+        let csv = download_asset_text(&sheet_csv_url(gid), Some(Duration::from_secs(10)))
+            .map_err(|e| format!("{mode}: {e}"))?;
+        let found = sheet_entries(*mode, &csv, varchive_db);
+        if found.is_empty() {
+            return Err(format!("{mode}: 시트에서 메모를 찾지 못함").into());
         }
+        entries.extend(found);
     }
-    let entries: Vec<PatternMetaEntry> = items
-        .into_iter()
-        .map(|((song_id, mode, diff), meta)| PatternMetaEntry {
-            song_id,
-            mode,
-            diff,
-            meta,
-        })
-        .collect();
-    let Ok(text) = serde_json::to_vec_pretty(&entries) else {
-        return;
-    };
-    if let Err(e) = replace_file(path, &text) {
-        log(format!("[Cache] pattern_meta.json 저장 실패: {e}"));
-    } else {
-        log("[Cache] pattern_meta.json 갱신 완료".into());
-    }
+    Ok(entries)
 }
 
-fn refresh_image_index(path: &Path, log: LogFn<'_>) {
+fn refresh_image_index(path: &Path, log: LogFn<'_>) -> bool {
     let Ok((tag, url)) =
         fetch_github_release_asset_url(IMAGE_DB_OWNER, IMAGE_DB_REPO, IMAGE_DB_ASSET)
     else {
         log("[ImageDBUpdater] 릴리즈 정보 조회 실패".into());
-        return;
+        return false;
     };
-    if is_valid_file(path) && local_version(path).as_deref() == Some(tag.as_str()) {
+    if local_version(path).as_deref() == Some(tag.as_str()) && check_image_index(path).is_ok() {
         log(format!("[ImageDBUpdater] 최신 버전 유지 중: {tag}"));
-        return;
+        return false;
     }
-    match download_asset_bytes(&url, Some(Duration::from_secs(60)))
-        .and_then(|b| Ok(replace_file(path, &b)?))
-    {
+    let received = download_asset_bytes(&url, Some(Duration::from_secs(60)))
+        .and_then(|bytes| replace_image_index(path, &bytes));
+    match &received {
         Ok(()) => {
             let _ = std::fs::write(version_path(path), &tag);
             log(format!("[ImageDBUpdater] 업데이트 완료: {tag}"));
         }
         Err(e) => log(format!("[ImageDBUpdater] 다운로드 실패: {e}")),
     }
+    received.is_ok()
 }
 
+fn replace_image_index(path: &Path, bytes: &[u8]) -> Result<(), BoxError> {
+    // SQLite는 파일만 읽으므로, 옆에 두고 읽어 본 뒤에 바꾼다.
+    let candidate = path.with_extension("new");
+    replace_file(&candidate, bytes)?;
+    let checked = check_image_index(&candidate);
+    let _ = std::fs::remove_file(&candidate);
+    checked?;
+    Ok(replace_file(path, bytes)?)
+}
+
+fn check_image_index(path: &Path) -> Result<(), BoxError> {
+    match ImageIndexDb::new(path, 0.0).load()? {
+        0 => Err("빈 이미지 인덱스".into()),
+        _ => Ok(()),
+    }
+}
 fn is_stale(path: &Path, ttl: Duration) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return true;
@@ -290,53 +265,41 @@ fn sheet_csv_url(gid: &str) -> String {
     format!("https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv&gid={gid}")
 }
 
-fn merge_sheet_meta(
-    items: &mut HashMap<
-        (String, overmax_core::Mode, overmax_core::Difficulty),
-        PatternSheetMetaItem,
-    >,
-    mode: Mode,
-    csv: &str,
-    varchive_db: &VArchiveDB,
-) {
+fn sheet_entries(mode: Mode, csv: &str, varchive_db: &VArchiveDB) -> Vec<PatternMetaEntry> {
     let rows = parse_csv(csv);
-    let Some(headers) = rows.first() else {
-        return;
+    let Some((headers, rows)) = rows.split_first() else {
+        return Vec::new();
     };
-    for row in rows.iter().skip(1) {
-        let values = row_map(headers, row);
-        let title = pick(&values, &["곡명", "Title"]);
-        let diff = pick(&values, &["난이도", "Diff"]);
-        if title.is_empty() || diff.is_empty() {
-            continue;
-        }
-        let Some(parsed_diff) = overmax_core::Difficulty::from_str(&diff) else {
-            continue;
-        };
-        let meta = pattern_meta_value(mode, &values);
-        let has_content = !meta.gold.is_none()
-            || !meta.note.is_empty()
-            || !meta.assist_key.is_none()
-            || meta.keypart;
-
-        if has_content {
-            let level_str = pick(&values, &["레벨", "Level"]);
-            let level = level_str.parse::<f64>().map(|f| f as u32).ok();
-            let category = pick(&values, &["카테고리", "Category"]);
-            let note = pick(&values, &["비고", "Note"]);
-
-            let song_id = if let Some(song) =
-                varchive_db.find_best_match(&title, mode, parsed_diff, level, &category, &note)
-            {
-                song.title.to_string()
-            } else {
-                norm(&title)
-            };
-            items.insert((song_id, mode, parsed_diff), meta);
-        }
-    }
+    rows.iter()
+        .filter_map(|row| sheet_entry(mode, &row_map(headers, row), varchive_db))
+        .collect()
 }
 
+/// 메모가 없거나 곡을 찾지 못한 줄은 `None`.
+fn sheet_entry(
+    mode: Mode,
+    values: &HashMap<String, String>,
+    varchive_db: &VArchiveDB,
+) -> Option<PatternMetaEntry> {
+    let title = pick(values, &["곡명", "Title"]);
+    let diff = Difficulty::from_str(&pick(values, &["난이도", "Diff"]))?;
+    let meta = pattern_meta_value(mode, values);
+    if meta == PatternSheetMetaItem::default() {
+        return None;
+    }
+    let level = pick(values, &["레벨", "Level"])
+        .parse::<f64>()
+        .map(|level| level as u32)
+        .ok();
+    let category = pick(values, &["카테고리", "Category"]);
+    let song = varchive_db.find_best_match(&title, mode, diff, level, &category, &meta.note)?;
+    Some(PatternMetaEntry {
+        song_id: song.title,
+        mode,
+        diff,
+        meta,
+    })
+}
 fn pattern_meta_value(mode: Mode, values: &HashMap<String, String>) -> PatternSheetMetaItem {
     let raw_gold = pick(values, &["황배 여부", "황배여부"]);
     let gold = if raw_gold.is_empty() {
@@ -388,15 +351,6 @@ fn row_map(headers: &[String], row: &[String]) -> HashMap<String, String> {
     headers.iter().cloned().zip(row.iter().cloned()).collect()
 }
 
-fn norm(value: &str) -> String {
-    value
-        .trim()
-        .to_lowercase()
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect()
-}
-
 fn parse_csv(input: &str) -> Vec<Vec<String>> {
     let mut rows = Vec::new();
     let mut row = Vec::new();
@@ -436,7 +390,6 @@ fn push_row(rows: &mut Vec<Vec<String>>, row: &mut Vec<String>, cell: &mut Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use overmax_core::Difficulty;
 
     #[test]
     fn csv_parser_handles_quoted_commas() {
@@ -444,6 +397,65 @@ mod tests {
 
         assert_eq!(rows[1][0], "A, B");
         assert_eq!(rows[1][2], "변속, 급감속");
+    }
+
+    /// 정해 둔 답을 차례로 주는 서버. 주소를 돌려준다.
+    fn serve(answers: &'static [&'static str]) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/list.json", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for body in answers {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0; 2048]);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn a_list_is_replaced_only_by_one_that_can_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("list.json");
+        let url = serve(&["<html>login</html>", "", "[]", "[2]", "[3]"]);
+        let mut settings = VArchiveSettings {
+            cache_ttl_sec: 0,
+            ..Default::default()
+        };
+        std::fs::write(&path, "[1]").unwrap();
+
+        let mut logs = Vec::new();
+        for _ in 0..3 {
+            let got = refresh_list::<i32>(&path, &url, &settings, &mut |m| logs.push(m));
+            assert_eq!(got, (vec![1], false));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "[1]");
+        }
+        let got = refresh_list::<i32>(&path, &url, &settings, &mut |m| logs.push(m));
+        assert_eq!(got, (vec![2], true));
+        assert_eq!(logs.len(), 4);
+
+        // 새 파일이면 묻지 않고, 새 파일이라도 읽을 수 없으면 묻는다.
+        settings.cache_ttl_sec = 3600;
+        let got = refresh_list::<i32>(&path, &url, &settings, &mut |m| logs.push(m));
+        assert_eq!(got, (vec![2], false));
+        std::fs::write(&path, "[2").unwrap();
+        let got = refresh_list::<i32>(&path, &url, &settings, &mut |m| logs.push(m));
+        assert_eq!(got, (vec![3], true));
+    }
+
+    #[test]
+    fn an_image_index_that_cannot_be_read_does_not_replace_the_old_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("image_index.db");
+        std::fs::write(&path, "old").unwrap();
+        assert!(replace_image_index(&path, b"<html>login</html>").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
@@ -465,18 +477,23 @@ mod tests {
             patterns,
         });
 
-        type Key = (String, Mode, Difficulty);
-        let mut items: HashMap<Key, PatternSheetMetaItem> = HashMap::new();
-        merge_sheet_meta(
-            &mut items,
+        let entries = sheet_entries(
             Mode::B5,
-            "곡명,난이도,황배 여부,비고,보조 키 여부\nLove ☆ Panic,SC,O,개인차,❌\n",
+            "곡명,난이도,황배 여부,비고,보조 키 여부\n없는 곡,SC,O,,\nLove ☆ Panic,NM,,,\nLove ☆ Panic,SC,O,개인차,❌\n",
             &db,
         );
 
-        let key = ("1".to_string(), Mode::B5, Difficulty::SC);
+        assert_eq!(entries.len(), 1);
         assert_eq!(
-            items.get(&key).unwrap(),
+            (
+                entries[0].song_id.as_str(),
+                entries[0].mode,
+                entries[0].diff
+            ),
+            ("1", Mode::B5, Difficulty::SC)
+        );
+        assert_eq!(
+            &entries[0].meta,
             &PatternSheetMetaItem {
                 gold: GoldMeta::Random,
                 note: "개인차".into(),

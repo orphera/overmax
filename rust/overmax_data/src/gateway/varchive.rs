@@ -1,13 +1,9 @@
-//! V-Archive Gateway.
-//!
-//! Handles V-Archive API communication (score upload, record query, song DB fetch)
-//! using `GatewayHttpClient`.
+//! V-Archive 점수 업로드와 기록 조회.
 
-use crate::gateway::error::{GatewayError, GatewayResult};
-use crate::gateway::http_client::{GatewayHttpClient, DEFAULT_TIMEOUT};
+use crate::gateway::error::GatewayResult;
+use crate::gateway::http_client::{get, post, DEFAULT_TIMEOUT};
 use overmax_core::{Difficulty, Mode};
 use std::path::Path;
-
 const BASE_URL: &str = "https://v-archive.net/client/open/{user_no}/score";
 const ARCHIVE_BASE: &str = "https://v-archive.net/api/v2/archive/";
 
@@ -44,145 +40,6 @@ pub fn parse_account_file(path: &Path) -> Option<AccountInfo> {
     Some(AccountInfo { user_no, token })
 }
 
-/// Gateway for interacting with V-Archive web APIs.
-#[derive(Clone, Debug, Default)]
-pub struct VArchiveGateway {
-    client: GatewayHttpClient,
-}
-
-impl VArchiveGateway {
-    pub fn new(client: GatewayHttpClient) -> Self {
-        Self { client }
-    }
-
-    pub fn client(&self) -> &GatewayHttpClient {
-        &self.client
-    }
-
-    /// Uploads a play score to V-Archive.
-    #[allow(clippy::too_many_arguments)]
-    pub fn upload_score(
-        &self,
-        account: &AccountInfo,
-        song_name: &str,
-        button_mode: Mode,
-        difficulty: Difficulty,
-        score: f64,
-        is_max_combo: bool,
-        composer: &str,
-    ) -> UploadResult {
-        let pattern = difficulty.as_full_name();
-        let button = button_mode.button_count();
-
-        let url = BASE_URL.replace("{user_no}", &account.user_no.to_string());
-
-        let mut body = serde_json::json!({
-            "name": song_name,
-            "button": button,
-            "pattern": pattern,
-            "score": score,
-            "maxCombo": if is_max_combo { 1 } else { 0 },
-        });
-        if !composer.is_empty() {
-            body["composer"] = serde_json::Value::String(composer.to_string());
-        }
-
-        let resp = match self
-            .client
-            .post(&url, Some(DEFAULT_TIMEOUT))
-            .header("Authorization", &account.token)
-            .header("Content-Type", "application/json")
-            .json(&body)
-            .send()
-        {
-            Ok(r) => r,
-            Err(e) => {
-                return UploadResult {
-                    success: false,
-                    updated: false,
-                    message: e.to_string(),
-                };
-            }
-        };
-
-        let status = resp.status();
-        let data: serde_json::Value = resp.json().unwrap_or(serde_json::json!({}));
-        if status == 200 {
-            return UploadResult {
-                success: true,
-                updated: data
-                    .get("update")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
-                message: String::new(),
-            };
-        }
-
-        let msg = data
-            .get("message")
-            .and_then(|v| v.as_str())
-            .unwrap_or("request failed")
-            .to_string();
-        UploadResult {
-            success: false,
-            updated: false,
-            message: msg,
-        }
-    }
-
-    /// Fetches all user records for a button mode.
-    pub fn fetch_records(
-        &self,
-        v_id: &str,
-        button: i32,
-        since: Option<&str>,
-    ) -> GatewayResult<serde_json::Value> {
-        // URL 조립은 `build_records_url` 이 담당한다. v_id(경로 세그먼트)와
-        // since(쿼리 값)을 값 단위로 조립해, 값 안의 `/` `?` `#` `&` 가 URL
-        // 구조로 해석되는 것을 막는다.
-        let url = build_records_url(v_id, button, since)?;
-
-        let resp = self.client.get(url, Some(DEFAULT_TIMEOUT)).send()?;
-        if resp.status().is_success() {
-            Ok(resp.json()?)
-        } else {
-            Err(GatewayError::HttpError {
-                status: resp.status().as_u16(),
-                message: format!("HTTP request failed with status: {}", resp.status()),
-            })
-        }
-    }
-
-    /// Fetches user records for a single song.
-    pub fn fetch_single_song_records(
-        &self,
-        v_id: &str,
-        button: i32,
-        song_id: i32,
-    ) -> GatewayResult<serde_json::Value> {
-        let mut url = build_records_url(v_id, button, None)?;
-        url.query_pairs_mut()
-            .append_pair("title", &song_id.to_string());
-
-        let resp = self.client.get(url, Some(DEFAULT_TIMEOUT)).send()?;
-        if resp.status().is_success() {
-            Ok(resp.json()?)
-        } else {
-            Err(GatewayError::HttpError {
-                status: resp.status().as_u16(),
-                message: format!("HTTP request failed with status: {}", resp.status()),
-            })
-        }
-    }
-
-    /// Downloads the V-Archive `songs.json` master database.
-    pub fn download_songs_json(&self, url: &str) -> GatewayResult<String> {
-        self.client.download_text(url, DEFAULT_TIMEOUT)
-    }
-}
-
-// ── Backward-compatible top-level helper functions ───────────────────────────
-
 #[allow(clippy::too_many_arguments)]
 pub fn upload_score_blocking(
     account: &AccountInfo,
@@ -193,79 +50,108 @@ pub fn upload_score_blocking(
     is_max_combo: bool,
     composer: &str,
 ) -> UploadResult {
-    VArchiveGateway::default().upload_score(
-        account,
-        song_name,
-        button_mode,
-        difficulty,
-        score,
-        is_max_combo,
-        composer,
-    )
+    let url = BASE_URL.replace("{user_no}", &account.user_no.to_string());
+    let mut body = serde_json::json!({
+        "name": song_name,
+        "button": button_mode.button_count(),
+        "pattern": difficulty.as_full_name(),
+        "score": score,
+        "maxCombo": if is_max_combo { 1 } else { 0 },
+    });
+    if !composer.is_empty() {
+        body["composer"] = composer.into();
+    }
+
+    let sent = post(&url, DEFAULT_TIMEOUT)
+        .header("Authorization", &account.token)
+        .json(&body)
+        .send();
+    match sent {
+        Ok(resp) => upload_result(resp.status().as_u16(), &resp.text().unwrap_or_default()),
+        // 주소에 계정 번호가 있으므로 오류 문구에서 뺀다.
+        Err(e) => upload_failed(e.without_url().to_string()),
+    }
 }
 
-/// `fetch_records` 가 요청할 URL 을 구성한다.
-///
-/// `v_id` 는 경로 세그먼트, `since` 은 쿼리 값이다. 둘 다 값 단위로 조립해야
-/// `format!` 보간에서 URL 구조가 조작되지 않는다(아래 테스트 참조).
-/// v_id 는 설정 UI(`settings_ui.rs:448`)가 자유 입력이라 화이트리스트 필터로
-/// 좁히지 않고, 조립 단계에서 인코딩한다.
-fn build_records_url(
-    v_id: &str,
-    button: i32,
-    since: Option<&str>,
-) -> Result<reqwest::Url, GatewayError> {
-    let mut url = reqwest::Url::parse(ARCHIVE_BASE).map_err(|e| GatewayError::HttpError {
-        status: 0,
-        message: format!("invalid V-Archive url: {e}"),
-    })?;
-    if let Ok(mut segments) = url.path_segments_mut() {
-        segments.pop_if_empty();
-        segments.push(v_id);
-        segments.push("button");
-        segments.push(&button.to_string());
+/// JSON으로 읽힌 200만 성공이다.
+fn upload_result(status: u16, body: &str) -> UploadResult {
+    let data = serde_json::from_str::<serde_json::Value>(body);
+    match (status, data) {
+        (200, Ok(data)) => UploadResult {
+            success: true,
+            updated: data["update"].as_bool().unwrap_or(false),
+            message: String::new(),
+        },
+        (_, Ok(data)) if data["message"].is_string() => {
+            upload_failed(data["message"].as_str().unwrap_or_default().to_string())
+        }
+        _ => upload_failed(format!("알 수 없는 응답 (HTTP {status})")),
     }
-    if let Some(s) = since {
-        url.query_pairs_mut().append_pair("since", s);
-    }
-    Ok(url)
 }
 
+fn upload_failed(message: String) -> UploadResult {
+    UploadResult {
+        success: false,
+        updated: false,
+        message,
+    }
+}
+/// 버튼 하나의 기록 전체. `since`가 있으면 그 뒤에 바뀐 것만.
 pub fn fetch_records_blocking(
     v_id: &str,
     button: i32,
     since: Option<&str>,
-) -> Result<serde_json::Value, String> {
-    VArchiveGateway::default()
-        .fetch_records(v_id, button, since)
-        .map_err(|e| e.to_string())
+) -> GatewayResult<serde_json::Value> {
+    Ok(get(build_records_url(v_id, button, since), DEFAULT_TIMEOUT)?.json()?)
 }
 
 pub fn fetch_single_song_records_blocking(
     v_id: &str,
     button: i32,
     song_id: i32,
-) -> Result<serde_json::Value, String> {
-    VArchiveGateway::default()
-        .fetch_single_song_records(v_id, button, song_id)
-        .map_err(|e| e.to_string())
+) -> GatewayResult<serde_json::Value> {
+    let mut url = build_records_url(v_id, button, None);
+    url.query_pairs_mut()
+        .append_pair("title", &song_id.to_string());
+    Ok(get(url, DEFAULT_TIMEOUT)?.json()?)
 }
 
-pub fn download_songs_json_blocking(url: &str) -> Result<String, String> {
-    VArchiveGateway::default()
-        .download_songs_json(url)
-        .map_err(|e| e.to_string())
+/// `v_id`는 경로 조각, `since`는 쿼리 값으로 붙인다. `format!`으로 끼우면 값 안의
+/// `/` `?` `#` `&`가 주소의 일부로 읽힌다. V-ID는 설정 창에서 자유롭게 적으므로
+/// 글자를 거르지 않고 여기서 인코딩한다.
+fn build_records_url(v_id: &str, button: i32, since: Option<&str>) -> reqwest::Url {
+    let mut url = reqwest::Url::parse(ARCHIVE_BASE).expect("상수 주소");
+    url.path_segments_mut()
+        .expect("https 주소")
+        .pop_if_empty()
+        .extend([v_id, "button", &button.to_string()]);
+    if let Some(since) = since {
+        url.query_pairs_mut().append_pair("since", since);
+    }
+    url
 }
-
 #[cfg(test)]
 mod tests {
-    use super::build_records_url;
+    use super::{build_records_url, upload_result};
+
+    #[test]
+    fn only_a_readable_200_counts_as_uploaded() {
+        let ok = upload_result(200, r#"{"update":true}"#);
+        assert!(ok.success && ok.updated);
+        assert!(upload_result(200, "{}").success);
+        assert!(!upload_result(200, "<html>login</html>").success);
+
+        let refused = upload_result(401, r#"{"message":"Wrong authentication token"}"#);
+        assert!(!refused.success);
+        assert_eq!(refused.message, "Wrong authentication token");
+        assert!(upload_result(502, "<html>").message.contains("502"));
+    }
 
     /// `since` 값에 쿼리 구분자가 들어가도 파라미터가 복제되면 안 된다.
     /// 서버가 준 `updatedAt` 원본 문자열이 그대로 값으로 들어오기 때문이다.
     #[test]
     fn since_value_cannot_inject_extra_query_params() {
-        let url = build_records_url("og", 4, Some("abc&since=evil")).unwrap();
+        let url = build_records_url("og", 4, Some("abc&since=evil"));
         let keys: Vec<String> = url.query_pairs().map(|(k, _)| k.to_string()).collect();
         assert_eq!(keys, vec!["since".to_string()], "쿼리 키가 복제됨");
         let value = url
@@ -278,7 +164,7 @@ mod tests {
 
     #[test]
     fn since_value_with_hash_and_question_mark_is_escaped() {
-        let url = build_records_url("og", 4, Some("2026-08-21T00:00:00.000Z?x#y")).unwrap();
+        let url = build_records_url("og", 4, Some("2026-08-21T00:00:00.000Z?x#y"));
         let keys: Vec<String> = url.query_pairs().map(|(k, _)| k.to_string()).collect();
         assert_eq!(keys, vec!["since".to_string()]);
         assert!(
@@ -294,7 +180,7 @@ mod tests {
     /// `since` 이 없으면 쿼리 없이 경로만 유지된다(기존 동작).
     #[test]
     fn no_since_produces_plain_path() {
-        let url = build_records_url("og", 4, None).unwrap();
+        let url = build_records_url("og", 4, None);
         assert!(url.query().is_none());
         assert_eq!(url.path(), "/api/v2/archive/og/button/4");
     }
@@ -303,7 +189,7 @@ mod tests {
     /// (설정 UI 가 자유 입력이라 화이트리스트 필터로 좁히면 안 된다).
     #[test]
     fn v_id_keeps_non_ascii_verbatim() {
-        let url = build_records_url("한글아이디", 4, None).unwrap();
+        let url = build_records_url("한글아이디", 4, None);
         assert_eq!(
             url.path(),
             "/api/v2/archive/%ED%95%9C%EA%B8%80%EC%95%84%EC%9D%B4%EB%94%94/button/4"
@@ -316,7 +202,7 @@ mod tests {
     /// `format!` 보간이었다면 `archive/a/b/button/4` 로 경로가 2단 분리된다.
     #[test]
     fn v_id_slash_stays_single_segment() {
-        let url = build_records_url("a/b", 4, None).unwrap();
+        let url = build_records_url("a/b", 4, None);
         assert_eq!(url.path(), "/api/v2/archive/a%2Fb/button/4");
     }
 
@@ -325,7 +211,7 @@ mod tests {
     /// `#` 는 `since` 파라미터째 소실시켰다.
     #[test]
     fn v_id_question_mark_and_hash_stay_in_segment() {
-        let q = build_records_url("a?x=1", 4, Some("s")).unwrap();
+        let q = build_records_url("a?x=1", 4, Some("s"));
         assert_eq!(q.path(), "/api/v2/archive/a%3Fx=1/button/4");
         assert_eq!(
             q.query_pairs()
@@ -334,7 +220,7 @@ mod tests {
             ["since"]
         );
 
-        let h = build_records_url("a#f", 4, Some("s")).unwrap();
+        let h = build_records_url("a#f", 4, Some("s"));
         assert_eq!(h.path(), "/api/v2/archive/a%23f/button/4");
         assert_eq!(
             h.query_pairs()
@@ -351,7 +237,7 @@ mod tests {
     /// 조작되지 않으며, 값도 원본 그대로 보존된다.
     #[test]
     fn v_id_ampersand_stays_in_segment() {
-        let url = build_records_url("a&b", 4, None).unwrap();
+        let url = build_records_url("a&b", 4, None);
         assert_eq!(url.path(), "/api/v2/archive/a&b/button/4");
         assert!(url.query().is_none(), "쿼리가 새로 생기면 안 됨");
     }

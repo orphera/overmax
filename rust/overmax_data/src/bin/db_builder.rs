@@ -30,26 +30,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 2. Scan Temporary Directory for Images
     let mut tasks = Vec::new();
-    if args.image_dir.exists() {
-        for entry in fs::read_dir(&args.image_dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            if path.is_file() {
-                if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                    let ext_lower = ext.to_lowercase();
-                    if ext_lower == "jpg" || ext_lower == "jpeg" || ext_lower == "png" {
-                        if let Some(song_id) = path.file_stem().and_then(|s| s.to_str()) {
-                            tasks.push(ProcessTask {
-                                song_id: song_id.to_string(),
-                                path,
-                            });
-                        }
-                    }
-                }
-            }
+    for entry in fs::read_dir(&args.image_dir)
+        .map_err(|e| format!("cannot read {}: {e}", args.image_dir.display()))?
+    {
+        let path = entry?.path();
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let is_image = ["jpg", "jpeg", "png"]
+            .iter()
+            .any(|known| ext.eq_ignore_ascii_case(known));
+        if !is_image || !path.is_file() {
+            continue;
+        }
+        if let Some(song_id) = path.file_stem().and_then(|s| s.to_str()) {
+            tasks.push(ProcessTask {
+                song_id: song_id.to_string(),
+                path,
+            });
         }
     }
-
     if tasks.is_empty() {
         println!("[Builder] No images found to process.");
         return Ok(());
@@ -115,6 +113,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "[Builder] Completed. Successfully indexed {}/{} images.",
         success_count, total_tasks
     );
+    if success_count == 0 {
+        return Err("no image could be indexed".into());
+    }
     Ok(())
 }
 

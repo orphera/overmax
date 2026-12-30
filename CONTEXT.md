@@ -100,10 +100,10 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
    └── [SSE Client Threads]          ← 16개 한도, 논블로킹 fan-out, dead connection 자동 회수
 
 [Outbound Gateway Subsystem (`overmax_data::gateway`)]
-   ├── GatewayHttpClient: reqwest 커넥션 풀링, User-Agent 및 타임아웃 프로파일 일원화
-   ├── VArchiveGateway: V-Archive API 점수 업로드 및 기록 조회 Facade
-   ├── AssetDownloadGateway: 캐시/릴리즈 다운로드 Facade (BOM 제거)
-   └── RecommendProviderGateway: 외부 추천 프로바이더 Facade
+   ├── http_client: 앱 전체가 나눠 쓰는 reqwest 클라이언트 하나, 상태 코드 검사
+   ├── varchive: V-Archive 점수 업로드(JSON으로 읽힌 200만 성공)와 기록 조회
+   ├── asset_download: 캐시·릴리즈 다운로드 (BOM 제거)
+   └── recommend_provider: 외부 추천 서버 (`vary`·`ttl_sec`을 지킨다)
 ```
 
 ---

@@ -43,7 +43,7 @@ GET /manifest
 | `protocol` | string | **필수**. 고정 문자열 `"overmax-recommend/1"`. 다르면 무시됩니다. |
 | `name` | string | 선택. Provider의 표시용 이름 (예: `djmax.gg`, `행이봇`). |
 | `vary` | string[] | 추천 결과가 반응하는 컨텍스트 차원 배열. `["song_id", "mode", "diff", "v_id"]`의 부분집합.<br>• `[]` (빈 배열): 고정 추천 (예: "오늘의 추천곡"). 컨텍스트 변경 시 재요청하지 않음.<br>• 기본값: `["song_id", "mode", "diff"]`. |
-| `ttl_sec` | number | 캐시 유효 시간 (초). 기본값: `3600` (1시간). |
+| `ttl_sec` | number | 캐시 유효 시간 (초). 이 시간이 지나야 다시 요청합니다. 기본값: `3600` (1시간). 10보다 작으면 10으로 칩니다. |
 | `endpoint` | string | 추천 요청 엔드포인트 경로 (상대/절대 경로 모두 가능). 기본값: `"/recommend"`. |
 
 ---
@@ -135,5 +135,5 @@ python examples/recommend_mock_server.py
 
 앱 내부에서는 문자열 리터럴 대신 상수를 사용해야 합니다 (불일치 방지):
 
-* `overmax-recommend/1`: `rust/overmax_data/src/service/recommend_provider_fetch.rs`의 `RECOMMEND_PROTOCOL_ID`
+* `overmax-recommend/1`: `rust/overmax_data/src/gateway/recommend_provider.rs`의 `RECOMMEND_PROTOCOL_ID`
 * `overmax-ipc/1`: `rust/overmax_app/src/system/ipc_server.rs`의 `PROTOCOL_ID`

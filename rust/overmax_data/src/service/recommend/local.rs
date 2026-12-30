@@ -143,15 +143,13 @@ impl LocalFloorRecommender {
         if self.rdb.is_ready() {
             let recorded_ids = self.rdb.get_all_recorded_song_ids();
             for song in &self.vdb.songs {
-                if let Ok(sid) = song.title.parse::<i32>() {
-                    if recorded_ids.contains(&sid) {
-                        let dlc_norm = song
-                            .dlc_code
-                            .to_lowercase()
-                            .replace(char::is_whitespace, "");
-                        if !dlc_norm.is_empty() {
-                            owned.insert(dlc_norm);
-                        }
+                if recorded_ids.contains(&song.song_id) {
+                    let dlc_norm = song
+                        .dlc_code
+                        .to_lowercase()
+                        .replace(char::is_whitespace, "");
+                    if !dlc_norm.is_empty() {
+                        owned.insert(dlc_norm);
                     }
                 }
             }
@@ -170,10 +168,7 @@ impl LocalFloorRecommender {
         let mut candidates = Vec::new();
 
         for song in &self.vdb.songs {
-            let sid = match song.title.parse::<i32>() {
-                Ok(id) => id,
-                Err(_) => continue,
-            };
+            let sid = song.song_id;
 
             for &mode in modes_to_check {
                 for diff in Difficulty::ALL {
@@ -235,26 +230,20 @@ impl LocalFloorRecommender {
         diff: Difficulty,
         use_official: bool,
     ) -> f64 {
-        let song_id_str = song_id.to_string();
-        for s in &self.vdb.songs {
-            if s.title == song_id_str {
-                if let Some(p) = s.get_pattern(mode, diff) {
-                    if use_official {
-                        return p
-                            .level
-                            .map(|lvl| lvl as f64)
-                            .or_else(|| Self::parse_floor_value(p.floor_name.as_ref()))
-                            .unwrap_or(0.0);
-                    } else {
-                        return Self::parse_floor_value(p.floor_name.as_ref())
-                            .or_else(|| p.level.map(|lvl| lvl as f64))
-                            .unwrap_or(0.0);
-                    }
-                }
-                break;
-            }
+        let Some(p) = self
+            .vdb
+            .search_by_id(song_id)
+            .and_then(|song| song.get_pattern(mode, diff))
+        else {
+            return 0.0;
+        };
+        let level = p.level.map(f64::from);
+        let floor = Self::parse_floor_value(p.floor_name.as_ref());
+        if use_official {
+            level.or(floor).unwrap_or(0.0)
+        } else {
+            floor.or(level).unwrap_or(0.0)
         }
-        0.0
     }
 
     fn merge_record_rates(&self, candidates: &mut [RawCandidate<'_>]) {
@@ -289,10 +278,7 @@ impl LocalFloorRecommender {
         let mut record_to_floor_key = HashMap::new();
 
         for song in &self.vdb.songs {
-            let song_id = match song.title.parse::<i32>() {
-                Ok(id) => id,
-                Err(_) => continue,
-            };
+            let song_id = song.song_id;
             for mode in Mode::ALL {
                 for diff in Difficulty::ALL {
                     if let Some(p) = &song.patterns[mode as usize][diff as usize] {
@@ -385,12 +371,7 @@ impl LocalFloorRecommender {
             return;
         }
 
-        let mut all_song_ids = Vec::new();
-        for song in &self.vdb.songs {
-            if let Ok(song_id) = song.title.parse::<i32>() {
-                all_song_ids.push(song_id);
-            }
-        }
+        let mut all_song_ids: Vec<i32> = self.vdb.songs.iter().map(|song| song.song_id).collect();
         all_song_ids.sort_unstable();
         all_song_ids.dedup();
 

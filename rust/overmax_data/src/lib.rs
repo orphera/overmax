@@ -1,19 +1,15 @@
 pub mod community;
 pub mod config;
 pub mod gateway;
+mod replace_file;
 pub mod service;
 pub mod store;
 
-pub use community::cache_downloader::{CacheUpdateResult, PolledUpdates, StartupCacheManager};
+pub use community::cache_downloader::{PolledUpdates, StartupCacheManager};
 pub use community::client::VArchiveDB;
 pub use community::sheet_meta::{PatternSheetMeta, PatternSheetMetaItem};
-pub use community::sync::{
-    build_candidates, matches_filter, pattern_level_index, SyncCandidate, LEVEL_LABELS,
-};
-pub use community::varchive_api::{
-    fetch_records_blocking, fetch_single_song_records_blocking, parse_account_file,
-    upload_score_blocking, AccountInfo, UploadResult,
-};
+pub use community::sync::{build_candidates, matches_filter, SyncCandidate, LEVEL_LABELS};
+
 pub use config::paths::{
     is_dir_writable, is_running_in_msix_package, system_local_data_dir, AppPaths, RuntimeMode,
 };
@@ -34,10 +30,7 @@ pub use service::recommend::{
     RecommendReasonKind, RecommendResult, RecommendStrategy, RecommendationSource, Recommender,
     SourceStatus, VaryDim,
 };
-pub use service::recommend_provider_fetch::{
-    fetch_manifest_blocking, fetch_recommend_blocking, get_cached_manifest,
-    test_provider_connection_blocking, ProviderManifest, RECOMMEND_PROTOCOL_ID,
-};
+
 pub use service::record_manager::{RecordManager, RecordSource};
 pub use store::image_index::{ImageEntry, ImageIndexDb, ImageMatch};
 pub use store::record_db::{needs_upload, RecordDB, UploadHistoryRecord, UPLOAD_HISTORY_LIMIT};

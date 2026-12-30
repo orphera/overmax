@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -7,16 +7,14 @@ use strsim::normalized_damerau_levenshtein;
 
 pub use overmax_core::{Difficulty, Mode};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct PatternInfo {
     pub level: Option<u32>,
-    pub floor: Option<f64>,
     #[serde(rename = "floorName")]
     pub floor_name: Option<Arc<str>>,
-    pub rating: Option<u32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Dlc {
     #[serde(rename = "dlcCode")]
     pub dlc_code: String,
@@ -24,19 +22,16 @@ pub struct Dlc {
     pub dlc_name: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Song {
-    #[serde(deserialize_with = "deserialize_string_id")]
-    pub title: String, // Actually song_id
+    /// `songs.json`에는 `title`이라는 이름으로 들어 있다.
+    #[serde(rename = "title", deserialize_with = "deserialize_song_id")]
+    pub song_id: i32,
     pub name: Arc<str>,
     pub composer: Arc<str>,
     #[serde(default, rename = "dlcCode")]
     pub dlc_code: Arc<str>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_patterns",
-        serialize_with = "serialize_patterns"
-    )]
+    #[serde(default, deserialize_with = "deserialize_patterns")]
     pub patterns: [[Option<PatternInfo>; 4]; 4],
 }
 
@@ -49,7 +44,6 @@ impl Song {
 pub struct VArchiveDB {
     pub songs: Vec<Song>,
     pub dlcs: Vec<Dlc>,
-    title_map: HashMap<String, Vec<usize>>,
 }
 
 impl Default for VArchiveDB {
@@ -74,7 +68,6 @@ impl VArchiveDB {
         Self {
             songs: Vec::new(),
             dlcs: Vec::new(),
-            title_map: HashMap::new(),
         }
     }
 
@@ -84,7 +77,6 @@ impl VArchiveDB {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let content = fs::read_to_string(path)?;
         self.songs = serde_json::from_str(&content)?;
-        self.build_index();
         Ok(())
     }
 
@@ -97,14 +89,6 @@ impl VArchiveDB {
         Ok(())
     }
 
-    fn build_index(&mut self) {
-        self.title_map.clear();
-        for (idx, song) in self.songs.iter().enumerate() {
-            let key = song.name.to_lowercase().trim().to_string();
-            self.title_map.entry(key).or_default().push(idx);
-        }
-    }
-
     fn normalize_text(value: &str) -> String {
         value
             .to_lowercase()
@@ -113,86 +97,8 @@ impl VArchiveDB {
             .replace(char::is_whitespace, "")
     }
 
-    fn pick_by_composer(&self, indices: &[usize], composer: &str) -> Option<Song> {
-        if indices.is_empty() {
-            return None;
-        }
-        if composer.is_empty() {
-            return Some(self.songs[indices[0]].clone());
-        }
-
-        let query = Self::normalize_text(composer);
-        if query.is_empty() {
-            return Some(self.songs[indices[0]].clone());
-        }
-
-        let mut best_song = None;
-        let mut best_score = -1.0;
-
-        for &idx in indices {
-            let song = &self.songs[idx];
-            let comp_norm = Self::normalize_text(&song.composer);
-            let score: f64;
-
-            if query == comp_norm {
-                score = 200.0;
-            } else if !query.is_empty()
-                && !comp_norm.is_empty()
-                && (comp_norm.contains(&query) || query.contains(&comp_norm))
-            {
-                score = 150.0;
-            } else {
-                score = normalized_damerau_levenshtein(&query, &comp_norm) * 100.0;
-            }
-
-            if score > best_score {
-                best_score = score;
-                best_song = Some(song.clone());
-            }
-        }
-
-        best_song.or_else(|| Some(self.songs[indices[0]].clone()))
-    }
-
-    pub fn find_exact(&self, title: &str, composer: &str) -> Option<Song> {
-        let key = title.to_lowercase().trim().to_string();
-        self.title_map
-            .get(&key)
-            .and_then(|indices| self.pick_by_composer(indices, composer))
-    }
-
-    pub fn find_fuzzy(&self, title: &str, composer: &str, threshold: u32) -> Option<Song> {
-        if self.title_map.is_empty() {
-            return None;
-        }
-
-        let query = title.to_lowercase().trim().to_string();
-        let threshold_f64 = threshold as f64 / 100.0;
-
-        let mut best_match: Option<String> = None;
-        let mut best_score = 0.0;
-
-        for candidate in self.title_map.keys() {
-            let score = normalized_damerau_levenshtein(&query, candidate);
-            if score >= threshold_f64 && score > best_score {
-                best_score = score;
-                best_match = Some(candidate.clone());
-            }
-        }
-
-        best_match
-            .and_then(|matched_key| self.title_map.get(&matched_key))
-            .and_then(|indices| self.pick_by_composer(indices, composer))
-    }
-
-    pub fn search_by_id(&self, song_id: i32) -> Option<Song> {
-        let song_id_str = song_id.to_string();
-        self.songs.iter().find(|s| s.title == song_id_str).cloned()
-    }
-
-    pub fn search(&self, title: &str, composer: &str, threshold: u32) -> Option<Song> {
-        self.find_exact(title, composer)
-            .or_else(|| self.find_fuzzy(title, composer, threshold))
+    pub fn search_by_id(&self, song_id: i32) -> Option<&Song> {
+        self.songs.iter().find(|song| song.song_id == song_id)
     }
 
     pub fn find_best_match(
@@ -203,7 +109,7 @@ impl VArchiveDB {
         level: Option<u32>,
         category: &str,
         note: &str,
-    ) -> Option<Song> {
+    ) -> Option<&Song> {
         if self.songs.is_empty() {
             return None;
         }
@@ -226,7 +132,7 @@ impl VArchiveDB {
         level: Option<u32>,
         category: &str,
         note: &str,
-    ) -> Option<Song> {
+    ) -> Option<&Song> {
         let query_norm = Self::normalize_text(title);
         if query_norm.is_empty() {
             return None;
@@ -288,7 +194,7 @@ impl VArchiveDB {
 
             if score > best_score {
                 best_score = score;
-                best_song = Some(song.clone());
+                best_song = Some(song);
             }
         }
 
@@ -314,46 +220,21 @@ fn category_matches_dlc(category: &str, dlc_code: &str, dlcs: &[Dlc]) -> bool {
         }
     }
 
-    match cat.as_str() {
-        "respect/v" | "respect" => dlc == "rv" || dlc == "r",
-        "emotional.s" | "emotionals." => dlc == "es",
-        "vextension1" | "vextension" => dlc == "ve",
-        "trilogy" => dlc == "tr",
-        "blacksquare" => dlc == "bs",
-        "clazziquai" => dlc == "ce",
-        "technika3" => dlc == "t3",
-        "technika2" => dlc == "t2",
-        "technika1" | "technika" => dlc == "t1",
-        "portable3" | "pli3" => dlc == "pli3" || dlc == "p3",
-        "portable2" | "pli" | "pli(상)" | "pli(下)" => dlc == "pli2" || dlc == "p2",
-        "portable1" | "pli1" => dlc == "pli1" || dlc == "p1",
-        "vextension2" => dlc == "ve2",
-        "vextension3" => dlc == "ve3",
-        "ez2on" => dlc == "ez2",
-        "vextension4" => dlc == "ve4",
-        "vextension5" => dlc == "ve5",
-        "vliberty" => dlc == "vl",
-        "vliberty2" => dlc == "vl2",
-        "vliberty3" => dlc == "vl3",
-        "vliberty4" => dlc == "vl4",
-        _ => false,
-    }
+    false
 }
 
-fn deserialize_string_id<'de, D>(deserializer: D) -> Result<String, D::Error>
+/// 숫자와 숫자로 된 글자를 모두 받는다.
+fn deserialize_song_id<'de, D>(deserializer: D) -> Result<i32, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
     let value = serde_json::Value::deserialize(deserializer)?;
-    match value {
-        serde_json::Value::String(value) => Ok(value),
-        serde_json::Value::Number(value) => Ok(value.to_string()),
-        _ => Err(serde::de::Error::custom(
-            "song title must be string or number",
-        )),
-    }
+    value
+        .as_i64()
+        .and_then(|id| i32::try_from(id).ok())
+        .or_else(|| value.as_str()?.parse().ok())
+        .ok_or_else(|| serde::de::Error::custom("song id must be a number"))
 }
-
 fn deserialize_patterns<'de, D>(deserializer: D) -> Result<[[Option<PatternInfo>; 4]; 4], D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -377,84 +258,18 @@ where
     Ok(patterns)
 }
 
-fn serialize_patterns<S>(
-    patterns: &[[Option<PatternInfo>; 4]; 4],
-    serializer: S,
-) -> Result<S::Ok, S::Error>
-where
-    S: serde::Serializer,
-{
-    let mut raw_patterns = HashMap::new();
-    for (m_idx, patterns_by_mode) in patterns.iter().enumerate().take(4) {
-        let mode = Mode::ALL[m_idx].as_str();
-        let mut diffs = HashMap::new();
-        for (d_idx, pattern) in patterns_by_mode.iter().enumerate().take(4) {
-            let diff = Difficulty::ALL[d_idx].as_str();
-            if let Some(info) = &pattern {
-                diffs.insert(diff.to_string(), info.clone());
-            }
-        }
-        if !diffs.is_empty() {
-            raw_patterns.insert(mode.to_string(), diffs);
-        }
-    }
-    raw_patterns.serialize(serializer)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn create_mock_song(title: &str, name: &str, composer: &str) -> Song {
+    fn create_mock_song(song_id: i32, name: &str, composer: &str) -> Song {
         Song {
-            title: title.to_string(),
+            song_id,
             name: Arc::from(name),
             composer: Arc::from(composer),
             dlc_code: Arc::from(""),
             patterns: Default::default(),
         }
-    }
-
-    #[test]
-    fn exact_match_finds_song() {
-        let mut db = VArchiveDB::new();
-        db.songs.push(create_mock_song("1", "Kamui", "tj.hangneil"));
-        db.build_index();
-
-        let song = db.find_exact("kamui", "");
-        assert!(song.is_some());
-        assert_eq!(song.unwrap().name.as_ref(), "Kamui");
-    }
-
-    #[test]
-    fn fuzzy_match_finds_typo() {
-        let mut db = VArchiveDB::new();
-        db.songs.push(create_mock_song("1", "OBLIVION", "ESTi"));
-        db.build_index();
-
-        // typo "oblvion"
-        let song = db.find_fuzzy("oblvion", "", 80);
-        assert!(song.is_some());
-        assert_eq!(song.unwrap().name.as_ref(), "OBLIVION");
-    }
-
-    #[test]
-    fn composer_disambiguation() {
-        let mut db = VArchiveDB::new();
-        db.songs.push(create_mock_song(
-            "1",
-            "End of the Moonlight",
-            "Forte Escape",
-        ));
-        db.songs
-            .push(create_mock_song("2", "End of the Moonlight", "BEXTER"));
-        db.build_index();
-
-        let song1 = db.find_exact("End of the Moonlight", "bexter");
-        assert_eq!(song1.unwrap().title, "2");
-
-        let song2 = db.find_exact("End of the Moonlight", "forte");
-        assert_eq!(song2.unwrap().title, "1");
     }
 
     #[test]
@@ -469,7 +284,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(song.title, "0");
+        assert_eq!(song.song_id, 0);
         assert_eq!(song.name.as_ref(), "비상 ~Stay With Me~");
     }
 
@@ -478,27 +293,22 @@ mod tests {
         let mut db = VArchiveDB::new();
 
         // Setup mock songs for Alone duplicates
-        let mut s1 = create_mock_song("2", "Alone", "Marshmello");
+        let mut s1 = create_mock_song(2, "Alone", "Marshmello");
         s1.dlc_code = Arc::from("RV");
         s1.patterns[Mode::B5 as usize][Difficulty::SC as usize] = Some(PatternInfo {
             level: Some(5),
-            floor: None,
             floor_name: None,
-            rating: None,
         });
 
-        let mut s2 = create_mock_song("441", "Alone", "Nauts");
+        let mut s2 = create_mock_song(441, "Alone", "Nauts");
         s2.dlc_code = Arc::from("RV");
         s2.patterns[Mode::B5 as usize][Difficulty::SC as usize] = Some(PatternInfo {
             level: Some(6),
-            floor: None,
             floor_name: None,
-            rating: None,
         });
 
         db.songs.push(s1);
         db.songs.push(s2);
-        db.build_index();
 
         // 1. Marshmello (SC level 5, note has Marshmello)
         let match1 = db.find_best_match(
@@ -510,7 +320,7 @@ mod tests {
             "Marshmello 작곡",
         );
         assert!(match1.is_some());
-        assert_eq!(match1.unwrap().title, "2");
+        assert_eq!(match1.unwrap().song_id, 2);
 
         // 2. Nauts (SC level 6, note has Nauts)
         let match2 = db.find_best_match(
@@ -522,6 +332,6 @@ mod tests {
             "Nauts 작곡",
         );
         assert!(match2.is_some());
-        assert_eq!(match2.unwrap().title, "441");
+        assert_eq!(match2.unwrap().song_id, 441);
     }
 }

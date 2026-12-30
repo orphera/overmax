@@ -4,10 +4,12 @@ use crate::ui::overlay_recommend_ui::PatternTabInfo;
 use overmax_core::{Difficulty, GameSessionState};
 use overmax_data::RecommendResult;
 use overmax_runtime::hub::RecordCommit;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
 impl NativeApp {
     pub(crate) fn drain_detection_results(&mut self, ctx: &egui::Context) {
-        let mut changed = false;
+        let mut changed = self.provider_updated.swap(false, Ordering::Relaxed);
         while let Ok(output) = self.detection_rx.try_recv() {
             #[cfg(any(debug_assertions, feature = "telemetry"))]
             let mut output = output;
@@ -92,12 +94,21 @@ impl NativeApp {
     }
 
     fn recommend_for_state(&self, state: &GameSessionState) -> RecommendResult {
+        let updated = self.provider_updated.clone();
+        let ctx_holder = self.ctx_holder.clone();
+        let notify = move || {
+            updated.store(true, Ordering::Relaxed);
+            if let Some(ctx) = &*overmax_core::lock_or_recover(&ctx_holder) {
+                ctx.request_repaint();
+            }
+        };
         overmax_runtime::derived::recommend_for_state(
             &self.recommender,
             &self.settings.get_merged(),
             &self.root,
             self.varchive_user_id(),
             state,
+            Arc::new(notify),
         )
     }
 
@@ -114,7 +125,7 @@ impl NativeApp {
             .iter()
             .filter_map(|&d| {
                 let pattern = patterns[d as usize].as_ref()?;
-                let meta = self.sheet_meta.get(&song.title, m, d);
+                let meta = self.sheet_meta.get(ctx.song_id, m, d);
                 Some(PatternTabInfo {
                     diff: d,
                     level: pattern.level,

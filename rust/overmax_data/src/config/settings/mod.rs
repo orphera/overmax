@@ -1,3 +1,4 @@
+use crate::replace_file::replace_file;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::fs;
@@ -218,20 +219,8 @@ pub fn save_user_settings_to_path(
     settings_user_json: impl AsRef<Path>,
     diff: &Value,
 ) -> std::io::Result<()> {
-    let settings_user_json = settings_user_json.as_ref();
-    if let Some(parent) = settings_user_json.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
     let text = serde_json::to_string_pretty(diff).unwrap_or_else(|_| "{}".to_string());
-    let tmp_path = settings_user_json.with_extension("json.tmp");
-    fs::write(&tmp_path, &text)?;
-    if let Err(e) = fs::rename(&tmp_path, settings_user_json) {
-        // Fallback on Windows if target already exists and atomic rename fails
-        let _ = fs::remove_file(settings_user_json);
-        fs::rename(&tmp_path, settings_user_json).map_err(|_| e)?;
-    }
-    Ok(())
+    replace_file(settings_user_json.as_ref(), text.as_bytes())
 }
 
 #[cfg(test)]

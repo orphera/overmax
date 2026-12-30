@@ -48,7 +48,8 @@ pub enum IpcCommand {
 /// Shared data access handles for read-only RPC queries.
 #[derive(Clone)]
 pub struct IpcDataSources {
-    pub varchive_db: Arc<VArchiveDB>,
+    /// 뒤에서 새 곡 목록을 받으면 앱이 안의 `Arc`를 바꿔 끼운다.
+    pub varchive_db: Arc<Mutex<Arc<VArchiveDB>>>,
     pub record_manager: Arc<RecordManager>,
 }
 
@@ -258,7 +259,8 @@ fn dispatch_rpc(body: &str, cmd_tx: &Sender<IpcCommand>, data: &IpcDataSources) 
             };
             const MODE_NAMES: [&str; 4] = ["4B", "5B", "6B", "8B"];
             const DIFF_NAMES: [&str; 4] = ["NM", "HD", "MX", "SC"];
-            let result = data.varchive_db.search_by_id(song_id).map(|song| {
+            let songs = overmax_core::lock_or_recover(&data.varchive_db).clone();
+            let result = songs.search_by_id(song_id).map(|song| {
                 let patterns: Vec<Value> = song
                     .patterns
                     .iter()

@@ -1,12 +1,11 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use overmax_core::{Difficulty, Mode};
-use serde::Deserialize;
 
 use crate::community::client::VArchiveDB;
-use crate::service::recommend_provider_fetch::RECOMMEND_PROTOCOL_ID;
+use crate::gateway::recommend_provider::parse_recommendations;
 use crate::service::record_manager::{RecordManager, RecordSource};
 
 use super::local::LocalFloorRecommender;
@@ -51,15 +50,40 @@ impl ProviderCacheReader {
                 VaryDim::SongId => parts.push(ctx.song_id.to_string()),
                 VaryDim::Mode => parts.push(format!("{:?}", ctx.button_mode)),
                 VaryDim::Diff => parts.push(format!("{:?}", ctx.difficulty)),
-                VaryDim::VId => parts.push(ctx.v_id.clone().unwrap_or_default()),
+                // 자유롭게 적는 값이라 그대로는 파일 이름이 되지 못한다.
+                VaryDim::VId => parts.push(hex(ctx.v_id.as_deref().unwrap_or_default())),
             }
         }
         parts.join("_")
     }
 
+    pub fn cache_path(&self, ctx: &RecommendContext) -> PathBuf {
+        self.cache_dir.join(format!("{}.json", self.cache_key(ctx)))
+    }
+
+    /// 서버에 다시 묻지 않아도 되는 파일이 있는가.
+    pub fn is_fresh(&self, ctx: &RecommendContext) -> bool {
+        file_age(&self.cache_path(ctx)).is_some_and(|age| age <= self.ttl)
+    }
+
     pub fn recommend(&self, ctx: &RecommendContext) -> RecommendBundle {
         <Self as RecommendationSource>::recommend(self, ctx)
     }
+}
+
+fn hex(value: &str) -> String {
+    value.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+/// 파일이 없으면 `None`. 시각을 알 수 없으면 아주 오래된 것으로 친다.
+fn file_age(path: &Path) -> Option<Duration> {
+    let modified = std::fs::metadata(path).ok()?.modified();
+    Some(
+        modified
+            .ok()
+            .and_then(|at| at.elapsed().ok())
+            .unwrap_or(Duration::MAX),
+    )
 }
 
 impl RecommendationSource for ProviderCacheReader {
@@ -72,72 +96,11 @@ impl RecommendationSource for ProviderCacheReader {
     }
 
     fn recommend(&self, ctx: &RecommendContext) -> RecommendBundle {
-        let key = self.cache_key(ctx);
-        let cache_path = self.cache_dir.join(format!("{}.json", key));
-
-        let metadata = match std::fs::metadata(&cache_path) {
-            Ok(m) => m,
-            Err(_) => {
-                return RecommendBundle {
-                    source_id: self.source_id.clone(),
-                    source_label: self.source_label.clone(),
-                    entries: Vec::new(),
-                    status: SourceStatus::Error,
-                };
-            }
-        };
-
-        let elapsed = metadata
-            .modified()
+        let received = std::fs::read_to_string(self.cache_path(ctx))
             .ok()
-            .and_then(|t| t.elapsed().ok())
-            .unwrap_or(Duration::MAX);
-
-        let is_stale = elapsed > self.ttl;
-
-        let content = match std::fs::read_to_string(&cache_path) {
-            Ok(c) => c,
-            Err(_) => {
-                return RecommendBundle {
-                    source_id: self.source_id.clone(),
-                    source_label: self.source_label.clone(),
-                    entries: Vec::new(),
-                    status: SourceStatus::Error,
-                };
-            }
-        };
-
-        #[derive(Deserialize)]
-        struct ProviderPayload {
-            protocol: String,
-            #[serde(default)]
-            entries: Vec<ProviderEntry>,
-        }
-
-        #[derive(Deserialize)]
-        struct ProviderEntry {
-            song_id: i32,
-            mode: String,
-            diff: String,
-            #[serde(default)]
-            reason: Option<String>,
-            #[serde(default)]
-            score: Option<f64>,
-        }
-
-        let payload: ProviderPayload = match serde_json::from_str(&content) {
-            Ok(p) => p,
-            Err(_) => {
-                return RecommendBundle {
-                    source_id: self.source_id.clone(),
-                    source_label: self.source_label.clone(),
-                    entries: Vec::new(),
-                    status: SourceStatus::Error,
-                };
-            }
-        };
-
-        if payload.protocol != RECOMMEND_PROTOCOL_ID || payload.entries.is_empty() {
+            .and_then(|body| parse_recommendations(&body).ok())
+            .unwrap_or_default();
+        if received.is_empty() {
             return RecommendBundle {
                 source_id: self.source_id.clone(),
                 source_label: self.source_label.clone(),
@@ -145,9 +108,8 @@ impl RecommendationSource for ProviderCacheReader {
                 status: SourceStatus::Error,
             };
         }
-
         let mut entries = Vec::new();
-        for pe in payload.entries {
+        for pe in received {
             let Some(mode) = Mode::from_str(&pe.mode) else {
                 continue;
             };
@@ -174,10 +136,10 @@ impl RecommendationSource for ProviderCacheReader {
             source_id: self.source_id.clone(),
             source_label: self.source_label.clone(),
             entries,
-            status: if is_stale {
-                SourceStatus::Stale
-            } else {
+            status: if self.is_fresh(ctx) {
                 SourceStatus::Ok
+            } else {
+                SourceStatus::Stale
             },
         }
     }

@@ -57,7 +57,6 @@ pub fn prepare_pattern_upload(
         song_id,
         song_name: song.name.to_string(),
         composer: song.composer.to_string(),
-        dlc: song.dlc_code.to_string(),
         button_mode: session_ctx.mode,
         difficulty: session_ctx.diff,
         pattern_level,

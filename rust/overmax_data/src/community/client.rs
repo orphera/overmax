@@ -24,8 +24,9 @@ pub struct Dlc {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Song {
-    #[serde(deserialize_with = "deserialize_string_id")]
-    pub title: String, // Actually song_id
+    /// `songs.json`에는 `title`이라는 이름으로 들어 있다.
+    #[serde(rename = "title", deserialize_with = "deserialize_song_id")]
+    pub song_id: i32,
     pub name: Arc<str>,
     pub composer: Arc<str>,
     #[serde(default, rename = "dlcCode")]
@@ -96,9 +97,8 @@ impl VArchiveDB {
             .replace(char::is_whitespace, "")
     }
 
-    pub fn search_by_id(&self, song_id: i32) -> Option<Song> {
-        let song_id_str = song_id.to_string();
-        self.songs.iter().find(|s| s.title == song_id_str).cloned()
+    pub fn search_by_id(&self, song_id: i32) -> Option<&Song> {
+        self.songs.iter().find(|song| song.song_id == song_id)
     }
 
     pub fn find_best_match(
@@ -109,7 +109,7 @@ impl VArchiveDB {
         level: Option<u32>,
         category: &str,
         note: &str,
-    ) -> Option<Song> {
+    ) -> Option<&Song> {
         if self.songs.is_empty() {
             return None;
         }
@@ -132,7 +132,7 @@ impl VArchiveDB {
         level: Option<u32>,
         category: &str,
         note: &str,
-    ) -> Option<Song> {
+    ) -> Option<&Song> {
         let query_norm = Self::normalize_text(title);
         if query_norm.is_empty() {
             return None;
@@ -194,7 +194,7 @@ impl VArchiveDB {
 
             if score > best_score {
                 best_score = score;
-                best_song = Some(song.clone());
+                best_song = Some(song);
             }
         }
 
@@ -223,20 +223,18 @@ fn category_matches_dlc(category: &str, dlc_code: &str, dlcs: &[Dlc]) -> bool {
     false
 }
 
-fn deserialize_string_id<'de, D>(deserializer: D) -> Result<String, D::Error>
+/// 숫자와 숫자로 된 글자를 모두 받는다.
+fn deserialize_song_id<'de, D>(deserializer: D) -> Result<i32, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
     let value = serde_json::Value::deserialize(deserializer)?;
-    match value {
-        serde_json::Value::String(value) => Ok(value),
-        serde_json::Value::Number(value) => Ok(value.to_string()),
-        _ => Err(serde::de::Error::custom(
-            "song title must be string or number",
-        )),
-    }
+    value
+        .as_i64()
+        .and_then(|id| i32::try_from(id).ok())
+        .or_else(|| value.as_str()?.parse().ok())
+        .ok_or_else(|| serde::de::Error::custom("song id must be a number"))
 }
-
 fn deserialize_patterns<'de, D>(deserializer: D) -> Result<[[Option<PatternInfo>; 4]; 4], D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -264,9 +262,9 @@ where
 mod tests {
     use super::*;
 
-    fn create_mock_song(title: &str, name: &str, composer: &str) -> Song {
+    fn create_mock_song(song_id: i32, name: &str, composer: &str) -> Song {
         Song {
-            title: title.to_string(),
+            song_id,
             name: Arc::from(name),
             composer: Arc::from(composer),
             dlc_code: Arc::from(""),
@@ -286,7 +284,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(song.title, "0");
+        assert_eq!(song.song_id, 0);
         assert_eq!(song.name.as_ref(), "비상 ~Stay With Me~");
     }
 
@@ -295,14 +293,14 @@ mod tests {
         let mut db = VArchiveDB::new();
 
         // Setup mock songs for Alone duplicates
-        let mut s1 = create_mock_song("2", "Alone", "Marshmello");
+        let mut s1 = create_mock_song(2, "Alone", "Marshmello");
         s1.dlc_code = Arc::from("RV");
         s1.patterns[Mode::B5 as usize][Difficulty::SC as usize] = Some(PatternInfo {
             level: Some(5),
             floor_name: None,
         });
 
-        let mut s2 = create_mock_song("441", "Alone", "Nauts");
+        let mut s2 = create_mock_song(441, "Alone", "Nauts");
         s2.dlc_code = Arc::from("RV");
         s2.patterns[Mode::B5 as usize][Difficulty::SC as usize] = Some(PatternInfo {
             level: Some(6),
@@ -322,7 +320,7 @@ mod tests {
             "Marshmello 작곡",
         );
         assert!(match1.is_some());
-        assert_eq!(match1.unwrap().title, "2");
+        assert_eq!(match1.unwrap().song_id, 2);
 
         // 2. Nauts (SC level 6, note has Nauts)
         let match2 = db.find_best_match(
@@ -334,6 +332,6 @@ mod tests {
             "Nauts 작곡",
         );
         assert!(match2.is_some());
-        assert_eq!(match2.unwrap().title, "441");
+        assert_eq!(match2.unwrap().song_id, 441);
     }
 }

@@ -278,7 +278,7 @@ fn sheet_entry(
     let category = pick(values, &["카테고리", "Category"]);
     let song = varchive_db.find_best_match(&title, mode, diff, level, &category, &meta.note)?;
     Some(PatternMetaEntry {
-        song_id: song.title,
+        song_id: song.song_id.to_string(),
         mode,
         diff,
         meta,
@@ -454,7 +454,7 @@ mod tests {
             });
 
         db.songs.push(crate::community::client::Song {
-            title: "1".into(),
+            song_id: 1,
             name: "Love ☆ Panic".into(),
             composer: Arc::from("ESTi"),
             dlc_code: Arc::from(""),

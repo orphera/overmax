@@ -125,7 +125,7 @@ impl NativeApp {
             .iter()
             .filter_map(|&d| {
                 let pattern = patterns[d as usize].as_ref()?;
-                let meta = self.sheet_meta.get(&song.title, m, d);
+                let meta = self.sheet_meta.get(ctx.song_id, m, d);
                 Some(PatternTabInfo {
                     diff: d,
                     level: pattern.level,

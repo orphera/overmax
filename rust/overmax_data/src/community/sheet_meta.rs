@@ -110,14 +110,7 @@ impl PatternSheetMeta {
             .collect();
         Self { items }
     }
-    pub fn get(&self, song_id: &str, mode: Mode, diff: Difficulty) -> PatternSheetMetaItem {
-        let Ok(id) = song_id.parse::<i32>() else {
-            return PatternSheetMetaItem::default();
-        };
-        self.get_by_id(id, mode, diff)
-    }
-
-    pub fn get_by_id(&self, song_id: i32, mode: Mode, diff: Difficulty) -> PatternSheetMetaItem {
+    pub fn get(&self, song_id: i32, mode: Mode, diff: Difficulty) -> PatternSheetMetaItem {
         self.items
             .get(&(song_id, mode, diff))
             .cloned()
@@ -157,7 +150,7 @@ mod tests {
         let meta = PatternSheetMeta { items };
 
         assert_eq!(
-            meta.get("123", Mode::B5, Difficulty::SC),
+            meta.get(123, Mode::B5, Difficulty::SC),
             PatternSheetMetaItem {
                 gold: GoldMeta::Random,
                 note: "개인차".into(),

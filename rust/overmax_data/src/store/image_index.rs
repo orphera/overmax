@@ -16,7 +16,7 @@ pub struct ImageEntry {
     pub phash: u64,
     pub dhash: u64,
     pub ahash: u64,
-    pub grid_hist: Option<[u8; 384]>,
+    pub grid_hist: [u8; 384],
 }
 
 #[derive(Clone, Debug)]
@@ -86,43 +86,31 @@ fn value_to_string(value: ValueRef<'_>) -> Result<String> {
     }
 }
 
+/// 읽을 수 없는 것이 하나라도 있으면 `None`.
 fn parse_entry(
     image_id: String,
     phash: &str,
     dhash: &str,
     ahash: &str,
-    metadata_str: Option<&str>,
+    metadata: Option<&str>,
 ) -> Option<ImageEntry> {
-    // 오리지널 해시는 항상 정상 파싱
-    let orig_phash = parse_hash(phash)?;
-    let orig_dhash = parse_hash(dhash)?;
-    let orig_ahash = parse_hash(ahash)?;
-
-    // metadata 파싱 (히스토그램 데이터 획득)
-    let mut grid_hist = None;
-    if let Some(meta_str) = metadata_str {
-        if let Ok(meta_json) = serde_json::from_str::<serde_json::Value>(meta_str) {
-            if let Some(hist_arr) = meta_json.get("histogram").and_then(|v| v.as_array()) {
-                if hist_arr.len() == 384 {
-                    let mut hist = [0u8; 384];
-                    for (i, v) in hist_arr.iter().enumerate() {
-                        hist[i] = v.as_u64().unwrap_or(0) as u8;
-                    }
-                    grid_hist = Some(hist);
-                }
-            }
-        }
-    }
-
     Some(ImageEntry {
         image_id,
-        phash: orig_phash,
-        dhash: orig_dhash,
-        ahash: orig_ahash,
-        grid_hist,
+        phash: parse_hash(phash)?,
+        dhash: parse_hash(dhash)?,
+        ahash: parse_hash(ahash)?,
+        grid_hist: parse_histogram(metadata?)?,
     })
 }
 
+fn parse_histogram(metadata: &str) -> Option<[u8; 384]> {
+    #[derive(serde::Deserialize)]
+    struct Metadata {
+        histogram: Vec<u8>,
+    }
+    let metadata: Metadata = serde_json::from_str(metadata).ok()?;
+    metadata.histogram.try_into().ok()
+}
 fn parse_hash(value: &str) -> Option<u64> {
     u64::from_str_radix(value, 16).ok()
 }
@@ -171,15 +159,31 @@ mod tests {
     }
 
     #[test]
+    fn rows_without_a_histogram_are_left_out() {
+        let db_path = make_db("no-histogram");
+        let conn = create_images_db(&db_path);
+        insert_image(&conn, "whole", "1");
+        insert_row(&conn, "none", ["2"; 3].map(String::from), None);
+        insert_row(&conn, "short", ["3"; 3].map(String::from), Some(&[0; 10]));
+
+        let mut db = ImageIndexDb::new(&db_path, 0.7);
+        assert_eq!(db.load().unwrap(), 1);
+        assert_eq!(db.entries[0].image_id, "whole");
+    }
+
+    #[test]
     fn searches_cached_entries_without_db_io() {
         let db_path = make_db("search");
         let conn = create_images_db(&db_path);
         let image = gradient_image();
         let (phash, dhash, ahash) = overmax_cv::compute_image_hashes(&image, 8, 8, 1).unwrap();
-        insert_hashes(
+        let bgra: Vec<u8> = image.iter().flat_map(|&v| [v, v, v, 255]).collect();
+        let histogram = overmax_cv::compute_grid_histogram(&bgra, 8, 8, 4).unwrap();
+        insert_row(
             &conn,
             "target",
             [phash, dhash, ahash].map(|h| format!("{h:016x}")),
+            Some(&histogram),
         );
         insert_image(&conn, "other", "ffffffffffffffff");
         drop(conn);
@@ -188,7 +192,6 @@ mod tests {
         db.load().unwrap();
         fs::remove_file(&db_path).unwrap();
 
-        let bgra: Vec<u8> = image.iter().flat_map(|&v| [v, v, v, 255]).collect();
         let found = db.matcher().match_jacket(&bgra, 8, 8, 4).unwrap();
         assert_eq!(found.image_id, "target");
         assert!(found.similarity >= 0.99);
@@ -222,17 +225,23 @@ mod tests {
     }
 
     fn insert_image(conn: &Connection, image_id: &str, hash: &str) {
-        insert_hashes(conn, image_id, [hash; 3].map(String::from));
+        insert_row(conn, image_id, [hash; 3].map(String::from), Some(&[0; 384]));
     }
 
-    fn insert_hashes(conn: &Connection, image_id: &str, [phash, dhash, ahash]: [String; 3]) {
+    fn insert_row(
+        conn: &Connection,
+        image_id: &str,
+        [phash, dhash, ahash]: [String; 3],
+        histogram: Option<&[u8]>,
+    ) {
+        let metadata = histogram.map(|h| serde_json::json!({ "histogram": h }).to_string());
         conn.execute(
-            "INSERT INTO images (image_id, phash, dhash, ahash, hog) VALUES (?1, ?2, ?3, ?4, x'')",
-            params![image_id, phash, dhash, ahash],
+            "INSERT INTO images (image_id, phash, dhash, ahash, hog, metadata)
+             VALUES (?1, ?2, ?3, ?4, x'', ?5)",
+            params![image_id, phash, dhash, ahash, metadata],
         )
         .unwrap();
     }
-
     fn gradient_image() -> Vec<u8> {
         (0..64).map(|idx| (idx * 4) as u8).collect()
     }

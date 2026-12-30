@@ -9,7 +9,7 @@
 //! must not depend on each other's order.
 
 use overmax_core::{GameSessionState, RecordValue, VerifiedPlayEvent};
-use overmax_data::{RecordManager, RecordSource, VArchiveDB};
+use overmax_data::{RecordManager, VArchiveDB};
 use std::sync::Arc;
 
 /// Result of applying one detection output, handed to every observer.
@@ -186,7 +186,9 @@ mod tests {
         let mut db = RecordDB::new(dir.path().join("record.db"), Some("765611"));
         assert!(db.initialize());
         let manager = Arc::new(RecordManager::new(Arc::new(db)));
-        assert!(manager.upsert(77, Mode::B4, Difficulty::SC, 90.0, false, false));
+        manager
+            .try_upsert(77, Mode::B4, Difficulty::SC, 90.0, false, false)
+            .unwrap();
 
         let seen = Arc::new(Mutex::new(Vec::new()));
         let mut runtime =

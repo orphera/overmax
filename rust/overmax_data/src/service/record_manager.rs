@@ -1,20 +1,12 @@
+use crate::service::recommend::calculate_performance_rating;
 use crate::store::record_db::{RecentRecordEntry, RecordDB, VArchiveTop50Summary};
 use overmax_core::{Difficulty, Mode, RecordKey, RecordValue, VerifiedPlayEvent};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-
-pub trait RecordSource {
-    fn is_ready(&self) -> bool;
-    fn get_rate_map(&self, song_ids: &[i32]) -> HashMap<RecordKey, RecordValue>;
-}
 
 pub struct RecordManager {
     record_db: Arc<RecordDB>,
     varchive_cache: Mutex<HashMap<RecordKey, RecordValue>>,
-    data_revision: AtomicU64,
-    dirty_record_keys: Mutex<HashSet<RecordKey>>,
-    full_dirty: AtomicBool,
 }
 
 impl RecordManager {
@@ -22,19 +14,11 @@ impl RecordManager {
         Self {
             record_db,
             varchive_cache: Mutex::new(HashMap::new()),
-            data_revision: AtomicU64::new(0),
-            dirty_record_keys: Mutex::new(HashSet::new()),
-            full_dirty: AtomicBool::new(true),
         }
     }
 
     /// VerifiedPlayEvent를 수신하여 기록을 갱신하고, 신규/개선 여부를 반환합니다.
-    pub fn handle_verified_play(&self, event: &VerifiedPlayEvent) -> bool {
-        self.try_handle_verified_play(event).unwrap_or(false)
-    }
-
-    /// `handle_verified_play`와 같되 저장 실패를 `Err`로 구분한다.
-    /// `Ok(false)`는 기록이 바뀌지 않았음(개선 아님·지울 기록 없음)을 뜻한다.
+    /// 저장 실패는 `Err`, `Ok(false)`는 기록이 바뀌지 않았음(개선 아님·지울 기록 없음)을 뜻한다.
     pub fn try_handle_verified_play(&self, event: &VerifiedPlayEvent) -> Result<bool, String> {
         let key = event.record_key();
         if event.is_result_screen {
@@ -66,21 +50,12 @@ impl RecordManager {
         if let Ok(mut guard) = self.varchive_cache.lock() {
             *guard = cache;
         }
-        self.full_dirty.store(true, Ordering::SeqCst);
-        if let Ok(mut guard) = self.dirty_record_keys.lock() {
-            guard.clear();
-        }
-        self.data_revision.fetch_add(1, Ordering::SeqCst);
     }
 
     pub fn upsert_varchive_record(&self, key: RecordKey, value: RecordValue) {
         if let Ok(mut guard) = self.varchive_cache.lock() {
             guard.insert(key, value);
         }
-        if let Ok(mut guard) = self.dirty_record_keys.lock() {
-            guard.insert(key);
-        }
-        self.data_revision.fetch_add(1, Ordering::SeqCst);
     }
 
     pub fn set_steam_id(&self, steam_id: Option<&str>) -> (bool, String, String) {
@@ -91,27 +66,6 @@ impl RecordManager {
         result
     }
 
-    pub fn upsert(
-        &self,
-        song_id: i32,
-        button_mode: Mode,
-        difficulty: Difficulty,
-        rate: f32,
-        is_max_combo: bool,
-        only_if_improved: bool,
-    ) -> bool {
-        self.try_upsert(
-            song_id,
-            button_mode,
-            difficulty,
-            rate,
-            is_max_combo,
-            only_if_improved,
-        )
-        .unwrap_or(false)
-    }
-
-    /// `upsert`와 같되 저장 실패를 `Err`로 구분한다.
     pub fn try_upsert(
         &self,
         song_id: i32,
@@ -121,63 +75,31 @@ impl RecordManager {
         is_max_combo: bool,
         only_if_improved: bool,
     ) -> Result<bool, String> {
-        if self.record_db.try_upsert(
+        self.record_db.try_upsert(
             song_id,
             button_mode,
             difficulty,
             rate as f64,
             is_max_combo,
             only_if_improved,
-        )? {
-            if let Ok(mut guard) = self.dirty_record_keys.lock() {
-                guard.insert((song_id, button_mode, difficulty));
-            }
-            self.data_revision.fetch_add(1, Ordering::SeqCst);
-            return Ok(true);
-        }
-        Ok(false)
+        )
     }
 
-    pub fn delete(&self, song_id: i32, button_mode: Mode, difficulty: Difficulty) -> bool {
-        self.try_delete(song_id, button_mode, difficulty)
-            .unwrap_or(false)
-    }
-
-    /// `delete`와 같되 삭제 실패를 `Err`로 구분한다.
+    /// 로컬 기록만 지운다. V-Archive에도 있는 기록은 그 값이 계속 보인다.
     pub fn try_delete(
         &self,
         song_id: i32,
         button_mode: Mode,
         difficulty: Difficulty,
     ) -> Result<bool, String> {
-        if self
-            .record_db
-            .try_delete(song_id, button_mode, difficulty)?
-        {
-            let key = (song_id, button_mode, difficulty);
-            if let Ok(mut guard) = self.varchive_cache.lock() {
-                guard.remove(&key);
-            }
-            if let Ok(mut guard) = self.dirty_record_keys.lock() {
-                guard.insert(key);
-            }
-            self.data_revision.fetch_add(1, Ordering::SeqCst);
-            return Ok(true);
-        }
-        Ok(false)
+        self.record_db.try_delete(song_id, button_mode, difficulty)
     }
 
-    pub fn data_revision(&self) -> u64 {
-        self.data_revision.load(Ordering::SeqCst)
-    }
-
-    pub fn consume_dirty_info(&self) -> (bool, HashSet<RecordKey>) {
-        let full_dirty = self.full_dirty.swap(false, Ordering::SeqCst);
-        let mut keys = HashSet::new();
-        if let Ok(mut guard) = self.dirty_record_keys.lock() {
-            std::mem::swap(&mut *guard, &mut keys);
-        }
-        (full_dirty, keys)
+    /// 로컬 기록과 V-Archive 기록 가운데 더 좋은 것.
+    pub fn get_rate_map(&self, song_ids: &[i32]) -> HashMap<RecordKey, RecordValue> {
+        let mut result = self.record_db.get_rate_map(song_ids);
+        self.merge_varchive_cache(&mut result, song_ids);
+        result
     }
 
     pub fn get_local_record(
@@ -196,81 +118,43 @@ impl RecordManager {
         self.record_db.get_updated_at_map(song_ids)
     }
 
-    pub fn get_varchive_top50_summary(&self, mode: Mode) -> VArchiveTop50Summary {
-        let steam_id = self.record_db.get_steam_id();
-        self.record_db.get_varchive_top50_summary(&steam_id, mode)
-    }
-
-    /// V-Archive 공식 Top 50 기록이 존재하면 우선 반환하고,
-    /// 비어있는 경우 로컬 `records` 테이블의 기록과 자체 Performance Rating을 결합하여 Top 50 요약을 산출한다.
-    pub fn get_top50_summary_with_fallback<F>(
+    /// V-Archive에 50개가 있으면 그 Top 50이다. 모자라면 로컬과 V-Archive의 기록을 합쳐 직접 계산한다.
+    pub fn get_top50_summary(
         &self,
         mode: Mode,
-        find_floor: F,
-    ) -> VArchiveTop50Summary
-    where
-        F: Fn(i32, Mode, Difficulty) -> f64,
-    {
+        find_floor: impl Fn(i32, Mode, Difficulty) -> f64,
+    ) -> VArchiveTop50Summary {
         let steam_id = self.record_db.get_steam_id();
         let summary = self.record_db.get_varchive_top50_summary(&steam_id, mode);
-        if summary.total_recorded_count > 0 {
+        if summary.total_recorded_count >= 50 {
             return summary;
         }
 
-        // V-Archive 공식 기록이 없는 경우: 로컬 기록(`records`) 기반으로 자체 Performance Rating 산출하여 Top 50 구성
-        let local_records = self.record_db.get_local_records_by_mode(&steam_id, mode);
-        if local_records.is_empty() {
-            return VArchiveTop50Summary::default();
+        let mut rates: HashMap<RecordKey, f64> = HashMap::new();
+        for r in self.record_db.get_local_records_by_mode(&steam_id, mode) {
+            rates.insert((r.song_id, mode, r.difficulty), r.rate);
         }
-
-        let mut rated_records: Vec<(i32, Difficulty, f64, f64)> = local_records
+        for (key, (rate, _)) in overmax_core::lock_or_recover(&self.varchive_cache).iter() {
+            if key.1 == mode {
+                let best = rates.entry(*key).or_default();
+                *best = best.max(f64::from(*rate));
+            }
+        }
+        let mut rated: Vec<(RecordKey, f64, f64)> = rates
             .into_iter()
-            .filter_map(|r| {
-                let floor = find_floor(r.song_id, mode, r.difficulty);
-                if floor > 0.0 {
-                    let rating = crate::service::recommend::scoring::calculate_performance_rating(
-                        floor, r.rate,
-                    );
-                    Some((r.song_id, r.difficulty, rating, r.rate))
-                } else {
-                    None
-                }
+            .map(|(key, rate)| {
+                let floor = find_floor(key.0, key.1, key.2);
+                (key, calculate_performance_rating(floor, rate), rate)
             })
+            .filter(|(_, rating, _)| *rating > 0.0)
             .collect();
-
-        // Rating 내림차순 정렬
-        rated_records.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
-
-        let top50_slice = &rated_records[..rated_records.len().min(50)];
-        let mut rank_map = std::collections::HashMap::new();
-        let mut rating_map = std::collections::HashMap::new();
-        let mut rate_map = std::collections::HashMap::new();
-        let mut cutoff_rating = 0.0f64;
-
-        for (idx, &(song_id, diff, rating, rate)) in top50_slice.iter().enumerate() {
-            let rank = idx + 1;
-            rank_map.insert((song_id, mode, diff), rank);
-            rating_map.insert((song_id, mode, diff), rating);
-            rate_map.insert((song_id, mode, diff), rate);
-            cutoff_rating = rating;
-        }
-
-        VArchiveTop50Summary {
-            cutoff_rating,
-            rank_map,
-            rating_map,
-            rate_map,
-            total_recorded_count: top50_slice.len(),
-        }
+        // 레이팅이 같으면 곡 번호로 정한다. 부를 때마다 순위가 달라지면 안 된다.
+        rated.sort_by(|a, b| {
+            b.1.total_cmp(&a.1)
+                .then_with(|| (a.0 .0, a.0 .2 as usize).cmp(&(b.0 .0, b.0 .2 as usize)))
+        });
+        VArchiveTop50Summary::from_ranked(&rated)
     }
-
-    pub fn get_varchive_rating_map(
-        &self,
-        song_ids: &[i32],
-    ) -> std::collections::HashMap<RecordKey, f64> {
-        self.record_db.get_varchive_rating_map(song_ids)
-    }
-
     pub fn get_recent_records(&self, mode: Mode, limit: usize) -> Vec<RecentRecordEntry> {
         let steam_id = self.record_db.get_steam_id();
         self.record_db.get_recent_records(&steam_id, mode, limit)
@@ -306,28 +190,6 @@ impl RecordManager {
                 })
                 .or_insert((v_rate, v_mc));
         }
-    }
-}
-
-impl RecordSource for RecordDB {
-    fn is_ready(&self) -> bool {
-        self.is_ready
-    }
-
-    fn get_rate_map(&self, song_ids: &[i32]) -> HashMap<RecordKey, RecordValue> {
-        RecordDB::get_rate_map(self, song_ids)
-    }
-}
-
-impl RecordSource for RecordManager {
-    fn is_ready(&self) -> bool {
-        self.record_db.is_ready
-    }
-
-    fn get_rate_map(&self, song_ids: &[i32]) -> HashMap<RecordKey, RecordValue> {
-        let mut result = self.record_db.get_rate_map(song_ids);
-        self.merge_varchive_cache(&mut result, song_ids);
-        result
     }
 }
 
@@ -405,7 +267,7 @@ mod tests {
     #[test]
     fn test_recommendation_caching_and_stats() {
         use crate::community::client::VArchiveDB;
-        use crate::service::recommend::Recommender;
+        use crate::service::recommend::{RecommendContext, RecommendStrategy, Recommender};
 
         let mut vdb = VArchiveDB::new();
         let song1_json = serde_json::json!({
@@ -469,14 +331,15 @@ mod tests {
 
         let recommender = Recommender::new(Arc::new(vdb), record_manager);
 
-        let result = recommender.recommend(
-            1,
-            overmax_core::Mode::B4,
-            overmax_core::Difficulty::MX,
-            0.1,
-            10,
-            true,
-        );
+        let result = recommender.recommend(&RecommendContext {
+            song_id: 1,
+            button_mode: Mode::B4,
+            difficulty: Difficulty::MX,
+            max_results: 6,
+            v_id: None,
+            strategy: RecommendStrategy::Smart,
+            target_rate: 99.0,
+        });
 
         assert_eq!(result.entries.len(), 1);
         assert_eq!(result.entries[0].song_id, 2);
@@ -582,6 +445,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// 지운 직후와 다시 읽은 뒤가 같아야 한다.
+    #[test]
+    fn deleting_a_local_record_keeps_the_varchive_one() {
+        let steam = "76561198000000001";
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = RecordDB::new(dir.path().join("record.db"), Some(steam));
+        assert!(db.initialize());
+        let data = serde_json::json!({
+            "records": [{"title": 1, "pattern": "SC", "score": 98.0, "maxCombo": 0}]
+        });
+        db.merge_varchive_fetched_records(steam, Mode::B4, &data, false)
+            .unwrap();
+        let records = RecordManager::new(Arc::new(db));
+        records.refresh();
+        let (mode, diff) = (Mode::B4, Difficulty::SC);
+        let shown = || records.get_rate_map(&[1]).get(&(1, mode, diff)).copied();
+
+        assert_eq!(
+            records.try_upsert(1, mode, diff, 99.0, false, false),
+            Ok(true)
+        );
+        assert_eq!(shown(), Some((99.0, false)));
+        assert_eq!(records.try_delete(1, mode, diff), Ok(true));
+        assert_eq!(shown(), Some((98.0, false)));
+        records.refresh();
+        assert_eq!(shown(), Some((98.0, false)));
+        assert_eq!(records.try_delete(1, mode, diff), Ok(false));
+    }
+
     #[test]
     fn test_handle_verified_play_deletes_record_when_unplayed_on_song_select() {
         let dir = test_dir("record-manager-handle-unplayed");
@@ -593,14 +485,9 @@ mod tests {
         let manager = RecordManager::new(db);
 
         // 1. 과거 오인식으로 잘못 들어간 레코드 (90.0%)
-        assert!(manager.upsert(
-            77,
-            overmax_core::Mode::B4,
-            overmax_core::Difficulty::SC,
-            90.0,
-            false,
-            false
-        ));
+        manager
+            .try_upsert(77, Mode::B4, Difficulty::SC, 90.0, false, false)
+            .unwrap();
         assert_eq!(
             manager.get_local_record(77, overmax_core::Mode::B4, overmax_core::Difficulty::SC),
             Some((90.0, false))
@@ -615,7 +502,7 @@ mod tests {
             is_max_combo: false,
             is_result_screen: false,
         };
-        assert!(manager.handle_verified_play(&event));
+        assert_eq!(manager.try_handle_verified_play(&event), Ok(true));
 
         // 3. 로컬 DB에서 삭제 확인
         assert_eq!(
@@ -637,10 +524,9 @@ mod tests {
             is_result_screen: true,
         };
 
-        // 초기화되지 않은 DB: 기존 API는 false, try_ API는 실패로 구분한다.
+        // 초기화되지 않은 DB
         let dir = test_dir("record-manager-try-not-ready");
         let unready = RecordManager::new(Arc::new(RecordDB::new(dir.join("record.db"), None)));
-        assert!(!unready.handle_verified_play(&event));
         assert!(unready.try_handle_verified_play(&event).is_err());
 
         let dir = test_dir("record-manager-try-ready");
@@ -672,7 +558,7 @@ mod tests {
         };
 
         // 결과창 이벤트 처리 시 records UPSERT + play_events INSERT 동시 진행
-        assert!(manager.handle_verified_play(&event));
+        assert_eq!(manager.try_handle_verified_play(&event), Ok(true));
 
         // get_recent_records를 통해 play_events에서 정상 조회되는지 확인
         let recent = manager.get_recent_records(overmax_core::Mode::B6, 5);

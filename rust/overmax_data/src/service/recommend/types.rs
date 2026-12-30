@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::community::client::Song;
-use crate::service::record_manager::RecordManager;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -20,6 +19,8 @@ pub enum RecommendReasonKind {
     Retry,
     /// 미플레이 첫 클리어 도전 추천
     Unplayed,
+    /// 외부 서버가 준 추천. 사유는 detail에 서버가 적은 그대로 있다.
+    Provider,
 }
 
 impl RecommendReasonKind {
@@ -31,6 +32,7 @@ impl RecommendReasonKind {
             Self::Recovery => "REST",
             Self::Retry => "TRY",
             Self::Unplayed => "CLR",
+            Self::Provider => "EXT",
         }
     }
 }
@@ -74,6 +76,7 @@ impl RecommendEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecommendResult {
     pub entries: Vec<RecommendEntry>,
+    /// 기록이 하나도 없으면 -1.
     pub avg_rate: f64,
     pub has_record_count: usize,
     pub total_count: usize,
@@ -108,10 +111,6 @@ impl RecommendStrategy {
             Self::Classic
         }
     }
-
-    pub fn is_smart(&self) -> bool {
-        matches!(self, Self::Smart)
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -119,18 +118,10 @@ pub struct RecommendContext {
     pub song_id: i32,
     pub button_mode: Mode,
     pub difficulty: Difficulty,
-    pub floor_range: f64,
     pub max_results: usize,
-    pub same_mode_only: bool,
     pub v_id: Option<String>,
     pub strategy: RecommendStrategy,
     pub target_rate: f64,
-}
-
-impl RecommendContext {
-    pub fn smart_recommend(&self) -> bool {
-        self.strategy.is_smart()
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -142,114 +133,20 @@ pub enum VaryDim {
     VId,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SourceStatus {
-    Ok,
-    Stale,
-    Skipped,
-    Error,
-}
-
-#[derive(Debug, Clone)]
-pub struct RecommendBundle {
-    pub source_id: String,
-    pub source_label: String,
-    pub entries: Vec<RecommendEntry>,
-    pub status: SourceStatus,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct LocalRecommendFooter {
-    pub avg_rate: f64,
-    pub has_record_count: usize,
-    pub total_count: usize,
-    pub recommended_level: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct RecommendPanel {
-    pub bundles: Vec<RecommendBundle>,
-    pub local_footer: Option<LocalRecommendFooter>,
-}
-
-impl RecommendPanel {
-    pub fn as_legacy_result(&self) -> RecommendResult {
-        let entries = self
-            .bundles
-            .first()
-            .map(|b| b.entries.clone())
-            .unwrap_or_default();
-        let footer = &self.local_footer;
-        RecommendResult {
-            entries,
-            avg_rate: footer.as_ref().map(|f| f.avg_rate).unwrap_or(-1.0),
-            has_record_count: footer.as_ref().map(|f| f.has_record_count).unwrap_or(0),
-            total_count: footer.as_ref().map(|f| f.total_count).unwrap_or(0),
-            recommended_level: footer.as_ref().and_then(|f| f.recommended_level.clone()),
-        }
-    }
-}
-
-pub trait RecommendationSource: Send + Sync {
-    fn source_id(&self) -> &str;
-    fn source_label(&self) -> &str;
-    fn recommend(&self, ctx: &RecommendContext) -> RecommendBundle;
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct FloorCacheKey {
-    pub button_mode: Mode,
-    pub scale_type: String,
-    pub floor_millis: i64,
-}
-
-#[derive(Debug, Clone)]
-pub struct FloorRateSummary {
-    pub total_count: usize,
-    pub has_record_count: usize,
-    pub rate_sum: f64,
-}
-
-impl FloorRateSummary {
-    pub fn new(total_count: usize) -> Self {
-        Self {
-            total_count,
-            has_record_count: 0,
-            rate_sum: 0.0,
-        }
-    }
-
-    pub fn avg_rate(&self) -> f64 {
-        if self.has_record_count == 0 {
-            return -1.0;
-        }
-        self.rate_sum / self.has_record_count as f64
-    }
-}
-
-pub(crate) struct CandidateSearchParams {
-    pub target_song_id: i32,
-    pub target_mode: Mode,
-    pub target_diff: Difficulty,
-    pub ref_floor: f64,
-    pub use_official: bool,
-    pub ref_diff_grp: &'static str,
-    pub floor_range: f64,
-    pub same_mode_only: bool,
-}
-
 pub(crate) struct RawCandidate<'a> {
     pub song_id: i32,
     pub song: &'a Song,
     pub mode: Mode,
     pub diff: Difficulty,
     pub level: Option<u32>,
+    /// 화면과 IPC로 나가는 값. 비공식 난이도가 없으면 공식 레벨이다.
     pub floor: f64,
+    pub skill_floor: f64,
     pub floor_name: Option<Arc<str>>,
     pub rate: Option<f64>,
     pub is_max_combo: bool,
     pub updated_at: Option<i64>,
-    pub varchive_rating: Option<f64>,
+    pub score: f64,
     pub reason: Option<RecommendReason>,
 }
 
@@ -274,32 +171,6 @@ impl<'a> RawCandidate<'a> {
             reason: self.reason,
         }
     }
-}
-
-pub(crate) struct StrategySortParams<'a, 'b, F>
-where
-    F: Fn(i32, Mode, Difficulty) -> f64,
-{
-    pub candidates: &'b mut Vec<RawCandidate<'a>>,
-    pub rdb: &'b RecordManager,
-    pub find_floor: F,
-    pub button_mode: Mode,
-    pub ref_floor: f64,
-    pub max_results: usize,
-    pub target_rate: f64,
-    pub now_unix: i64,
-}
-
-pub(crate) struct StrategyFooterParams<'a, F>
-where
-    F: Fn(i32, Mode, Difficulty) -> f64,
-{
-    pub rdb: &'a RecordManager,
-    pub find_floor: F,
-    pub button_mode: Mode,
-    pub current_diff: Difficulty,
-    pub target_rate: f64,
-    pub now_unix: i64,
 }
 
 #[cfg(test)]

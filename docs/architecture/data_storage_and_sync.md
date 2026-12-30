@@ -90,7 +90,7 @@ overmax/
 [ 단일 곡 플레이 완료 업로드 ]
   - 1곡 업로드 API 호출: POST /api/record
   - 성공 시 해당 곡의 RecordKey(song_id, mode, diff)만 로컬 RecordManager에 O(1) Upsert
-  - 전체 DB 재조회(refresh) 없이 메모리 캐시 및 dirty 키만 즉시 동기화
+  - 전체 DB 재조회(refresh) 없이 메모리 캐시의 그 곡만 바꾼다
 ```
 
 1. **`since` 파라미터 기반 증분 동기화**:
@@ -116,22 +116,22 @@ overmax/
 
 ## 6. 추천 시스템 및 외부 Provider 연동
 
-Overmax의 추천 시스템은 Trait 기반으로 추상화되어 있어 기본 내장 추천과 외부 커뮤니티 서비스를 병합할 수 있다.
+외부 추천이 있으면 그것을, 없으면 같은 층의 내장 추천을 보여 준다. 평균과 권장 레벨은 언제나 로컬 기록에서 구한다.
 
 ```
                     [ NativeApp::recommend_for_state ]
                                    │
                                    ▼
-                       [ CompositeRecommender ]
+                      [ Recommender::recommend ]
                                    │
          ┌─────────────────────────┴─────────────────────────┐
          ▼                                                   ▼
-[ LocalFloorRecommender ]                         [ ProviderRecommender ]
- - 내장 Floor 근접 난이도 추천                     - 외부 HTTP Provider (행이봇 등)
- - 오프라인 100% 동작 보장                         - RecommendProviderFetchWorker가
- - Footer 평균 레이팅 통계 산출                      주기적으로 백그라운드 수신
+[ LocalFloorRecommender ]                         [ ProviderCacheReader ]
+ - 같은 모드, 같은 층의 패턴 추천                  - 외부 서버(행이봇 등)에서 받아 둔 파일
+ - 오프라인에서도 동작                             - ttl_sec이 지나면 뒤에서 다시 받고,
+ - 평균 정확도와 권장 레벨                           그동안은 앞의 결과를 보여 준다
 ```
 
-* **`RecommendationSource` Trait**: 모든 추천 엔진(로컬, 외부)은 동일한 인터페이스를 구현하며, `entries` 목록만 반환한다.
+* **권장 레벨**: 계산은 모두 층(비공식 난이도)으로 하고, NM/HD/MX는 적을 때만 공식 레벨로 바꾼다. 실력은 V-Archive의 Top 50에서 구하되, 50개가 되지 않으면 로컬과 V-Archive의 기록을 합쳐 직접 계산한다.
 * **`vary` 컨텍스트 협상**: Provider는 자신이 반응하는 컨텍스트(`song_id`, `mode`, `diff`, `v_id`)를 선언하며, `vary = []`인 경우 곡 변경 시 불필요한 HTTP 재요청이 발생하지 않는다.
-* **Fail-Closed 안전장치**: 외부 네트워크 실패나 타임아웃 발생 시 에러를 노출하지 않고 조용히 로컬 `LocalFloorRecommender` 결과만 표시한다.
+* **Fail-Closed 안전장치**: 외부 네트워크 실패나 타임아웃 발생 시 에러를 노출하지 않고 앞서 받아 둔 결과를, 그것도 없으면 내장 추천을 표시한다.

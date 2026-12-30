@@ -43,7 +43,7 @@ GET /manifest
 | `protocol` | string | **필수**. 고정 문자열 `"overmax-recommend/1"`. 다르면 무시됩니다. |
 | `name` | string | 선택. Provider의 표시용 이름 (예: `djmax.gg`, `행이봇`). |
 | `vary` | string[] | 추천 결과가 반응하는 컨텍스트 차원 배열. `["song_id", "mode", "diff", "v_id"]`의 부분집합.<br>• `[]` (빈 배열): 고정 추천 (예: "오늘의 추천곡"). 컨텍스트 변경 시 재요청하지 않음.<br>• 기본값: `["song_id", "mode", "diff"]`. |
-| `ttl_sec` | number | 캐시 유효 시간 (초). 이 시간이 지나야 다시 요청합니다. 기본값: `3600` (1시간). 10보다 작으면 10으로 칩니다. |
+| `ttl_sec` | number | 캐시 유효 시간 (초). 이 시간이 지나야 다시 요청합니다. 지난 뒤에도 새 답이 올 때까지 앞의 결과를 보여 줍니다. 기본값: `3600` (1시간). 10보다 작으면 10으로 칩니다. |
 | `endpoint` | string | 추천 요청 엔드포인트 경로 (상대/절대 경로 모두 가능). 기본값: `"/recommend"`. |
 
 ---
@@ -89,11 +89,11 @@ GET {endpoint}?song_id={id}&mode={mode}&diff={diff}&v_id={v_id}
 |---|---|---|
 | `protocol` | string | **필수**. `"overmax-recommend/1"` 고정. |
 | `source` | string | Provider 식별용 문자열. |
-| `entries` | array | 추천 곡 엔트리 목록 (Overmax 화면에서는 상위 N개가 자라나 표시됨). |
+| `entries` | array | 추천 곡 엔트리 목록 (`score`가 높은 순서로 6개까지만 씁니다). |
 | `entries[].song_id` | number | **필수**. V-Archive 곡 ID. |
 | `entries[].mode` | string | **필수**. `"4B"`, `"5B"`, `"6B"`, `"8B"`. |
 | `entries[].diff` | string | **필수**. `"NM"`, `"HD"`, `"MX"`, `"SC"`. |
-| `entries[].reason` | string | 선택. 추천 사유 라벨 (예: `"인기곡"`, `"개인화 추천"`). |
+| `entries[].reason` | string | 선택. 추천 사유 라벨 (예: `"인기곡"`, `"개인화 추천"`). 화면에는 `EXT` 배지가 붙고, 배지에 마우스를 올리면 사유가 나옵니다. |
 | `entries[].score` | number | 선택. 추천 점수/우선순위 (0.0 ~ 1.0 권장). |
 
 ---

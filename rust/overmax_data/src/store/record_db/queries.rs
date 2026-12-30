@@ -85,18 +85,6 @@ impl RecordDB {
         .collect()
     }
 
-    pub fn get_varchive_rating_map(&self, song_ids: &[i32]) -> HashMap<RecordKey, f64> {
-        self.rows(
-            &self.get_steam_id(),
-            "SELECT song_id, button_mode, difficulty, rating FROM varchive_records
-             WHERE steam_id = ?1 AND song_id IN (SELECT value FROM json_each(?2)) AND rating > 0",
-            &[&json_list(song_ids)],
-            |row| Some((key(row)?, col(row, 3)?)),
-        )
-        .into_iter()
-        .collect()
-    }
-
     /// 사용자의 모든 플레이/동기화 이력(records, varchive_records, play_events)에 등장하는 모든 song_id 집합을 반환한다.
     /// 보유 DLC 자동 추론에 사용된다.
     pub fn get_all_recorded_song_ids(&self, steam_id: &str) -> HashSet<i32> {
@@ -132,7 +120,7 @@ impl RecordDB {
     }
 
     /// 특정 버튼 모드의 모든 유효 로컬 기록(`records` 테이블, rate > 0)을 조회한다.
-    /// V-Archive 연동이 없을 때 로컬 Top-50 fallback을 산출하기 위해 사용된다.
+    /// V-Archive 기록이 모자랄 때 Top 50을 직접 계산하는 데 쓴다.
     pub fn get_local_records_by_mode(&self, steam_id: &str, mode: Mode) -> Vec<RecentRecordEntry> {
         if !Self::is_known(steam_id) {
             return Vec::new();
@@ -203,21 +191,16 @@ impl RecordDB {
         .pop()
     }
 
+    /// V-Archive가 준 레이팅으로 매긴 순위.
     pub fn get_varchive_top50_summary(&self, steam_id: &str, mode: Mode) -> VArchiveTop50Summary {
-        let top = self.rows(
+        let rated = self.rows(
             steam_id,
             "SELECT song_id, button_mode, difficulty, rating, score FROM varchive_records
              WHERE steam_id = ?1 AND button_mode = ?2 AND rating > 0
-             ORDER BY rating DESC LIMIT 50",
+             ORDER BY rating DESC",
             &[&mode.as_str()],
             |row| Some((key(row)?, col::<f64>(row, 3)?, col::<f64>(row, 4)?)),
         );
-        VArchiveTop50Summary {
-            cutoff_rating: top.last().map_or(0.0, |(_, rating, _)| *rating),
-            rank_map: top.iter().zip(1..).map(|(t, rank)| (t.0, rank)).collect(),
-            rating_map: top.iter().map(|t| (t.0, t.1)).collect(),
-            rate_map: top.iter().map(|t| (t.0, t.2)).collect(),
-            total_recorded_count: top.len(),
-        }
+        VArchiveTop50Summary::from_ranked(&rated)
     }
 }

@@ -1,20 +1,15 @@
 pub mod composite;
-pub mod local;
+mod local;
 pub mod scoring;
-pub mod strategy;
+mod strategy;
 pub mod types;
 
 #[cfg(test)]
 mod tests;
 
-pub use composite::{CompositeRecommender, ProviderCacheReader, Recommender};
-pub use local::LocalFloorRecommender;
-pub use scoring::{
-    calculate_performance_rating, is_base_bundle_dlc, SessionPlayInfo, SessionTrend,
-    SessionTrendState,
-};
+pub use composite::{ProviderCacheReader, Recommender};
+pub use scoring::{calculate_performance_rating, SessionPlayInfo, SessionTrend, SessionTrendState};
 pub use types::{
-    FloorCacheKey, FloorRateSummary, LocalRecommendFooter, RecommendBundle, RecommendContext,
-    RecommendEntry, RecommendPanel, RecommendReason, RecommendReasonKind, RecommendResult,
-    RecommendStrategy, RecommendationSource, SourceStatus, VaryDim,
+    RecommendContext, RecommendEntry, RecommendReason, RecommendReasonKind, RecommendResult,
+    RecommendStrategy, VaryDim,
 };

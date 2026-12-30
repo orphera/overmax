@@ -1,215 +1,120 @@
 use overmax_core::{Difficulty, Mode};
-use std::cmp::Ordering;
 
 use super::scoring::{
     calculate_performance_rating, derive_recommend_reason, derive_recommended_level,
-    derive_skill_profile, retry_priority, session_flow_score, top50_boundary_score,
-    unplayed_challenge_score, SessionPlayInfo, SessionTrend, REASON_THRESHOLD,
+    derive_skill_profile, retry_priority, session_flow_score, top50_boundary_score, unplayed_score,
+    SessionPlayInfo, SessionTrend, SessionTrendState, SkillProfile, REASON_THRESHOLD,
 };
-use super::types::{
-    RecommendReason, RecommendReasonKind, RecommendStrategy, StrategyFooterParams,
-    StrategySortParams,
-};
+use super::types::{RawCandidate, RecommendReason, RecommendReasonKind};
+use crate::service::record_manager::RecordManager;
+use crate::store::record_db::VArchiveTop50Summary;
 
-impl RecommendStrategy {
-    pub(crate) fn sort_and_annotate<'a, 'b, F>(&self, params: StrategySortParams<'a, 'b, F>)
-    where
-        F: Fn(i32, Mode, Difficulty) -> f64,
-    {
-        match self {
-            Self::Classic => {
-                params
-                    .candidates
-                    .sort_by(|a, b| match (a.is_played(), b.is_played()) {
-                        (true, false) => Ordering::Less,
-                        (false, true) => Ordering::Greater,
-                        (true, true) => a
-                            .rate
-                            .partial_cmp(&b.rate)
-                            .unwrap_or(Ordering::Equal)
-                            .then_with(|| a.floor.partial_cmp(&b.floor).unwrap_or(Ordering::Equal)),
-                        (false, false) => a.floor.partial_cmp(&b.floor).unwrap_or(Ordering::Equal),
-                    });
-                params.candidates.truncate(params.max_results);
-            }
-            Self::Smart => {
-                let top50 = params
-                    .rdb
-                    .get_top50_summary_with_fallback(params.button_mode, &params.find_floor);
-                let recent_plays = params.rdb.get_recent_records(params.button_mode, 10);
-                let session_play_infos: Vec<SessionPlayInfo> = recent_plays
-                    .iter()
-                    .map(|r| {
-                        let floor = (params.find_floor)(r.song_id, r.button_mode, r.difficulty);
-                        let rating = calculate_performance_rating(floor, r.rate);
-                        SessionPlayInfo {
-                            rating,
-                            floor,
-                            rate: r.rate,
-                            diff: r.difficulty,
-                            is_max_combo: r.is_max_combo,
-                            updated_at: r.updated_at,
-                        }
-                    })
-                    .collect();
-                let session_trend_state =
-                    SessionTrend::analyze_session(&session_play_infos, params.now_unix);
-                let session_trend = session_trend_state.as_ref().map(|s| s.trend);
+/// 기록이 있는 곡을 정확도가 낮은 순서로 먼저 놓는다.
+pub(crate) fn sort_classic(candidates: &mut [RawCandidate<'_>]) {
+    candidates.sort_by(|a, b| {
+        let rate = |c: &RawCandidate<'_>| c.rate.unwrap_or(f64::INFINITY);
+        rate(a).total_cmp(&rate(b))
+    });
+}
 
-                params.candidates.sort_by(|a, b| {
-                    let pa = if a.is_played() {
-                        let a_rank = top50.rank_map.get(&(a.song_id, a.mode, a.diff)).copied();
-                        retry_priority(a.rate.unwrap_or(0.0), a.updated_at, params.now_unix)
-                            + top50_boundary_score(
-                                a.varchive_rating,
-                                a_rank,
-                                top50.cutoff_rating,
-                                top50.total_recorded_count,
-                            )
-                            + session_flow_score(
-                                a.floor,
-                                a.rate,
-                                params.ref_floor,
-                                session_trend_state.as_ref(),
-                            )
-                    } else {
-                        unplayed_challenge_score(
-                            a.floor,
-                            params.ref_floor,
-                            session_trend_state.as_ref(),
-                        )
-                    };
+/// 한 버튼 모드에서 플레이어의 지금 상태. 목록과 권장 레벨에 함께 쓴다.
+pub(crate) struct Player {
+    top50: VArchiveTop50Summary,
+    skill: SkillProfile,
+    /// 최근 플레이. 새것이 먼저다.
+    plays: Vec<SessionPlayInfo>,
+    session: Option<SessionTrendState>,
+    target_rate: f64,
+    now_unix: i64,
+}
 
-                    let pb = if b.is_played() {
-                        let b_rank = top50.rank_map.get(&(b.song_id, b.mode, b.diff)).copied();
-                        retry_priority(b.rate.unwrap_or(0.0), b.updated_at, params.now_unix)
-                            + top50_boundary_score(
-                                b.varchive_rating,
-                                b_rank,
-                                top50.cutoff_rating,
-                                top50.total_recorded_count,
-                            )
-                            + session_flow_score(
-                                b.floor,
-                                b.rate,
-                                params.ref_floor,
-                                session_trend_state.as_ref(),
-                            )
-                    } else {
-                        unplayed_challenge_score(
-                            b.floor,
-                            params.ref_floor,
-                            session_trend_state.as_ref(),
-                        )
-                    };
-
-                    pb.partial_cmp(&pa)
-                        .unwrap_or(Ordering::Equal)
-                        .then_with(|| a.floor.partial_cmp(&b.floor).unwrap_or(Ordering::Equal))
-                });
-
-                params.candidates.truncate(params.max_results);
-
-                let skill_profile = derive_skill_profile(
-                    &top50,
-                    &params.find_floor,
-                    params.button_mode,
-                    params.target_rate,
-                );
-
-                for c in params.candidates.iter_mut() {
-                    if c.is_played() {
-                        let rank = top50.rank_map.get(&(c.song_id, c.mode, c.diff)).copied();
-                        let retry_score =
-                            retry_priority(c.rate.unwrap_or(0.0), c.updated_at, params.now_unix);
-                        let top50_score = top50_boundary_score(
-                            c.varchive_rating,
-                            rank,
-                            top50.cutoff_rating,
-                            top50.total_recorded_count,
-                        );
-                        let flow_score = session_flow_score(
-                            c.floor,
-                            c.rate,
-                            params.ref_floor,
-                            session_trend_state.as_ref(),
-                        );
-                        let skill = skill_profile.for_diff(c.diff);
-                        c.reason = derive_recommend_reason(
-                            retry_score,
-                            top50_score,
-                            flow_score,
-                            rank,
-                            session_trend,
-                            c.floor,
-                            Some(skill),
-                        );
-                    } else {
-                        let unplayed_score = unplayed_challenge_score(
-                            c.floor,
-                            params.ref_floor,
-                            session_trend_state.as_ref(),
-                        );
-                        if unplayed_score >= REASON_THRESHOLD {
-                            c.reason = Some(RecommendReason {
-                                kind: RecommendReasonKind::Unplayed,
-                                detail: "미플레이 첫 클리어 도전 추천".to_string(),
-                                rank: None,
-                            });
-                        }
-                    }
+impl Player {
+    pub fn load(
+        rdb: &RecordManager,
+        find_floor: impl Fn(i32, Mode, Difficulty) -> f64,
+        mode: Mode,
+        target_rate: f64,
+    ) -> Self {
+        let now_unix = now_unix();
+        let top50 = rdb.get_top50_summary(mode, &find_floor);
+        let skill = derive_skill_profile(&top50, &find_floor, mode, target_rate);
+        let plays: Vec<SessionPlayInfo> = rdb
+            .get_recent_records(mode, 10)
+            .iter()
+            .map(|r| {
+                let floor = find_floor(r.song_id, r.button_mode, r.difficulty);
+                SessionPlayInfo {
+                    rating: calculate_performance_rating(floor, r.rate),
+                    floor,
+                    rate: r.rate,
+                    diff: r.difficulty,
+                    is_max_combo: r.is_max_combo,
+                    updated_at: r.updated_at,
                 }
-            }
+            })
+            .collect();
+        let session = SessionTrend::analyze_session(&plays, now_unix);
+        Self {
+            top50,
+            skill,
+            plays,
+            session,
+            target_rate,
+            now_unix,
         }
     }
 
-    pub(crate) fn derive_footer_level<F>(
-        &self,
-        params: StrategyFooterParams<'_, F>,
-    ) -> Option<String>
-    where
-        F: Fn(i32, Mode, Difficulty) -> f64,
-    {
-        match self {
-            Self::Classic => None,
-            Self::Smart => {
-                let top50 = params
-                    .rdb
-                    .get_top50_summary_with_fallback(params.button_mode, &params.find_floor);
-                let recent_plays = params.rdb.get_recent_records(params.button_mode, 10);
-                let session_play_infos: Vec<SessionPlayInfo> = recent_plays
-                    .iter()
-                    .map(|r| {
-                        let floor = (params.find_floor)(r.song_id, r.button_mode, r.difficulty);
-                        let rating = calculate_performance_rating(floor, r.rate);
-                        SessionPlayInfo {
-                            rating,
-                            floor,
-                            rate: r.rate,
-                            diff: r.difficulty,
-                            is_max_combo: r.is_max_combo,
-                            updated_at: r.updated_at,
-                        }
-                    })
-                    .collect();
-                let session_trend_state =
-                    SessionTrend::analyze_session(&session_play_infos, params.now_unix);
-
-                let skill_profile = derive_skill_profile(
-                    &top50,
-                    &params.find_floor,
-                    params.button_mode,
-                    params.target_rate,
-                );
-
-                derive_recommended_level(
-                    session_trend_state.as_ref(),
-                    &session_play_infos,
-                    params.current_diff,
-                    &skill_profile,
-                    params.target_rate,
-                )
-            }
-        }
+    pub fn recommended_level(&self, diff: Difficulty) -> Option<String> {
+        derive_recommended_level(
+            self.session.as_ref(),
+            &self.plays,
+            diff,
+            &self.skill,
+            self.target_rate,
+        )
     }
+
+    /// 점수가 높은 순서로 놓고 사유를 붙인다. 점수가 같으면 곡 목록의 순서 그대로다.
+    pub fn sort(&self, candidates: &mut [RawCandidate<'_>]) {
+        for c in candidates.iter_mut() {
+            (c.score, c.reason) = self.score(c);
+        }
+        candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
+    }
+
+    fn score(&self, c: &RawCandidate<'_>) -> (f64, Option<RecommendReason>) {
+        let trend = self.session.map(|s| s.trend);
+        let Some(rate) = c.rate else {
+            let score = unplayed_score(trend);
+            let reason = (score >= REASON_THRESHOLD).then(|| RecommendReason {
+                kind: RecommendReasonKind::Unplayed,
+                detail: "미플레이 첫 클리어 도전 추천".to_string(),
+                rank: None,
+            });
+            return (score, reason);
+        };
+
+        let key = (c.song_id, c.mode, c.diff);
+        let rank = self.top50.rank_map.get(&key).copied();
+        let retry = retry_priority(rate, c.updated_at, self.now_unix);
+        let top50 = top50_boundary_score(
+            self.top50.rating_map.get(&key).copied(),
+            rank,
+            self.top50.cutoff_rating,
+            self.top50.total_recorded_count,
+        );
+        let flow = self.session.map_or(0.0, |session| {
+            session_flow_score(c.skill_floor, rate, &session)
+        });
+        let skill = self.skill.for_diff(c.diff);
+        let reason = derive_recommend_reason(retry, top50, flow, rank, trend, c.skill_floor, skill);
+        (retry + top50 + flow, reason)
+    }
+}
+
+pub(crate) fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }

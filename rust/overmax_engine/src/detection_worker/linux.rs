@@ -214,7 +214,7 @@ impl DetectionWorker {
                 self.request_repaint();
             }
             if poll.handling {
-                if let Some((_stamp, observed)) = poll.frame {
+                if let Some(observed) = poll.frame {
                     let current = self
                         .presentation_observation
                         .lock()

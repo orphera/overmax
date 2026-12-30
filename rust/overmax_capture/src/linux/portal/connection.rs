@@ -98,7 +98,8 @@ pub struct Poll {
     pub handling: bool,
     pub reset: Option<ResetScope>,
     pub changed: bool,
-    pub frame: Option<(FrameStamp, PresentationObservation)>,
+    /// Set when `output` holds a new frame: what was observed when it was taken.
+    pub frame: Option<PresentationObservation>,
 }
 
 pub struct PortalConnection {
@@ -297,7 +298,7 @@ impl PortalConnection {
                             reset |= self.format.is_some_and(|old| old != format);
                             self.format = Some(format);
                             self.last_frame = Some(stamp);
-                            frame = Some((stamp, observed));
+                            frame = Some(observed);
                             capture.request_frame();
                         } else {
                             if self.last_frame.is_some_and(|stamp| {
@@ -385,11 +386,11 @@ mod tests {
             thread: None,
             active: true,
         };
-        deliver(&shared, 1, 1);
+        deliver(&shared, 1);
         (capture, shared)
     }
 
-    fn deliver(shared: &Arc<Mutex<Mailbox>>, sequence: u64, generation: u64) {
+    fn deliver(shared: &Arc<Mutex<Mailbox>>, generation: u64) {
         let mut mailbox = shared.lock().unwrap();
         mailbox.status = PortalStatus::Streaming;
         mailbox.frame = CapturedFrame {
@@ -399,7 +400,6 @@ mod tests {
         };
         mailbox.ready = true;
         mailbox.accepting = true; // Receiver has acknowledged activation.
-        mailbox.sequence = sequence;
         mailbox.format_generation = generation;
         mailbox.received = Some(Instant::now());
     }
@@ -455,7 +455,7 @@ mod tests {
             &mut output,
             Instant::now(),
         );
-        deliver(&shared, 2, 1);
+        deliver(&shared, 1);
         let delivered = connection.poll(
             || Ok(false),
             || panic!(),
@@ -463,7 +463,7 @@ mod tests {
             &mut output,
             Instant::now(),
         );
-        assert_eq!(delivered.frame.unwrap().0.sequence, 2);
+        assert!(delivered.frame.is_some());
         assert!(connection
             .poll(
                 || Ok(false),
@@ -493,7 +493,7 @@ mod tests {
             &mut output,
             Instant::now(),
         );
-        deliver(&shared, 3, 2);
+        deliver(&shared, 2);
         let resized = connection.poll(
             || Ok(false),
             || panic!(),
@@ -584,7 +584,7 @@ mod tests {
             Instant::now(),
         );
         assert_eq!(control.view().status, ConnectionStatus::WaitingForFrame);
-        deliver(&shared, 2, 1);
+        deliver(&shared, 1);
         let delivered = connection.poll(
             || Ok(false),
             || panic!(),
@@ -592,7 +592,8 @@ mod tests {
             &mut output,
             Instant::now(),
         );
-        let received = delivered.frame.unwrap().0.received;
+        assert!(delivered.frame.is_some());
+        let received = connection.last_frame.unwrap().received;
         let stalled = connection.poll(
             || Ok(false),
             || panic!(),
@@ -604,7 +605,7 @@ mod tests {
         assert!(stalled.handling && stalled.frame.is_none());
         assert_eq!(control.view().status, ConnectionStatus::WaitingForFrame);
         assert!(control.view().confirmation.is_none());
-        deliver(&shared, 3, 1);
+        deliver(&shared, 1);
         let resumed = connection.poll(
             || Ok(false),
             || panic!(),
@@ -612,7 +613,7 @@ mod tests {
             &mut output,
             received + Duration::from_secs(3),
         );
-        assert_eq!(resumed.frame.unwrap().0.sequence, 3);
+        assert!(resumed.frame.is_some());
         assert_eq!(control.view().status, ConnectionStatus::Connected);
     }
 

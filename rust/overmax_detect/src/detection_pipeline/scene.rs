@@ -11,6 +11,13 @@ use overmax_frame::CapturedFrame;
 
 const STRICT_EDGE_THRESHOLD: f32 = 25.0;
 
+/// 알아본 화면과 그 화면의 곡.
+pub(super) struct FoundScene {
+    pub scene: SceneType,
+    pub side: PanelSide,
+    pub song_id: i32,
+}
+
 fn get_min_color_distance(mean: Bgr, colors: &[Bgr]) -> f32 {
     let mut min_dist = f32::MAX;
     for color in colors {
@@ -87,8 +94,7 @@ fn detect_result_scene_via_edge(
     frame: &CapturedFrame,
     rois: &RoiManager,
     matcher: &impl JacketIndex,
-    is_unknown: bool,
-) -> Option<(SceneType, PanelSide, i32)> {
+) -> Option<FoundScene> {
     // ResultFreestyle, ResultOpen3, ResultOpen2 재킷 ROI는 같은 위치를 공유함
     let jacket_roi = rois.get_roi_for_scene("jacket", SceneType::ResultFreestyle)?;
     let colorbar_roi = rois.get_roi_for_scene("mode_colorbar", SceneType::ResultFreestyle)?;
@@ -110,19 +116,9 @@ fn detect_result_scene_via_edge(
         );
 
         if !kernel_ok {
-            if is_unknown {
-                debug_println!(
-                    "    [scene_gate] Rejected by 1st Centroid Kernel Gate for result scene"
-                );
-            }
             return None;
         }
 
-        if is_unknown {
-            debug_println!(
-                "    [telemetry] match_jacket triggered while scene=Unknown, candidate=result"
-            );
-        }
         // 결과창 재킷 매칭 시도
         let mut song_id = None;
         if let Some(match_res) = matcher.match_jacket(
@@ -144,17 +140,16 @@ fn detect_result_scene_via_edge(
         }
 
         // 재킷 매칭이 확실히 성공한 경우에만 결과창 씬으로 반환
-        if let Some(id) = song_id {
-            if is_freestyle_result {
-                debug_println!("    [detect_result_scene_via_edge] Result screen detected via freestyle colorbar!");
-                return Some((SceneType::ResultFreestyle, PanelSide::Left, id));
-            }
-
-            if let Some((open_scene, side)) = open_match_scene {
-                debug_println!("    [detect_result_scene_via_edge] Result screen detected via openmatch DJ POWER label! side={:?}", side);
-                return Some((open_scene, side, id));
-            }
-        }
+        let (scene, side) = if is_freestyle_result {
+            (SceneType::ResultFreestyle, PanelSide::Left)
+        } else {
+            open_match_scene?
+        };
+        return song_id.map(|song_id| FoundScene {
+            scene,
+            side,
+            song_id,
+        });
     }
     None
 }
@@ -167,8 +162,6 @@ fn run_jacket_match_gate(
     rois: &RoiManager,
     matcher: &impl JacketIndex,
     scene: SceneType,
-    is_unknown: bool,
-    #[allow(unused_variables)] gate_label: &str,
 ) -> (Option<(i32, f32)>, SceneMissDiag) {
     let mut diag = SceneMissDiag::default();
     let Some(jacket_roi) = rois.get_roi_for_scene("jacket", scene) else {
@@ -186,11 +179,6 @@ fn run_jacket_match_gate(
         jacket.height as usize,
         4,
     ) {
-        if is_unknown {
-            debug_println!(
-                "    [scene_gate] Rejected by 1st Centroid Kernel Gate for {gate_label}"
-            );
-        }
         diag.centroid_rejected = true;
         return (None, diag);
     }
@@ -199,12 +187,6 @@ fn run_jacket_match_gate(
     if !check_category_band_solid(frame, jacket_roi, rois.scale()) {
         diag.band_rejected = true;
         return (None, diag);
-    }
-
-    if is_unknown {
-        debug_println!(
-            "    [telemetry] match_jacket triggered while scene=Unknown, candidate={gate_label}"
-        );
     }
 
     let Some(match_res) = matcher.match_jacket(
@@ -226,58 +208,19 @@ fn run_jacket_match_gate(
     }
 }
 
-fn detect_freestyle_scene_via_edge(
-    frame: &CapturedFrame,
-    rois: &RoiManager,
-    matcher: &impl JacketIndex,
-    is_unknown: bool,
-) -> (Option<(SceneType, i32, f32)>, SceneMissDiag) {
-    let (res, diag) = run_jacket_match_gate(
-        frame,
-        rois,
-        matcher,
-        SceneType::Freestyle,
-        is_unknown,
-        "freestyle",
-    );
-    (res.map(|(id, sim)| (SceneType::Freestyle, id, sim)), diag)
-}
-
-fn detect_openmatch_scene_via_edge(
-    frame: &CapturedFrame,
-    rois: &RoiManager,
-    matcher: &impl JacketIndex,
-    is_unknown: bool,
-) -> (Option<(SceneType, i32, f32)>, SceneMissDiag) {
-    let (res, diag) = run_jacket_match_gate(
-        frame,
-        rois,
-        matcher,
-        SceneType::OpenMatch,
-        is_unknown,
-        "openmatch",
-    );
-    (res.map(|(id, sim)| (SceneType::OpenMatch, id, sim)), diag)
-}
-
 pub(super) fn parse_static_scene(
     frame: &CapturedFrame,
     rois: &RoiManager,
     matcher: &impl JacketIndex,
-    is_unknown: bool,
-) -> (Option<(SceneType, PanelSide, Option<i32>)>, SceneMissDiag) {
+) -> (Option<FoundScene>, SceneMissDiag) {
     // 1. 결과창 감지 우선 (Native CV)
-    if let Some((scene, side, song_id)) =
-        detect_result_scene_via_edge(frame, rois, matcher, is_unknown)
-    {
-        return (Some((scene, side, Some(song_id))), SceneMissDiag::default());
+    if let Some(found) = detect_result_scene_via_edge(frame, rois, matcher) {
+        return (Some(found), SceneMissDiag::default());
     }
 
-    // 2. 프리스타일 및 오픈매치 선곡창 자켓 매칭 동시 비교하여 경합 (Native CV)
-    let (freestyle_res, fs_diag) =
-        detect_freestyle_scene_via_edge(frame, rois, matcher, is_unknown);
-    let (openmatch_res, om_diag) =
-        detect_openmatch_scene_via_edge(frame, rois, matcher, is_unknown);
+    // 2. 선곡 화면 둘은 자켓 자리만 다르다. 둘 다 맞으면 유사도가 높은 쪽을 고른다
+    let (freestyle, fs_diag) = run_jacket_match_gate(frame, rois, matcher, SceneType::Freestyle);
+    let (open_match, om_diag) = run_jacket_match_gate(frame, rois, matcher, SceneType::OpenMatch);
 
     // 실패 원인 진단: 두 후보 중 관측된 최악의 게이트 상태를 병합
     let diag = SceneMissDiag {
@@ -291,22 +234,18 @@ pub(super) fn parse_static_scene(
         },
     };
 
-    let result = match (freestyle_res, openmatch_res) {
-        (Some((f_scene, f_id, f_sim)), Some((o_scene, o_id, o_sim))) => {
-            // 둘 다 임계치를 넘었을 경우, 유사도(Similarity)가 더 높은 씬을 승자로 채택
-            if f_sim >= o_sim {
-                debug_println!("    [parse_static_scene] Both matched. Freestyle selected by similarity ({:.4} vs {:.4})", f_sim, o_sim);
-                Some((f_scene, PanelSide::Left, Some(f_id)))
-            } else {
-                debug_println!("    [parse_static_scene] Both matched. OpenMatch selected by similarity ({:.4} vs {:.4})", o_sim, f_sim);
-                Some((o_scene, PanelSide::Left, Some(o_id)))
-            }
-        }
-        (Some((f_scene, f_id, _)), None) => Some((f_scene, PanelSide::Left, Some(f_id))),
-        (None, Some((o_scene, o_id, _))) => Some((o_scene, PanelSide::Left, Some(o_id))),
-        (None, None) => None,
+    let (scene, song_id) = match (freestyle, open_match) {
+        (Some((_, f_sim)), Some((id, o_sim))) if o_sim > f_sim => (SceneType::OpenMatch, id),
+        (Some((id, _)), _) => (SceneType::Freestyle, id),
+        (None, Some((id, _))) => (SceneType::OpenMatch, id),
+        (None, None) => return (None, diag),
     };
-    (result, diag)
+    let found = FoundScene {
+        scene,
+        side: PanelSide::Left,
+        song_id,
+    };
+    (Some(found), diag)
 }
 
 pub fn detect_static_scene(
@@ -314,10 +253,9 @@ pub fn detect_static_scene(
     rois: &RoiManager,
     matcher: &impl JacketIndex,
 ) -> SceneType {
-    parse_static_scene(frame, rois, matcher, true)
+    parse_static_scene(frame, rois, matcher)
         .0
-        .map(|(scene, _, _)| scene)
-        .unwrap_or(SceneType::Unknown)
+        .map_or(SceneType::Unknown, |found| found.scene)
 }
 
 fn detect_rect_edges(frame: &CapturedFrame, roi: overmax_frame::RoiRect) -> Option<f32> {

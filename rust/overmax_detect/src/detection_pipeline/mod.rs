@@ -23,15 +23,6 @@ pub enum SleepHint {
     Relaxed,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct SceneFrameView {
-    pub scene_detected: bool,
-    pub is_song_select: bool,
-    pub is_result: bool,
-    pub is_leaving: bool,
-    pub confidence: f32,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct DetectionOutput {
     pub scene_detected: bool,
@@ -201,14 +192,12 @@ impl<J: JacketIndex> DetectionPipeline<J> {
         }
     }
 
-    pub fn process_frame_with_scene(
+    fn process_frame_with_scene(
         &mut self,
         frame: &CapturedFrame,
         scene: SceneType,
         now: f64,
     ) -> DetectionOutput {
-        self.rois.update_window_size(frame.width, frame.height);
-
         if scene != SceneType::Unknown {
             // Once a scene is reacquired, later Unknown exits delimit plays again.
             self.recovering_from_suspension = false;
@@ -223,9 +212,7 @@ impl<J: JacketIndex> DetectionPipeline<J> {
         self.process_frame_shared(frame, scene_detected, now)
     }
 
-    pub fn process_frame_cached(&mut self, frame: &CapturedFrame, now: f64) -> DetectionOutput {
-        self.rois.update_window_size(frame.width, frame.height);
-
+    fn process_frame_cached(&mut self, frame: &CapturedFrame, now: f64) -> DetectionOutput {
         let scene_detected = self.last_scene.is_record_scene();
         self.process_frame_shared(frame, scene_detected, now)
     }
@@ -249,18 +236,10 @@ impl<J: JacketIndex> DetectionPipeline<J> {
         }
         let sleep_hint = self.compute_sleep_hint(acquiring, now);
 
-        let view = SceneFrameView {
-            scene_detected: scene_detected || self.last_scene.is_ingame(),
-            is_song_select: self.hysteresis.is_active || self.last_scene.is_result(),
-            is_result: self.last_scene.is_result(),
-            is_leaving: !self.last_scene.is_result() && self.hysteresis.is_leaving,
-            confidence: self.hysteresis.confidence,
-        };
-
-        if !view.is_song_select {
+        if !self.is_song_select() {
             self.reset_on_screen_exit();
             return self.output(
-                &view,
+                scene_detected,
                 GameSessionState {
                     scene: if self.last_scene.is_ingame() {
                         self.last_scene
@@ -275,9 +254,9 @@ impl<J: JacketIndex> DetectionPipeline<J> {
             );
         }
 
-        if view.is_leaving {
+        if self.is_leaving() {
             return self.output(
-                &view,
+                scene_detected,
                 GameSessionState::detecting(),
                 JacketMatchStatus::Leaving,
                 None,
@@ -297,7 +276,16 @@ impl<J: JacketIndex> DetectionPipeline<J> {
         let play_state_elapsed = play_state_start.elapsed().as_micros() as u64;
         self.stats.play_state.update(play_state_elapsed);
 
-        self.output(&view, state, jacket_status, event, sleep_hint)
+        self.output(scene_detected, state, jacket_status, event, sleep_hint)
+    }
+
+    /// 곡과 기록을 읽을 화면(선곡 또는 결과창)인지.
+    fn is_song_select(&self) -> bool {
+        self.hysteresis.is_active || self.last_scene.is_result()
+    }
+
+    fn is_leaving(&self) -> bool {
+        self.hysteresis.is_leaving && !self.last_scene.is_result()
     }
 
     /// 슬립 스케줄링 힌트: 씬 신호가 있거나 Unknown 진입 초기에는 고속 폴링으로
@@ -353,30 +341,29 @@ impl<J: JacketIndex> DetectionPipeline<J> {
             );
             final_scene = self.commit_scene(gameplay_scene);
         } else {
-            let is_unknown = !self.last_scene.is_record_scene();
             if self.rois.is_atlas_mode() {
                 if let Some((_, side)) = probe_own_result_panel(frame, &self.rois) {
                     self.atlas_panel_side = side;
                 }
             }
-            let (static_scene, miss_diag) =
-                parse_static_scene(frame, &self.rois, &self.jacket_index, is_unknown);
-            if let Some((scene, side, matched_song_id)) = static_scene {
-                if let Some(song_id) = matched_song_id {
-                    self.current_song_id = Some(song_id);
-                    self.last_jacket_match_ts = now;
-                    if let Some(thumb) = self.rois.and_then_roi(frame, "jacket", make_thumbnail) {
-                        self.last_jacket_thumb = Some(thumb);
-                    }
+            let (found, miss_diag) = parse_static_scene(frame, &self.rois, &self.jacket_index);
+            if let Some(FoundScene {
+                scene,
+                side,
+                song_id,
+            }) = found
+            {
+                self.current_song_id = Some(song_id);
+                self.last_jacket_match_ts = now;
+                if let Some(thumb) = self.rois.and_then_roi(frame, "jacket", make_thumbnail) {
+                    self.last_jacket_thumb = Some(thumb);
                 }
                 debug_println!(
                     "    [detect_scene_if_due] now={}, static_scene={:?}",
                     now,
                     scene
                 );
-                if scene.is_record_scene() {
-                    self.rois.set_scene_with_side(scene, side);
-                }
+                self.rois.set_scene_with_side(scene, side);
                 final_scene = self.commit_scene(scene);
             } else {
                 debug_println!("    [detect_scene_if_due] scene miss! now={}", now);
@@ -513,18 +500,18 @@ impl<J: JacketIndex> DetectionPipeline<J> {
 
     fn output(
         &self,
-        view: &SceneFrameView,
+        scene_detected: bool,
         state: GameSessionState,
         jacket_status: JacketMatchStatus,
         event: Option<VerifiedPlayEvent>,
         sleep_hint: SleepHint,
     ) -> DetectionOutput {
         DetectionOutput {
-            scene_detected: view.scene_detected,
-            is_song_select: view.is_song_select,
-            is_result: view.is_result,
-            is_leaving: view.is_leaving,
-            confidence: view.confidence,
+            scene_detected: scene_detected || self.last_scene.is_ingame(),
+            is_song_select: self.is_song_select(),
+            is_result: self.last_scene.is_result(),
+            is_leaving: self.is_leaving(),
+            confidence: self.hysteresis.confidence,
             state,
             event,
             current_song_id: self.current_song_id,
@@ -546,10 +533,10 @@ impl<J: JacketIndex> DetectionPipeline<J> {
 }
 
 mod scene;
-use scene::parse_static_scene;
 pub use scene::{
     check_open_match_badge, detect_freestyle_result_colorbar_match, detect_static_scene,
 };
+use scene::{parse_static_scene, FoundScene};
 
 #[cfg(test)]
 mod tests;

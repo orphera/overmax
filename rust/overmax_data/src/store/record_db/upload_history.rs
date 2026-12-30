@@ -60,62 +60,7 @@ impl UploadHistoryRecord {
 /// 사용자당 보관하는 최대 기록 수.
 pub const UPLOAD_HISTORY_LIMIT: usize = 200;
 
-/// 기존 DB에 뒤늦게 추가된 컬럼 (이름, ADD COLUMN 구문). 새 DB는 CREATE TABLE에 이미 포함된다.
-const UPLOAD_HISTORY_ADDED_COLUMNS: [(&str, &str); 3] = [
-    (
-        "rate_delta",
-        "ALTER TABLE upload_history ADD COLUMN rate_delta REAL",
-    ),
-    (
-        "top50_rank",
-        "ALTER TABLE upload_history ADD COLUMN top50_rank INTEGER",
-    ),
-    (
-        "prev_max_combo",
-        "ALTER TABLE upload_history ADD COLUMN prev_max_combo INTEGER",
-    ),
-];
-
 impl RecordDB {
-    pub(super) fn create_upload_history_table(&self, conn: &Connection) -> Result<()> {
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS upload_history (
-                id            INTEGER PRIMARY KEY AUTOINCREMENT,
-                steam_id      TEXT NOT NULL,
-                uploaded_at   INTEGER NOT NULL,
-                song_name     TEXT NOT NULL,
-                pattern       TEXT NOT NULL,
-                rate          REAL NOT NULL,
-                rate_delta    REAL,
-                top50_rank    INTEGER,
-                is_max_combo  INTEGER NOT NULL DEFAULT 0,
-                prev_max_combo INTEGER,
-                success       INTEGER NOT NULL DEFAULT 0,
-                message       TEXT NOT NULL DEFAULT ''
-            )",
-            [],
-        )?;
-
-        let existing_columns: Vec<String> = {
-            let mut stmt = conn.prepare("PRAGMA table_info(upload_history)")?;
-            let names = stmt
-                .query_map([], |row| row.get::<_, String>(1))?
-                .collect::<Result<Vec<_>>>()?;
-            names
-        };
-        for (name, ddl) in UPLOAD_HISTORY_ADDED_COLUMNS {
-            if !existing_columns.iter().any(|c| c == name) {
-                conn.execute(ddl, [])?;
-            }
-        }
-
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_upload_history_recent ON upload_history (steam_id, id DESC)",
-            [],
-        )?;
-        Ok(())
-    }
-
     /// 업로드 결과 한 건을 저장하고, 같은 사용자의 오래된 기록은 `UPLOAD_HISTORY_LIMIT`건만 남기고 정리한다.
     pub fn insert_upload_history(&self, record: &UploadHistoryRecord) -> bool {
         let steam_id = self.get_steam_id();

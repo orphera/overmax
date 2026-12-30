@@ -41,15 +41,6 @@ pub fn run_native_app() -> eframe::Result<()> {
         eprintln!("[AppPaths] 디렉터리 생성 및 시딩 실패: {e}");
     }
 
-    let defaults: Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../settings.json"
-    )))
-    .unwrap_or_else(|_| Value::Object(serde_json::Map::new()));
-    let mut merged = load_merged_settings_from_paths(&paths.settings_paths(), defaults);
-    normalize_settings(&mut merged);
-    crate::ui::i18n::set_locale_from_settings(&merged);
-
     let Some(_single) = SingleInstanceGuard::try_acquire() else {
         std::process::exit(0);
     };
@@ -58,8 +49,8 @@ pub fn run_native_app() -> eframe::Result<()> {
     }
     crate::system::log_file::install_panic_hook();
 
-    let app_settings: overmax_data::Settings =
-        serde_json::from_value(merged.clone()).unwrap_or_default();
+    let settings = SharedSettings::load(paths.clone());
+    let app_settings = settings.get_merged();
     let upd_cfg = AppUpdateConfig::from_settings(&app_settings);
     let ok_notify = updater::notify_previous_update(paths.data_dir()).unwrap_or_else(|e| {
         eprintln!("[AppUpdater] notify: {e}");
@@ -103,13 +94,18 @@ pub fn run_native_app() -> eframe::Result<()> {
             visuals.widgets.noninteractive.bg_stroke = eframe::egui::Stroke::NONE;
             cc.egui_ctx.set_visuals(visuals);
             let _ = overlay_ui::install_cjk_fonts(&cc.egui_ctx);
-            NativeApp::new(cc.egui_ctx.clone(), initial_hwnd, app_paths.clone())
-                .map(|app| Box::new(app) as Box<dyn eframe::App>)
-                .map_err(|e| {
-                    eprintln!("native app init: {e}");
-                    platform::show_startup_error(&e);
-                    Box::new(std::io::Error::other(e)) as Box<dyn std::error::Error + Send + Sync>
-                })
+            NativeApp::new(
+                cc.egui_ctx.clone(),
+                initial_hwnd,
+                app_paths.clone(),
+                settings,
+            )
+            .map(|app| Box::new(app) as Box<dyn eframe::App>)
+            .map_err(|e| {
+                eprintln!("native app init: {e}");
+                platform::show_startup_error(&e);
+                Box::new(std::io::Error::other(e)) as Box<dyn std::error::Error + Send + Sync>
+            })
         }),
     )
 }
@@ -125,6 +121,28 @@ pub struct SharedSettings {
 }
 
 impl SharedSettings {
+    /// 설정을 읽고 언어를 정한다. 읽다가 생긴 문제가 남도록 로그 파일을 연 뒤에 부른다.
+    fn load(paths: Arc<AppPaths>) -> Self {
+        let defaults: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../settings.json"
+        )))
+        .unwrap_or_else(|_| Value::Object(serde_json::Map::new()));
+        let files = paths.settings_paths();
+        let base = load_base_settings_from_paths(&files, defaults.clone());
+        let mut merged = load_merged_settings_from_paths(&files, defaults.clone());
+        normalize_settings(&mut merged);
+        crate::ui::i18n::set_locale_from_settings(&merged);
+        Self {
+            defaults: Arc::new(defaults),
+            base: Arc::new(Mutex::new(base)),
+            draft: Arc::new(Mutex::new(merged.clone())),
+            merged: Arc::new(Mutex::new(merged)),
+            writer: Arc::new(crate::system::settings_writer::SettingsDebounceWriter::new()),
+            paths,
+        }
+    }
+
     pub fn get_merged(&self) -> overmax_data::Settings {
         let val = match self.merged.lock() {
             Ok(g) => g.clone(),
@@ -328,6 +346,7 @@ impl NativeApp {
         initial_ctx: egui::Context,
         initial_hwnd: Option<isize>,
         paths: Arc<AppPaths>,
+        settings: SharedSettings,
     ) -> Result<Self, String> {
         let root = Arc::new(paths.data_dir().to_path_buf());
         #[cfg(any(debug_assertions, feature = "telemetry"))]
@@ -337,39 +356,18 @@ impl NativeApp {
         )));
         #[cfg(not(any(debug_assertions, feature = "telemetry")))]
         let runtime_telemetry: Option<Arc<overmax_detect::RuntimeTelemetry>> = None;
-        let defaults: Value = serde_json::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../settings.json"
-        )))
-        .unwrap_or_else(|_| Value::Object(serde_json::Map::new()));
-        let defaults = Arc::new(defaults);
-
-        let base_settings = Arc::new(Mutex::new(load_base_settings_from_paths(
-            &paths.settings_paths(),
-            (*defaults).clone(),
-        )));
-        let mut merged =
-            load_merged_settings_from_paths(&paths.settings_paths(), (*defaults).clone());
-
-        normalize_settings(&mut merged);
-        crate::ui::i18n::set_locale_from_settings(&merged);
-
         let (log_tx, log_rx) = mpsc::channel();
         crate::ui::native_app_viewports::set_global_log_tx(log_tx.clone());
         let (game_found_tx, game_found_rx) = mpsc::channel();
         let (detection_tx, detection_rx) = mpsc::channel();
 
-        let app_settings: overmax_data::Settings =
-            serde_json::from_value(merged.clone()).unwrap_or_default();
+        let app_settings = settings.get_merged();
 
         let startup_cache_manager = cache_update::StartupCacheManager::init(
             paths.data_dir(),
             &app_settings,
             log_tx.clone(),
         );
-
-        let merged_settings = Arc::new(Mutex::new(merged.clone()));
-        let settings_draft = Arc::new(Mutex::new(merged.clone()));
 
         let recent_steam = steam_session::most_recent_steam_id();
         let mut record_db = RecordDB::new(paths.record_db(), recent_steam.as_deref());
@@ -435,7 +433,7 @@ impl NativeApp {
         let game_window_title = app_settings.window_tracker().window_title;
         let platform = platform::PlatformState::new(
             &ctx_holder,
-            &merged_settings,
+            &settings.merged,
             &ui_cmd_tx,
             initial_hwnd,
             &game_window_title,
@@ -458,7 +456,7 @@ impl NativeApp {
         let _worker_control = detection_worker::spawn(
             paths.data_dir().to_path_buf(),
             app_settings.clone(),
-            merged_settings.clone(),
+            settings.merged.clone(),
             log_tx.clone(),
             game_found_tx,
             detection_tx,
@@ -475,9 +473,6 @@ impl NativeApp {
         filters.insert("[WindowTracker]".to_string(), true);
         filters.insert("[Main]".to_string(), true);
 
-        let settings_writer =
-            Arc::new(crate::system::settings_writer::SettingsDebounceWriter::new());
-
         // IPC 서버 매니저 (설정 OFF가 기본 — enabled 시에만 바인딩됨)
         let (ipc_cmd_tx, ipc_cmd_rx) = mpsc::channel();
         let ipc_data = crate::system::ipc_server::IpcDataSources {
@@ -487,7 +482,7 @@ impl NativeApp {
         let (ipc_publisher, ipc_handle, ipc_bound_port) =
             crate::system::ipc_server::spawn_ipc_manager(
                 paths.data_dir().to_path_buf(),
-                merged_settings.clone(),
+                settings.merged.clone(),
                 env!("CARGO_PKG_VERSION"),
                 ipc_cmd_tx,
                 ipc_data,
@@ -496,15 +491,6 @@ impl NativeApp {
             overmax_runtime::hub::Runtime::new(record_manager.clone()).with_observer(Box::new(
                 overmax_runtime::ipc_observer::IpcObserver::new(ipc_publisher),
             ));
-
-        let settings = SharedSettings {
-            defaults: defaults.clone(),
-            base: base_settings.clone(),
-            merged: merged_settings.clone(),
-            draft: settings_draft.clone(),
-            writer: settings_writer,
-            paths: paths.clone(),
-        };
 
         let ui_state = SharedUiState {
             debug_open: debug_open.clone(),

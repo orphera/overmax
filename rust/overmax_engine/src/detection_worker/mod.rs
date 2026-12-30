@@ -6,12 +6,12 @@ use overmax_capture::{AdaptiveCaptureEngine, CaptureEngine, CaptureErrorAction};
 use overmax_capture::{FocusState, PresentationObservation};
 use overmax_capture::{SharedPresentationObservation, WindowTracker};
 use overmax_core::GameSessionState;
-use overmax_data::{ImageIndexDb, Settings};
+use overmax_data::{AppPaths, ImageIndexDb, Settings};
 use overmax_detect::RuntimeTelemetry;
 use overmax_detect::{DetectionOutput, JacketMatchStatus, SleepHint};
 use overmax_frame::CapturedFrame;
 use overmax_frame::{WindowRect, WindowSnapshot};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -48,7 +48,7 @@ pub struct WorkerControl {
 }
 #[allow(clippy::too_many_arguments)]
 pub fn spawn(
-    root: PathBuf,
+    paths: AppPaths,
     settings: Settings,
     merged_settings: Arc<Mutex<serde_json::Value>>,
     log_tx: Sender<String>,
@@ -64,7 +64,7 @@ pub fn spawn(
     std::thread::spawn(move || {
         initialize_winrt(&log_tx);
         let mut worker = DetectionWorker::new(
-            root,
+            paths,
             settings,
             merged_settings,
             log_tx,
@@ -115,7 +115,7 @@ impl From<&DetectionOutput> for RepaintFingerprint {
 }
 
 struct DetectionWorker {
-    root: PathBuf,
+    paths: AppPaths,
     telemetry_log_path: PathBuf,
     settings: Settings,
     merged_settings: Arc<Mutex<serde_json::Value>>,
@@ -146,7 +146,7 @@ struct DetectionWorker {
 impl DetectionWorker {
     #[allow(clippy::too_many_arguments)]
     fn new(
-        root: PathBuf,
+        paths: AppPaths,
         settings: Settings,
         merged_settings: Arc<Mutex<serde_json::Value>>,
         log_tx: Sender<String>,
@@ -156,15 +156,15 @@ impl DetectionWorker {
         presentation_observation: SharedPresentationObservation,
         repaint_callback: Box<dyn Fn() + Send + Sync + 'static>,
     ) -> Self {
-        let telemetry_log_path = root.join("cache").join("telemetry.log");
-        let prev_log_path = root.join("cache").join("telemetry.prev.log");
+        let telemetry_log_path = paths.cache_dir().join("telemetry.log");
+        let prev_log_path = paths.cache_dir().join("telemetry.prev.log");
         if (cfg!(debug_assertions) || cfg!(feature = "telemetry")) && telemetry_log_path.exists() {
             let _ = std::fs::rename(&telemetry_log_path, &prev_log_path);
         }
         #[cfg(not(any(debug_assertions, feature = "telemetry")))]
         let _ = runtime_telemetry;
         Self {
-            root,
+            paths,
             telemetry_log_path,
             settings,
             merged_settings,
@@ -259,7 +259,7 @@ impl DetectionWorker {
     }
 
     fn load_image_db(&self) -> ImageIndexDb {
-        let db_path = image_index_path(&self.root, &self.settings);
+        let db_path = self.paths.image_index_db();
         self.log(format!(
             "[Detection] image_index path={}",
             db_path.display()
@@ -308,7 +308,7 @@ impl DetectionWorker {
         if !cfg!(debug_assertions) && !cfg!(feature = "telemetry") {
             return;
         }
-        let prev_log_path = self.root.join("cache").join("telemetry.prev.log");
+        let prev_log_path = self.paths.cache_dir().join("telemetry.prev.log");
         if self.telemetry_log_path.exists() {
             let _ = std::fs::rename(&self.telemetry_log_path, &prev_log_path);
         }
@@ -530,10 +530,6 @@ fn window_title(settings: &Settings) -> String {
     settings.window_tracker.window_title.clone()
 }
 
-fn image_index_path(root: &Path, settings: &Settings) -> PathBuf {
-    root.join(&settings.jacket_matcher.db_path)
-}
-
 fn threshold(settings: &Settings) -> f32 {
     settings.jacket_matcher.similarity_threshold as f32
 }
@@ -679,7 +675,7 @@ mod tests {
         let (game_tx, _game_rx) = mpsc::channel();
         let (detection_tx, _detection_rx) = mpsc::channel();
         let worker = DetectionWorker::new(
-            std::path::PathBuf::new(),
+            overmax_data::AppPaths::new_portable(""),
             Settings::default(),
             std::sync::Arc::new(std::sync::Mutex::new(serde_json::Value::Null)),
             log_tx,

@@ -1,7 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::compatibility::DataCompatibility;
 use super::settings::SettingsPaths;
 
 /// 런타임 데이터 저장 모드
@@ -107,19 +106,12 @@ impl AppPaths {
             return Self::new_installed(base_bundle, app_data);
         }
 
-        // 5. 실행 디렉터리에 기존 포터블 데이터(settings.user.json / cache/record.db)가 이미 존재하고 쓰기 가능한 경우
-        let has_existing_data = base_bundle.join("settings.user.json").exists()
-            || base_bundle.join("cache").join("record.db").exists();
-        if has_existing_data && is_dir_writable(&base_bundle) {
-            return Self::new_portable(base_bundle);
-        }
-
-        // 6. 실행 디렉터리 쓰기 가능성 검사 (일반 zip 압축 해제본 기본값 = Portable)
+        // 5. 실행 디렉터리 쓰기 가능성 검사 (일반 zip 압축 해제본 기본값 = Portable)
         if is_dir_writable(&base_bundle) {
             return Self::new_portable(base_bundle);
         }
 
-        // 7. 읽기 전용 디렉터리(Program Files 등)인 경우 -> Installed 모드 (%LOCALAPPDATA%\Overmax)
+        // 6. 읽기 전용 디렉터리(Program Files 등)인 경우 -> Installed 모드 (%LOCALAPPDATA%\Overmax)
         let app_data = system_local_data_dir().unwrap_or_else(|| base_bundle.clone());
         Self::new_installed(base_bundle, app_data)
     }
@@ -156,29 +148,27 @@ impl AppPaths {
 
     /// 사용자 변경 설정 파일 경로 (`data_dir/settings.user.json`)
     pub fn settings_user_json(&self) -> PathBuf {
-        self.data_dir
-            .join(DataCompatibility::current().settings_user_json)
+        self.data_dir.join("settings.user.json")
     }
 
     /// 사용자 플레이 기록 SQLite DB 경로 (`data_dir/cache/record.db`)
     pub fn record_db(&self) -> PathBuf {
-        self.data_dir.join(DataCompatibility::current().record_db)
+        self.cache_dir().join("record.db")
     }
 
     /// V-Archive 곡 메타 DB 경로 (`data_dir/cache/songs.json`)
     pub fn songs_json(&self) -> PathBuf {
-        self.data_dir.join(DataCompatibility::current().songs_json)
+        self.cache_dir().join("songs.json")
     }
 
     /// V-Archive DLC 메타 경로 (`data_dir/cache/dlcs.json`)
     pub fn dlcs_json(&self) -> PathBuf {
-        self.data_dir.join(DataCompatibility::current().dlcs_json)
+        self.cache_dir().join("dlcs.json")
     }
 
     /// 자켓 이미지 인덱스 DB 경로 (`data_dir/cache/image_index.db`)
     pub fn image_index_db(&self) -> PathBuf {
-        self.data_dir
-            .join(DataCompatibility::current().image_index_db)
+        self.cache_dir().join("image_index.db")
     }
 
     /// 패턴 시트 메타 캐시 경로 (`data_dir/cache/pattern_meta.json`)
@@ -210,45 +200,22 @@ impl AppPaths {
         fs::create_dir_all(self.cache_dir())?;
 
         if self.mode == RuntimeMode::Installed {
-            // 번들된 캐시 파일이 존재하고, data_dir에 아직 없다면 복사 (초기 Cold Start 단축)
-            self.seed_file_if_missing(
-                &self.bundle_dir.join("cache").join("songs.json"),
-                &self.songs_json(),
-            )?;
-            self.seed_file_if_missing(
-                &self.bundle_dir.join("cache").join("dlcs.json"),
-                &self.dlcs_json(),
-            )?;
-            self.seed_file_if_missing(
-                &self.bundle_dir.join("cache").join("image_index.db"),
-                &self.image_index_db(),
-            )?;
-            self.seed_file_if_missing(
-                &self.bundle_dir.join("cache").join("pattern_meta.json"),
-                &self.pattern_meta_json(),
-            )?;
-
-            // 기존 포터블 설치 위치에서 전환된 경우 사용자 설정 및 기록 DB 마이그레이션 복사
-            self.seed_file_if_missing(
-                &self.bundle_dir.join("settings.user.json"),
-                &self.settings_user_json(),
-            )?;
-            self.seed_file_if_missing(
-                &self.bundle_dir.join("cache").join("record.db"),
-                &self.record_db(),
-            )?;
-        }
-
-        Ok(())
-    }
-
-    fn seed_file_if_missing(&self, src: &Path, dst: &Path) -> std::io::Result<()> {
-        if !dst.exists() && src.is_file() {
-            if let Some(parent) = dst.parent() {
-                fs::create_dir_all(parent)?;
+            // 번들된 캐시로 첫 실행을 앞당기고, 포터블에서 옮겨 온 설정과 기록을 이어받는다.
+            for file in [
+                "cache/songs.json",
+                "cache/dlcs.json",
+                "cache/image_index.db",
+                "cache/pattern_meta.json",
+                "cache/record.db",
+                "settings.user.json",
+            ] {
+                let (from, to) = (self.bundle_dir.join(file), self.data_dir.join(file));
+                if from.is_file() && !to.exists() {
+                    fs::copy(from, to)?;
+                }
             }
-            let _ = fs::copy(src, dst)?;
         }
+
         Ok(())
     }
 }

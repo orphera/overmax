@@ -254,7 +254,7 @@ mod tests {
         let (game_tx, _game_rx) = mpsc::channel();
         let (detection_tx, detection_rx) = mpsc::channel();
         let worker = DetectionWorker::new(
-            std::path::PathBuf::new(),
+            overmax_data::AppPaths::new_portable(""),
             Settings::default(),
             std::sync::Arc::new(std::sync::Mutex::new(serde_json::Value::Null)),
             log_tx,

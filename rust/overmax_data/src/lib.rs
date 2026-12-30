@@ -14,7 +14,6 @@ pub use community::varchive_api::{
     fetch_records_blocking, fetch_single_song_records_blocking, parse_account_file,
     upload_score_blocking, AccountInfo, UploadResult,
 };
-pub use config::compatibility::DataCompatibility;
 pub use config::paths::{
     is_dir_writable, is_running_in_msix_package, system_local_data_dir, AppPaths, RuntimeMode,
 };

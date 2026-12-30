@@ -292,11 +292,8 @@ impl NativeApp {
 
         let app_settings = settings.get_merged();
 
-        let startup_cache_manager = cache_update::StartupCacheManager::init(
-            paths.data_dir(),
-            &app_settings,
-            log_tx.clone(),
-        );
+        let startup_cache_manager =
+            cache_update::StartupCacheManager::init(&paths, &app_settings, log_tx.clone());
 
         let recent_steam = steam_session::most_recent_steam_id();
         let mut record_db = RecordDB::new(paths.record_db(), recent_steam.as_deref());
@@ -383,7 +380,7 @@ impl NativeApp {
 
         let (image_index_reload_tx, image_index_reload_rx) = mpsc::channel();
         let _worker_control = detection_worker::spawn(
-            paths.data_dir().to_path_buf(),
+            AppPaths::clone(&paths),
             app_settings.clone(),
             settings.merged.clone(),
             log_tx.clone(),

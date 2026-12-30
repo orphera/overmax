@@ -354,14 +354,12 @@ impl Default for OverlayPosition {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct JacketMatcherSettings {
-    pub db_path: String,
     pub similarity_threshold: f64,
 }
 
 impl Default for JacketMatcherSettings {
     fn default() -> Self {
         Self {
-            db_path: "cache/image_index.db".to_string(),
             similarity_threshold: 0.65,
         }
     }
@@ -396,8 +394,6 @@ impl Default for AppUpdateSettings {
 pub struct VArchiveSettings {
     pub songs_api_url: String,
     pub dlcs_api_url: String,
-    pub dlcs_cache_path: String,
-    pub cache_path: String,
     pub cache_ttl_sec: u64,
     pub download_timeout_sec: u64,
     pub user_map: std::collections::HashMap<String, VArchiveUserMap>,
@@ -409,8 +405,6 @@ impl Default for VArchiveSettings {
         Self {
             songs_api_url: "https://v-archive.net/db/v2/songs.json".to_string(),
             dlcs_api_url: "https://v-archive.net/db/dlcs.json".to_string(),
-            dlcs_cache_path: "cache/dlcs.json".to_string(),
-            cache_path: "cache/songs.json".to_string(),
             cache_ttl_sec: 86400,
             download_timeout_sec: 10,
             user_map: std::collections::HashMap::new(),

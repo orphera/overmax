@@ -87,6 +87,12 @@ fn external_recommendations_replace_the_local_list() {
     assert_eq!(result.entries[0].floor_name.as_deref(), Some("인기곡"));
     assert_eq!(result.total_count, 3, "평균은 로컬에서 구한다");
     assert_eq!(names(result), ["Song 102", "One"], "모르는 곡은 빠진다");
+    let expired = with_provider(Duration::ZERO);
+    assert_eq!(
+        names(expired.recommend(&ctx(1))),
+        ["Song 102", "One"],
+        "새 답이 올 때까지 앞의 결과를 보여 준다"
+    );
 
     let updated = provided.with_varchive_db(same_floor_songs(&[(1, "One"), (102, "New name")]));
     assert_eq!(names(updated.recommend(&ctx(1))), ["New name", "One"]);

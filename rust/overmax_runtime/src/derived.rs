@@ -59,7 +59,7 @@ pub fn recommend_for_state(
     recommender.recommend(&rec_ctx)
 }
 
-/// 이보다 짧은 `ttl_sec`은 이 값으로 친다. 0이면 받자마자 낡은 것이 되어 보여 줄 수 없다.
+/// 이보다 짧은 `ttl_sec`은 이 값으로 친다. 0이면 답을 받자마자 다시 묻기를 되풀이한다.
 const MIN_TTL_SEC: u64 = 10;
 
 struct Provider {

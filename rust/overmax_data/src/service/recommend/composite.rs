@@ -55,11 +55,8 @@ impl ProviderCacheReader {
         file_age(&self.cache_path(ctx)).is_some_and(|age| age <= self.ttl)
     }
 
-    /// 보여 줄 수 있는 추천. 파일이 없거나 시간이 지났으면 비어 있다.
+    /// 받아 둔 추천. 시간이 지났어도 새 답이 올 때까지 보여 준다. 파일이 없으면 비어 있다.
     fn read(&self, ctx: &RecommendContext) -> Vec<ProviderEntry> {
-        if !self.is_fresh(ctx) {
-            return Vec::new();
-        }
         std::fs::read_to_string(self.cache_path(ctx))
             .ok()
             .and_then(|body| parse_recommendations(&body).ok())
@@ -145,6 +142,7 @@ impl Recommender {
         }
         result
     }
+
     /// 받아 둔 추천에 곡과 기록을 붙인다. 곡 목록에 없는 곡은 뺀다.
     fn external_entries(&self, ctx: &RecommendContext) -> Vec<RecommendEntry> {
         let Some(provider) = &self.provider else {

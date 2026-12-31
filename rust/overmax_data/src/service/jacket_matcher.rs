@@ -12,7 +12,8 @@ impl JacketMatcher {
 
     /// dhash와 ahash에서 견주는 비트. 선곡 화면이 덮는 곳은 뺀다:
     /// 윗줄(y=0), 오른쪽 줄(x=7), 즐겨찾기 표시(x=0, y=1).
-    const HASH_MASK: u64 = !(0x8080_8080_8080_80FF | 1 << 8);
+    /// 해시는 왼쪽 위 칸이 최상위 비트이고 오른쪽 아래 칸이 최하위 비트다.
+    const HASH_MASK: u64 = !(0xFF01_0101_0101_0101 | 1 << 55);
     const COMPARED_BITS: u32 = 64 + 2 * Self::HASH_MASK.count_ones();
 
     pub fn new(entries: Arc<Vec<ImageEntry>>, similarity_threshold: f32) -> Self {
@@ -114,8 +115,14 @@ mod tests {
     fn covered_parts_of_the_jacket_are_not_compared() {
         assert_eq!(JacketMatcher::HASH_MASK.count_ones(), 48);
         assert_eq!(JacketMatcher::COMPARED_BITS, 160);
-        for (x, y, compared) in [(3, 0, false), (7, 4, false), (0, 1, false), (1, 1, true)] {
-            assert_eq!(JacketMatcher::HASH_MASK >> (y * 8 + x) & 1 == 1, compared);
+        // 한 칸만 밝은 그림의 해시로, 비트의 자리가 그림의 자리와 맞는지 본다.
+        for cell in 0..64 {
+            let (x, y) = (cell % 8, cell / 8);
+            let mut image = BLACK;
+            image[cell * 4..][..4].fill(255);
+            let (_, _, ahash) = overmax_cv::compute_image_hashes(&image, 8, 8, 4).unwrap();
+            let covered = y == 0 || x == 7 || (x, y) == (0, 1);
+            assert_eq!(ahash & JacketMatcher::HASH_MASK == 0, covered, "({x}, {y})");
         }
     }
 }

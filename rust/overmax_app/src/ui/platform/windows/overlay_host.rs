@@ -306,13 +306,6 @@ impl NativeApp {
         if actions.restore_game_focus {
             let settings = self.settings.get_merged();
             overmax_capture::restore_foreground_by_title(game_window_title(&settings));
-
-            if let Some(rect) = ui.ctx().input(|i| i.viewport().outer_rect) {
-                self.handle_ui_command(crate::ui::ui_command::UiCommand::SetOverlayPosition {
-                    x: rect.min.x as i32,
-                    y: rect.min.y as i32,
-                });
-            }
         }
         if let Some(command) = actions.command {
             self.handle_ui_command(command);

@@ -4,13 +4,11 @@ use eframe::egui::{self, FontData, FontDefinitions, FontFamily, ViewportBuilder}
 use serde_json::Value;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-};
 
 mod overlay_host;
 mod tray_icon;
 
+use crate::ui::overlay_ui;
 use crate::ui::ui_command::UiCommand;
 use tray_icon::{force_cleanup_tray, TrayIcon};
 
@@ -49,38 +47,29 @@ pub fn init_platform_on_startup() -> Result<(), String> {
     Ok(())
 }
 
-pub fn show_startup_error(message: &str) {
-    eprintln!("[Startup Error] {message}");
-}
-
 pub fn install_cjk_fonts(ctx: &egui::Context) -> bool {
     let mut fonts = FontDefinitions::default();
 
-    let font_names = [
-        ("malgun", "malgun.ttf"),
-        ("msgothic", "msgothic.ttc"),
-        ("msyh", "msyh.ttc"),
-        ("meiryo", "meiryo.ttc"),
-        ("gulim", "gulim.ttc"),
+    // 언어마다 하나만 읽는다. 뒤의 것은 앞의 것이 없을 때만 쓴다.
+    let font_names: [&[(&str, &str)]; 3] = [
+        &[("malgun", "malgun.ttf"), ("gulim", "gulim.ttc")],
+        &[("msgothic", "msgothic.ttc"), ("meiryo", "meiryo.ttc")],
+        &[("msyh", "msyh.ttc")],
     ];
 
     let font_dirs = get_platform_font_dirs();
     let mut loaded_fonts = Vec::new();
 
-    for (name, filename) in font_names {
-        for dir in &font_dirs {
-            let path = dir.join(filename);
-            if let Ok(bytes) = std::fs::read(&path) {
-                let mut font_data = FontData::from_owned(bytes);
-                if filename.ends_with(".ttc") {
-                    font_data.index = 0;
-                }
-                fonts
-                    .font_data
-                    .insert(name.to_string(), std::sync::Arc::new(font_data));
-                loaded_fonts.push(name.to_string());
-                break;
-            }
+    for candidates in font_names {
+        let found = candidates.iter().find_map(|(name, filename)| {
+            let bytes = font_dirs
+                .iter()
+                .find_map(|dir| std::fs::read(dir.join(filename)).ok())?;
+            Some((name.to_string(), FontData::from_owned(bytes)))
+        });
+        if let Some((name, font)) = found {
+            fonts.font_data.insert(name.clone(), Arc::new(font));
+            loaded_fonts.push(name);
         }
     }
 
@@ -117,21 +106,24 @@ fn get_platform_font_dirs() -> Vec<std::path::PathBuf> {
     dirs
 }
 
-pub fn is_position_on_screen(x: f32, y: f32) -> bool {
-    unsafe {
-        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        let vwidth = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-        let vheight = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+/// 저장한 자리(논리 좌표)에 둔 오버레이가 어느 모니터에든 걸치는가.
+/// winit은 창을 만들 때의 배율로 물리 좌표를 정하므로 같은 배율(기본 모니터)을 쓴다. 배율이 다른
+/// 모니터를 섞어 쓰면 어긋날 수 있다.
+fn is_overlay_on_screen(x: f32, y: f32, overlay_scale: f32) -> bool {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
+    use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 
-        if vwidth > 0 && vheight > 0 {
-            let px = x as i32;
-            let py = y as i32;
-            px >= vx && px < (vx + vwidth) && py >= vy && py < (vy + vheight)
-        } else {
-            x >= 0.0 && y >= 0.0
-        }
-    }
+    let dpi = unsafe { GetDpiForSystem() } as f32 / 96.0;
+    let width = overlay_ui::BASE_WIDTH * overlay_scale;
+    let height = overlay_ui::LITE_BASE_HEIGHT * overlay_scale;
+    let rect = RECT {
+        left: (x * dpi) as i32,
+        top: (y * dpi) as i32,
+        right: ((x + width) * dpi) as i32,
+        bottom: ((y + height) * dpi) as i32,
+    };
+    unsafe { !MonitorFromRect(&rect, MONITOR_DEFAULTTONULL).is_null() }
 }
 
 pub fn init_overlay_window_immediate() -> Option<isize> {
@@ -168,7 +160,7 @@ pub fn native_options(settings: &overmax_data::Settings) -> eframe::NativeOption
     if let (Some(x), Some(y)) = (pos.x, pos.y) {
         let px = x as f32;
         let py = y as f32;
-        if is_position_on_screen(px, py) {
+        if is_overlay_on_screen(px, py, overlay.scale as f32) {
             vp = vp.with_position([px, py]);
         }
     }
@@ -186,9 +178,7 @@ pub fn native_options(settings: &overmax_data::Settings) -> eframe::NativeOption
 #[derive(Default)]
 pub struct WindowsWindowCache {
     pub cached_hwnd: Option<isize>,
-    pub cached_game_hwnd: Option<isize>,
     pub logged_opacity_fail: bool,
-    pub prev_snap_geometry: Option<(i32, i32, i32, i32)>,
 }
 
 pub struct PlatformState {
@@ -196,7 +186,6 @@ pub struct PlatformState {
     pub drag_anchor: Option<(i32, i32, i32, i32)>,
     pub _tray: Option<TrayIcon>,
     pub win_cache: WindowsWindowCache,
-    pub last_painted_rect: Option<egui::Rect>,
 }
 
 #[link(name = "dwmapi")]
@@ -257,6 +246,7 @@ unsafe extern "system" fn overlay_subclass_proc(
     const WM_NCCALCSIZE: u32 = 0x0083;
     const WM_NCPAINT: u32 = 0x0085;
     const WM_NCACTIVATE: u32 = 0x0086;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, STYLESTRUCT, WM_STYLECHANGING};
 
     if msg == WM_NCCALCSIZE && wparam != 0 {
         // 비클라이언트(캡션 버튼/상단 테두리) 영역을 0으로 만들어 DWM 캡션 렌더링을 완전히 제거
@@ -267,6 +257,10 @@ unsafe extern "system" fn overlay_subclass_proc(
     }
     if msg == WM_NCACTIVATE {
         return 1;
+    }
+    // winit은 창 상태가 바뀔 때 확장 스타일을 통째로 다시 쓰고, 거기에는 이 둘이 없다.
+    if msg == WM_STYLECHANGING && wparam as i32 == GWL_EXSTYLE {
+        (*(lparam as *mut STYLESTRUCT)).styleNew |= OVERLAY_EX_STYLE;
     }
 
     DefSubclassProc(hwnd, msg, wparam, lparam)
@@ -291,10 +285,13 @@ unsafe extern "system" fn nccalcsize_subclass_proc(
 
 const OVERLAY_TITLE: &str = "Overmax";
 
+/// 클릭해도 게임의 포커스를 가져오지 않고, 작업 전환 목록에도 나오지 않는다.
+const OVERLAY_EX_STYLE: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WS_EX_NOACTIVATE
+    | windows_sys::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWINDOW;
+
 /// 메인 오버레이 창: 비활성 툴윈도우 + 포커스 비획득 + 프레임리스 투명 스타일.
 fn setup_overlay_window(hwnd: windows_sys::Win32::Foundation::HWND) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::*;
-    apply_frameless_transparent_style(hwnd, (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) as i32, true);
+    apply_frameless_transparent_style(hwnd, OVERLAY_EX_STYLE as i32, true);
 }
 
 /// 제목으로 찾은 보조 창(업로드 기록 등)을 메인 오버레이와 같은 프레임리스 투명 스타일로 바꾼다.
@@ -424,6 +421,37 @@ fn find_window_by_title(window_title: &str) -> Option<windows_sys::Win32::Founda
     data.found_hwnd
 }
 
+unsafe fn is_topmost(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0
+}
+
+/// 게임이 앞에 없을 때 오버레이를 게임 바로 위에 두려면 `SetWindowPos`에 넘길 창.
+/// 게임이 보이는 만큼만 보이고, 게임보다 앞에 있는 다른 창은 가리지 않는다. 이미 그 자리면 `None`이다.
+unsafe fn place_above_game(
+    overlay: windows_sys::Win32::Foundation::HWND,
+    game: windows_sys::Win32::Foundation::HWND,
+) -> Option<windows_sys::Win32::Foundation::HWND> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    if is_topmost(game) {
+        return Some(HWND_TOPMOST);
+    }
+    // 보이지 않는 창은 건너뛴다. 창마다 숨은 IME 창이 딸려 있다.
+    let mut above = GetWindow(game, GW_HWNDPREV);
+    while !above.is_null() && IsWindowVisible(above) == 0 {
+        above = GetWindow(above, GW_HWNDPREV);
+    }
+    if above == overlay && !is_topmost(overlay) {
+        None
+    } else if above.is_null() || is_topmost(above) {
+        // 게임이 보통 창 중 맨 위다. NOTOPMOST는 보통 창들의 맨 위에 놓는다.
+        Some(HWND_NOTOPMOST)
+    } else {
+        Some(above)
+    }
+}
+
 impl PlatformState {
     pub fn new(
         ctx_holder: &Arc<Mutex<Option<egui::Context>>>,
@@ -452,7 +480,6 @@ impl PlatformState {
                 cached_hwnd: initial_hwnd,
                 ..Default::default()
             },
-            last_painted_rect: None,
         })
     }
 
@@ -460,7 +487,7 @@ impl PlatformState {
         &mut self,
         visible: bool,
         is_active: bool,
-        force_topmost: bool,
+        game: Option<overmax_frame::WindowSnapshot>,
     ) -> bool {
         use windows_sys::Win32::Foundation::HWND;
         use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -487,24 +514,83 @@ impl PlatformState {
         } else {
             SWP_HIDEWINDOW
         };
+        let insert_after = if is_active {
+            Some(HWND_TOPMOST)
+        } else {
+            game.and_then(|game| unsafe { place_above_game(hwnd, game.window as HWND) })
+        };
+        let order_flag = if insert_after.is_some() {
+            0
+        } else {
+            SWP_NOZORDER
+        };
 
+        unsafe {
+            // 맨 위 창을 보통 창 뒤에 끼웠다가 다시 TOPMOST를 부르면, 성공했다고 하면서 아무것도 하지
+            // 않는 일이 있다. NOTOPMOST를 먼저 부르면 올라간다.
+            if insert_after == Some(HWND_TOPMOST) && !is_topmost(hwnd) {
+                SetWindowPos(
+                    hwnd,
+                    HWND_NOTOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+            SetWindowPos(
+                hwnd,
+                insert_after.unwrap_or(std::ptr::null_mut()),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | vis_flag | order_flag,
+            );
+        }
+        true
+    }
+
+    /// 창을 그린 패널의 크기로 맞추고, `origin`이 있으면 그 자리로 옮긴다. 바꿨으면 새 자리를 돌려준다.
+    /// 실제 창이 이미 그 자리면 건드리지 않는다. 매 프레임 SetWindowPos로 크기를 정하면 NVIDIA OpenGL
+    /// 드라이버가 그때마다 스핀 대기해 선곡 화면에서 UI 스레드가 코어 1개 가까이 쓴다 (#44).
+    fn place_overlay(
+        &self,
+        origin: Option<(i32, i32)>,
+        (width, height): (i32, i32),
+    ) -> Option<(i32, i32, i32, i32)> {
+        use windows_sys::Win32::Foundation::{HWND, RECT};
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+        let hwnd = self.win_cache.cached_hwnd? as HWND;
+        let mut now = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut now) } == 0 {
+            return None;
+        }
+        let (x, y) = origin.unwrap_or((now.left, now.top));
+        let current = (
+            now.left,
+            now.top,
+            now.right - now.left,
+            now.bottom - now.top,
+        );
+        let target = (x, y, width, height);
+        if current == target {
+            return None;
+        }
         unsafe {
             SetWindowPos(
                 hwnd,
-                if is_active || force_topmost {
-                    HWND_TOPMOST
-                } else {
-                    HWND_NOTOPMOST
-                },
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | vis_flag,
+                std::ptr::null_mut(),
+                x,
+                y,
+                width,
+                height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
-
-        true
+        Some(target)
     }
 
     pub fn handle_screen_drag(
@@ -584,7 +670,7 @@ impl PlatformState {
     }
 }
 
-pub fn get_local_mouse_pos(ctx: &egui::Context, hwnd_opt: Option<isize>) -> Option<egui::Pos2> {
+fn get_local_mouse_pos(ctx: &egui::Context, hwnd_opt: Option<isize>) -> Option<egui::Pos2> {
     let hwnd_val = hwnd_opt?;
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
@@ -614,7 +700,7 @@ pub fn get_local_mouse_pos(ctx: &egui::Context, hwnd_opt: Option<isize>) -> Opti
     None
 }
 
-pub fn draw_custom_cursor(painter: &egui::Painter, p: egui::Pos2) {
+fn draw_custom_cursor(painter: &egui::Painter, p: egui::Pos2) {
     use egui::{Color32, Stroke};
     let len = 6.0;
 

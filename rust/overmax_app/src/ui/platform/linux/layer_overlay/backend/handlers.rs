@@ -235,6 +235,9 @@ impl OutputHandler for Backend {
         qh: &QueueHandle<Self>,
         _output: wl_output::WlOutput,
     ) {
+        if self.layer.is_none() {
+            self.recreate_on_output = true;
+        }
         self.refresh_output(qh);
     }
 

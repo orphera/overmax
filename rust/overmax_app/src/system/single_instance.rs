@@ -26,13 +26,7 @@ impl SingleInstanceGuard {
             Err(Refusal::AlreadyRunning) => crate::t!("sys-already-running").to_string(),
             Err(Refusal::Failed(error)) => crate::t!("sys-cannot-start", error = error).to_string(),
         };
-        eprintln!("[SingleInstance] {reason}");
-        let _ = rfd::MessageDialog::new()
-            .set_title("Overmax")
-            .set_description(reason)
-            .set_level(rfd::MessageLevel::Warning)
-            .set_buttons(rfd::MessageButtons::Ok)
-            .show();
+        super::alert::show(&reason);
         None
     }
 }

@@ -30,7 +30,6 @@ pub use settings::SharedSettings;
 
 pub fn run_native_app() -> eframe::Result<()> {
     if let Err(error) = platform::init_platform_on_startup() {
-        platform::show_startup_error(&error);
         return Err(eframe::Error::AppCreation(Box::new(std::io::Error::other(
             error,
         ))));
@@ -87,8 +86,6 @@ pub fn run_native_app() -> eframe::Result<()> {
             )
             .map(|app| Box::new(app) as Box<dyn eframe::App>)
             .map_err(|e| {
-                eprintln!("native app init: {e}");
-                platform::show_startup_error(&e);
                 Box::new(std::io::Error::other(e)) as Box<dyn std::error::Error + Send + Sync>
             })
         }),
@@ -172,12 +169,9 @@ pub struct AppStateTracker {
     pub prev_debug_open: Changed<bool>,
     pub prev_settings_open: Changed<bool>,
     pub prev_sync_open: Changed<bool>,
-    pub prev_scale: Changed<f32>,
     pub prev_overlay_on: Changed<bool>,
-    pub prev_is_lite: Changed<bool>,
-    pub prev_passthrough: Changed<Option<bool>>,
     pub prev_protected: Changed<Option<bool>>,
-    pub prev_mouse_pos: Changed<Option<egui::Pos2>>,
+    pub prev_active: Changed<Option<bool>>,
 }
 
 impl Default for AppStateTracker {
@@ -192,12 +186,9 @@ impl AppStateTracker {
             prev_debug_open: Changed::new(false),
             prev_settings_open: Changed::new(false),
             prev_sync_open: Changed::new(false),
-            prev_scale: Changed::new(1.0),
             prev_overlay_on: Changed::new(false),
-            prev_is_lite: Changed::new(false),
-            prev_passthrough: Changed::new(None),
             prev_protected: Changed::new(None),
-            prev_mouse_pos: Changed::new(None),
+            prev_active: Changed::new(None),
         }
     }
 }
@@ -213,7 +204,6 @@ pub struct NativeApp {
     pub(crate) upload_history: upload_history_ui::SharedUploadHistory,
     pub(crate) sync_state: SharedSyncState,
     pub(crate) log_rx: Option<Receiver<String>>,
-    pub(crate) game_rect: Arc<Mutex<Option<overmax_frame::WindowRect>>>,
     pub(crate) window_snapshot: Option<overmax_frame::WindowSnapshot>,
     pub(crate) capture_fatal: Option<String>,
     pub(crate) session: GameSessionState,
@@ -330,8 +320,6 @@ impl NativeApp {
 
         let sync_channels = SyncWorkerChannels::new();
         let (ui_cmd_tx, ui_cmd_rx) = mpsc::channel();
-        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        let _ = &ui_cmd_tx;
         let ctx_holder: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(Some(initial_ctx)));
 
         let game_window_title = app_settings.window_tracker.window_title.clone();
@@ -433,7 +421,6 @@ impl NativeApp {
             upload_history,
             sync_state,
             log_rx: Some(log_rx),
-            game_rect: Arc::new(Mutex::new(None)),
             window_snapshot: None,
             capture_fatal: None,
             session: GameSessionState::detecting(),

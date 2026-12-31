@@ -8,8 +8,6 @@ pub(super) fn overlay_props(snapshot: &LinuxOverlaySnapshot) -> OverlayProps<'_>
         song_label: &snapshot.song_label,
         pattern_tabs: &snapshot.pattern_tabs,
         recommendations: &snapshot.recommendations,
-        settings_open: snapshot.settings_open.clone(),
-        sync_open: snapshot.sync_open.clone(),
         scale: snapshot.scale,
         opacity: snapshot.opacity,
         varchive_upload_needed: snapshot.varchive_upload_needed,
@@ -17,7 +15,6 @@ pub(super) fn overlay_props(snapshot: &LinuxOverlaySnapshot) -> OverlayProps<'_>
         varchive_account_configured: snapshot.varchive_account_configured,
         lite_mode: snapshot.lite_mode,
         is_snap_manual: uses_manual_position(snapshot),
-        record_manager: snapshot.record_manager.as_ref(),
         session_initial_record: snapshot.session_initial_record,
         toast: snapshot.toast.as_ref(),
     }
@@ -45,9 +42,6 @@ pub(super) fn draw_degraded(ui: &mut egui::Ui, snapshot: &LinuxOverlaySnapshot) 
                 .on_hover_text(message);
             ui.horizontal(|ui| {
                 if ui.button("Settings").clicked() {
-                    snapshot
-                        .settings_open
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
                     actions.command = Some(UiCommand::OpenSettings);
                 }
                 if ui.button("Debug").clicked() {

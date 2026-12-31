@@ -9,15 +9,11 @@ use eframe::egui::{
     self, Align, Button, CornerRadius, FontId, Frame, Layout, Margin, Rect, RichText, Sense, Vec2,
 };
 use overmax_core::{GameSessionState, RecordValue};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 
 pub struct OverlayHeader<'a> {
     state: &'a GameSessionState,
     song_label: &'a str,
     pattern_tabs: &'a [PatternTabInfo],
-    settings_open: &'a Arc<AtomicBool>,
-    sync_open: Option<&'a Arc<AtomicBool>>,
     upload_history_button: bool,
     px: &'a Px,
     varchive_upload_needed: bool,
@@ -33,15 +29,12 @@ impl<'a> OverlayHeader<'a> {
         state: &'a GameSessionState,
         song_label: &'a str,
         pattern_tabs: &'a [PatternTabInfo],
-        settings_open: &'a Arc<AtomicBool>,
         px: &'a Px,
     ) -> Self {
         Self {
             state,
             song_label,
             pattern_tabs,
-            settings_open,
-            sync_open: None,
             upload_history_button: false,
             px,
             varchive_upload_needed: false,
@@ -51,11 +44,6 @@ impl<'a> OverlayHeader<'a> {
             session_initial_record: None,
             toast: None,
         }
-    }
-
-    pub(crate) fn sync_open(mut self, sync_open: &'a Arc<AtomicBool>) -> Self {
-        self.sync_open = Some(sync_open);
-        self
     }
 
     /// 업로드 기록 창 여는 버튼 표시 여부 (메인 오버레이 헤더에서만 켠다).
@@ -114,8 +102,6 @@ impl<'a> OverlayHeader<'a> {
                     );
 
                     let buttons = HeaderButtons {
-                        settings_open: self.settings_open,
-                        sync_open: self.sync_open,
                         upload_history: self.upload_history_button,
                         upload_needed: self.varchive_upload_needed,
                         upload_progress: self.varchive_upload_progress,
@@ -175,9 +161,7 @@ impl<'a> OverlayHeader<'a> {
 
 /// 헤더 오른쪽 버튼 묶음 (⚙ 설정, 🔄 동기화, 📋 업로드 기록, ⬆ 업로드).
 /// 일반 헤더와 라이트 헤더가 같은 크기·간격·모양으로 그리도록 공유한다.
-pub(crate) struct HeaderButtons<'a> {
-    pub settings_open: &'a Arc<AtomicBool>,
-    pub sync_open: Option<&'a Arc<AtomicBool>>,
+pub(crate) struct HeaderButtons {
     pub upload_history: bool,
     pub upload_needed: bool,
     pub upload_progress: Option<f32>,
@@ -185,7 +169,7 @@ pub(crate) struct HeaderButtons<'a> {
     pub scale: f32,
 }
 
-impl HeaderButtons<'_> {
+impl HeaderButtons {
     fn btn_size(&self) -> f32 {
         Px::new(self.scale).header_btn_size()
     }
@@ -195,9 +179,7 @@ impl HeaderButtons<'_> {
     }
 
     fn count(&self) -> usize {
-        1 + usize::from(self.sync_open.is_some())
-            + usize::from(self.upload_history)
-            + usize::from(self.upload_needed)
+        2 + usize::from(self.upload_history) + usize::from(self.upload_needed)
     }
 
     /// 버튼 묶음 전체 폭
@@ -224,32 +206,23 @@ impl HeaderButtons<'_> {
             let response = ui
                 .add_sized(btn_size, btn.sense(Sense::click()))
                 .on_hover_text(crate::t!("settings-title"));
-            let mut buttons_left_x = Some(response.rect.min.x);
             if response.clicked() {
-                self.settings_open.store(true, Ordering::Relaxed);
                 actions.command = Some(UiCommand::OpenSettings);
             }
 
-            if let Some(sync_open) = self.sync_open {
-                let sync_text = RichText::new("🔄")
-                    .color(Theme::TEXT_PRIMARY)
-                    .font(FontId::proportional(10.0 * self.scale));
-                let sync_btn = Button::new(sync_text)
-                    .fill(Theme::SECTION_BG)
-                    .corner_radius(btn_radius)
-                    .wrap();
-                let response = ui
-                    .add_sized(btn_size, sync_btn.sense(Sense::click()))
-                    .on_hover_text(crate::t!("sync-title"));
-                buttons_left_x = Some(
-                    buttons_left_x
-                        .map(|x| x.min(response.rect.min.x))
-                        .unwrap_or(response.rect.min.x),
-                );
-                if response.clicked() {
-                    sync_open.store(true, Ordering::Relaxed);
-                    actions.command = Some(UiCommand::OpenSync);
-                }
+            let sync_text = RichText::new("🔄")
+                .color(Theme::TEXT_PRIMARY)
+                .font(FontId::proportional(10.0 * self.scale));
+            let sync_btn = Button::new(sync_text)
+                .fill(Theme::SECTION_BG)
+                .corner_radius(btn_radius)
+                .wrap();
+            let response = ui
+                .add_sized(btn_size, sync_btn.sense(Sense::click()))
+                .on_hover_text(crate::t!("sync-title"));
+            let mut buttons_left_x = Some(response.rect.min.x);
+            if response.clicked() {
+                actions.command = Some(UiCommand::OpenSync);
             }
 
             if self.upload_history {

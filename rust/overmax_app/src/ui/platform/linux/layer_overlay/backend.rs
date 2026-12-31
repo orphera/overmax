@@ -283,8 +283,7 @@ impl Backend {
             && self.layer.is_none()
             && self.output_state.outputs().next().is_some()
         {
-            self.recreate_on_output = false;
-            self.create_surface(qh)?;
+            self.recreate_surface(qh);
         }
         if self.configured && self.needs_redraw {
             self.render(qh)?;
@@ -325,28 +324,15 @@ impl Backend {
                 || previous.game_geometry != snapshot.game_geometry
                 || size_changed
         });
-        let margin = if reposition && !hidden {
-            panel_margin(
-                &snapshot,
-                size,
-                self.output_logical_size,
-                self.game_anchor(&snapshot),
-            )
-        } else {
-            self.margin
-        };
         self.snapshot = Some(snapshot);
         self.requested_size = size;
-        self.margin = margin;
-        if reposition && self.dragging {
-            self.reset_pointer_state();
-        }
-        if self.select_target_output() {
-            self.drop_surface();
-            if let Err(error) = self.create_surface(qh) {
-                self.recreate_on_output = true;
-                eprintln!("[LinuxOverlay] output switch failed: {error}");
+        if reposition {
+            self.update_margin();
+            if self.dragging {
+                self.reset_pointer_state();
             }
+        }
+        if self.follow_target_output(qh) {
             return;
         }
         self.set_input_passthrough(hidden);
@@ -359,10 +345,45 @@ impl Backend {
             if let Some(viewport) = &self.viewport {
                 viewport.set_destination(size.0 as i32, size.1 as i32);
             }
-            layer.set_margin(margin.1, 0, 0, margin.0);
+            layer.set_margin(self.margin.1, 0, 0, self.margin.0);
             layer.commit();
         }
         self.needs_redraw = true;
+    }
+
+    /// 숨은 동안에는 마지막 자리를 그대로 둔다.
+    fn update_margin(&mut self) {
+        if let Some(snapshot) = self
+            .snapshot
+            .as_ref()
+            .filter(|snapshot| !is_hidden(snapshot, self.presentation_focus))
+        {
+            self.margin = panel_margin(
+                snapshot,
+                self.requested_size,
+                self.output_logical_size,
+                self.game_anchor(snapshot),
+            );
+        }
+    }
+
+    /// 게임이 다른 출력으로 갔으면 그 출력에 화면을 다시 만들고 true를 돌려준다.
+    fn follow_target_output(&mut self, qh: &QueueHandle<Self>) -> bool {
+        if !self.select_target_output() {
+            return false;
+        }
+        self.recreate_surface(qh);
+        true
+    }
+
+    /// 실패하면 화면 없이 기다린다. 출력 구성이 바뀌면 다시 시도한다.
+    fn recreate_surface(&mut self, qh: &QueueHandle<Self>) {
+        self.recreate_on_output = false;
+        self.drop_surface();
+        if let Err(error) = self.create_surface(qh) {
+            self.drop_surface();
+            eprintln!("[LinuxOverlay] surface recreation failed: {error}");
+        }
     }
 
     pub(super) fn select_target_output(&mut self) -> bool {
@@ -396,29 +417,10 @@ impl Backend {
     }
 
     pub(super) fn refresh_output(&mut self, qh: &QueueHandle<Self>) {
-        if self.select_target_output() {
-            self.drop_surface();
-            if let Err(error) = self.create_surface(qh) {
-                self.recreate_on_output = true;
-                eprintln!("[LinuxOverlay] output switch failed: {error}");
-            }
+        if self.follow_target_output(qh) || !self.update_output_geometry() {
             return;
         }
-        if !self.update_output_geometry() {
-            return;
-        }
-        if let Some(snapshot) = self
-            .snapshot
-            .as_ref()
-            .filter(|snapshot| !is_hidden(snapshot, self.presentation_focus))
-        {
-            self.margin = panel_margin(
-                snapshot,
-                self.requested_size,
-                self.output_logical_size,
-                self.game_anchor(snapshot),
-            );
-        }
+        self.update_margin();
         if let Some(layer) = &self.layer {
             layer.wl_surface().set_buffer_scale(fallback_buffer_scale(
                 self.render_scale,
@@ -497,18 +499,7 @@ impl Backend {
 
     pub(super) fn create_surface(&mut self, qh: &QueueHandle<Self>) -> Result<(), String> {
         self.update_output_geometry();
-        if let Some(snapshot) = self
-            .snapshot
-            .as_ref()
-            .filter(|snapshot| !is_hidden(snapshot, self.presentation_focus))
-        {
-            self.margin = panel_margin(
-                snapshot,
-                self.requested_size,
-                self.output_logical_size,
-                self.game_anchor(snapshot),
-            );
-        }
+        self.update_margin();
         let input_passthrough = self
             .snapshot
             .as_deref()
@@ -552,7 +543,6 @@ impl Backend {
         self.logical_size = self.requested_size;
         self.configured = false;
         self.needs_redraw = true;
-        self.recreate_on_output = false;
         self.input_passthrough = input_passthrough;
         Ok(())
     }
@@ -806,17 +796,12 @@ impl Backend {
         if let Some(command) = actions.command {
             self.send_command(command);
         }
-        if actions.start_drag {
+        if actions.start_drag || (actions.drag_delta.is_some() && !self.dragging) {
             self.dragging = true;
             self.drag_origin_margin = self.margin;
             self.drag_total_delta = egui::Vec2::ZERO;
         }
         if let Some(delta) = actions.drag_delta {
-            if !self.dragging {
-                self.dragging = true;
-                self.drag_origin_margin = self.margin;
-                self.drag_total_delta = egui::Vec2::ZERO;
-            }
             self.drag_total_delta += delta;
             self.margin.0 =
                 (self.drag_origin_margin.0 + self.drag_total_delta.x.round() as i32).max(0);

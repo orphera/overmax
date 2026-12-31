@@ -84,8 +84,6 @@ impl LitePanel {
                     // 우측 배치: 일반 헤더와 같은 버튼 묶음 (설정/동기화/업로드 기록/업로드)
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         buttons_left_x = HeaderButtons {
-                            settings_open: &props.settings_open,
-                            sync_open: Some(&props.sync_open),
                             upload_history: true,
                             upload_needed: props.varchive_upload_needed,
                             upload_progress: props.varchive_upload_progress,

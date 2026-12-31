@@ -24,16 +24,6 @@ pub fn init_platform_on_startup() -> Result<(), String> {
     Ok(())
 }
 
-pub fn show_startup_error(message: &str) {
-    eprintln!("[Startup Error] {message}");
-    let _ = rfd::MessageDialog::new()
-        .set_title("Overmax cannot continue")
-        .set_description(message)
-        .set_level(rfd::MessageLevel::Error)
-        .set_buttons(rfd::MessageButtons::Ok)
-        .show();
-}
-
 pub fn install_cjk_fonts(ctx: &egui::Context) -> bool {
     let Ok(output) = std::process::Command::new("fc-match")
         .args(["-f", "%{file}\n%{index}", ":lang=ko"])
@@ -146,12 +136,6 @@ impl PlatformState {
         self.linux_overlay.presentation_observation()
     }
 }
-
-pub fn get_local_mouse_pos(_ctx: &egui::Context, _hwnd_opt: Option<isize>) -> Option<egui::Pos2> {
-    None
-}
-
-pub fn draw_custom_cursor(_painter: &egui::Painter, _p: egui::Pos2) {}
 
 /// Detects the OS user interface language via POSIX environment variables.
 /// Checks LANGUAGE -> LC_ALL -> LC_MESSAGES -> LANG in standard priority order.

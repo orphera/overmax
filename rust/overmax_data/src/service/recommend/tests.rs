@@ -223,6 +223,43 @@ fn new_songs_take_turns() {
     assert!(shown.len() > 30, "{} of 39", shown.len());
 }
 
+/// 새 곡은 사유가 있는 곡에 자리를 내주지만 3곡은 남는다. 사유가 없는 곡에는 내주지 않는다.
+#[test]
+fn new_songs_give_way_to_songs_with_a_reason() {
+    let songs: Vec<(i32, &str)> = (0..40).map(|id| (id, "Song")).collect();
+    // 95%는 재도전(4.5점)이라 새 곡(5점)보다 낮고, 99.5%는 추천할 이유가 없다.
+    for (retry, no_reason, new_songs) in [(0, 5, 6), (1, 5, 5), (3, 5, 3), (5, 0, 3)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = crate::store::record_db::RecordDB::new(dir.path().join("record.db"), None);
+        assert!(db.initialize());
+        let long_ago = now_unix() - 30 * 86_400;
+        for id in 1..=retry + no_reason {
+            let rate = if id <= retry { 95.0 } else { 99.5 };
+            db.upsert(id, Mode::B4, Difficulty::SC, rate, false, false);
+        }
+        let conn = db.open_conn().unwrap();
+        conn.execute("UPDATE records SET updated_at = ?1", [long_ago])
+            .unwrap();
+        conn.execute("DELETE FROM play_events", []).unwrap();
+        drop(conn);
+        let records = Arc::new(RecordManager::new(Arc::new(db)));
+        records.refresh();
+        let entries = Recommender::new(same_floor_songs(&songs), records)
+            .recommend(&ctx(0))
+            .entries;
+
+        assert_eq!(entries.len(), 6);
+        let kinds = |kind| {
+            let reason = |e: &&crate::service::recommend::RecommendEntry| {
+                e.reason.as_ref().map(|r| r.kind) == Some(kind)
+            };
+            entries.iter().filter(reason).count()
+        };
+        assert_eq!(kinds(RecommendReasonKind::Unplayed), new_songs);
+        assert_eq!(kinds(RecommendReasonKind::Retry), 6 - new_songs);
+    }
+}
+
 #[test]
 fn an_unknown_song_has_no_average() {
     let dir = tempfile::tempdir().unwrap();

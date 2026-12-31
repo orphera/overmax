@@ -2,7 +2,7 @@
 
 use crate::ui::ui_command::UiCommand;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
@@ -16,10 +16,10 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
     GetCursorPos, GetMessageW, GetSystemMetrics, LoadImageW, PostMessageW, PostQuitMessage,
-    RegisterClassW, SetForegroundWindow, TrackPopupMenu, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
-    CW_USEDEFAULT, HICON, HMENU, IMAGE_ICON, LR_SHARED, MF_SEPARATOR, MF_STRING, MSG, SM_CXSMICON,
-    SM_CYSMICON, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_COMMAND,
-    WM_DESTROY, WM_RBUTTONUP, WNDCLASSW,
+    RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenu, TranslateMessage,
+    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HICON, HMENU, IMAGE_ICON, LR_SHARED, MF_SEPARATOR,
+    MF_STRING, MSG, SM_CXSMICON, SM_CYSMICON, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_RBUTTONUP, WNDCLASSW,
 };
 
 const TRAY_ID: u32 = 1;
@@ -29,6 +29,8 @@ const CMD_SYNC: usize = 1003;
 const CMD_DEBUG: usize = 1004;
 
 static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
+/// 작업 표시줄이 새로 만들어졌다고 탐색기가 모든 창에 알리는 메시지
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
 pub fn force_cleanup_tray() {
     let hwnd = TRAY_HWND.load(Ordering::Relaxed);
@@ -93,6 +95,10 @@ impl Drop for TrayIcon {
 }
 
 unsafe fn run_tray_loop(shared_hwnd: Arc<AtomicIsize>) {
+    TASKBAR_CREATED.store(
+        RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
+        Ordering::Relaxed,
+    );
     let class_name = wide("OvermaxTrayWindow");
     let hinstance = GetModuleHandleW(null());
     let wnd = WNDCLASSW {
@@ -151,6 +157,11 @@ unsafe extern "system" fn window_proc(
         WM_DESTROY => {
             delete_notify_icon(hwnd);
             PostQuitMessage(0);
+            0
+        }
+        // 탐색기가 다시 시작하면 아이콘이 모두 사라진다.
+        _ if msg != 0 && msg == TASKBAR_CREATED.load(Ordering::Relaxed) => {
+            add_notify_icon(hwnd);
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),

@@ -3,7 +3,7 @@
 //! 사용법: `verify_pipeline [이미지 폴더 또는 파일]... (기본: scratch의 폴더 다섯)`
 //!
 //! 결과는 표준 출력으로 적는다. 저장하려면 파일로 돌린다. 디버그 빌드에서는 판독기의
-//! 확인용 글이 표준 오류로 함께 나온다.
+//! 확인용 글이 표준 오류로 함께 나온다. 읽지 못한 폴더나 파일이 있거나 읽은 것이 없으면 1로 끝난다.
 
 use overmax_core::SceneType;
 use overmax_data::{ImageIndexDb, Settings};
@@ -14,6 +14,7 @@ use overmax_tools::{image_files, load_frame};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
+use std::process::ExitCode;
 
 /// 화면 확인과 rate 판독의 최소 간격보다 길다.
 const READ_INTERVAL_SEC: f64 = 0.5;
@@ -111,13 +112,13 @@ fn load_song_titles(path: &str) -> HashMap<i32, String> {
         .collect()
 }
 
-fn main() {
+fn main() -> ExitCode {
     let song_titles = load_song_titles("cache/songs.json");
     let threshold = Settings::default().jacket_matcher.similarity_threshold;
     let mut image_db = ImageIndexDb::new("cache/image_index.db", threshold as f32);
     if image_db.load().is_err() {
         eprintln!("cannot load cache/image_index.db");
-        return;
+        return ExitCode::FAILURE;
     }
     let mut pipeline = DetectionPipeline::new(image_db);
 
@@ -127,18 +128,23 @@ fn main() {
     }
 
     let mut now = 0.0;
+    let mut checked = 0;
+    let mut failed = 0;
     let mut atlas_mismatches = 0;
     for target in &targets {
         let path = Path::new(target);
         if !path.exists() {
             eprintln!("{target}: not found");
+            failed += 1;
             continue;
         }
         println!("== {target}");
         for file in image_files(path) {
             let Some(frame) = load_frame(&file) else {
+                failed += 1;
                 continue;
             };
+            checked += 1;
             now += 10.0;
 
             // 실 캡처는 GPU 아틀라스(512x512) 경로를 타므로, 같은 프레임을 가상 아틀라스로도 판독해 비교한다.
@@ -159,4 +165,9 @@ fn main() {
         }
     }
     println!("\natlas mismatches: {atlas_mismatches}");
+    if failed == 0 && checked > 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }

@@ -1,3 +1,5 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use overmax_core::{Difficulty, Mode};
 
 use super::scoring::{
@@ -5,7 +7,7 @@ use super::scoring::{
     derive_skill_profile, retry_priority, session_flow_score, top50_boundary_score, unplayed_score,
     SessionPlayInfo, SessionTrend, SessionTrendState, SkillProfile, REASON_THRESHOLD,
 };
-use super::types::{RawCandidate, RecommendReason, RecommendReasonKind};
+use super::types::{RawCandidate, RecommendContext, RecommendReason, RecommendReasonKind};
 use crate::service::record_manager::RecordManager;
 use crate::store::record_db::VArchiveTop50Summary;
 
@@ -74,8 +76,9 @@ impl Player {
         )
     }
 
-    /// 점수가 높은 순서로 놓고 사유를 붙인다. 점수가 같으면 곡 목록의 순서 그대로다.
-    pub fn sort(&self, candidates: &mut [RawCandidate<'_>]) {
+    /// 점수가 높은 순서로 놓고 사유를 붙인다. 점수가 같으면 곡 목록의 순서이고, 새 곡끼리는 섞는다.
+    pub fn sort(&self, ctx: &RecommendContext, candidates: &mut Vec<RawCandidate<'_>>) {
+        shuffle_new_songs(ctx, self.now_unix / 86_400, candidates);
         for c in candidates.iter_mut() {
             (c.score, c.reason) = self.score(c);
         }
@@ -110,6 +113,31 @@ impl Player {
         let reason = derive_recommend_reason(retry, top50, flow, rank, trend, c.skill_floor, skill);
         (retry + top50 + flow, reason)
     }
+}
+
+/// 새 곡끼리 자리를 바꾼다. 새 곡은 점수가 모두 같아서 그대로 두면 늘 곡 목록의 앞쪽만 나온다.
+/// 순서는 고른 패턴과 날짜(UTC)로 정하므로, 같은 화면에서는 다시 계산해도 같다.
+pub(crate) fn shuffle_new_songs(
+    ctx: &RecommendContext,
+    day: i64,
+    candidates: &mut Vec<RawCandidate<'_>>,
+) {
+    let slots: Vec<bool> = candidates.iter().map(|c| c.is_played()).collect();
+    let (played, mut new): (Vec<_>, Vec<_>) = candidates.drain(..).partition(|c| c.is_played());
+    new.sort_by_cached_key(|c| {
+        let mut hasher = DefaultHasher::new();
+        (day, ctx.song_id, ctx.difficulty.as_str()).hash(&mut hasher);
+        (c.song_id, c.diff.as_str()).hash(&mut hasher);
+        hasher.finish()
+    });
+    let (mut played, mut new) = (played.into_iter(), new.into_iter());
+    candidates.extend(slots.into_iter().filter_map(|is_played| {
+        if is_played {
+            played.next()
+        } else {
+            new.next()
+        }
+    }));
 }
 
 pub(crate) fn now_unix() -> i64 {

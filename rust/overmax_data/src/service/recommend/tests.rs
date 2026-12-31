@@ -12,7 +12,7 @@ use crate::service::recommend::scoring::{
     session_flow_score, top50_boundary_score, GaussianSkill, SessionPlayInfo, SessionTrend,
     SessionTrendState, SkillProfile,
 };
-use crate::service::recommend::strategy::now_unix;
+use crate::service::recommend::strategy::{now_unix, shuffle_new_songs};
 use crate::service::recommend::{
     ProviderCacheReader, RecommendContext, RecommendReasonKind, RecommendResult, RecommendStrategy,
     Recommender, VaryDim,
@@ -65,7 +65,8 @@ fn external_recommendations_replace_the_local_list() {
         result.entries.into_iter().map(|e| e.song_name).collect()
     };
     let local = names(recommender.recommend(&ctx(1)));
-    assert_eq!(local, ["Song 101", "Song 102"]);
+    assert_eq!(local.len(), 2);
+    assert!(local.iter().all(|name| name.starts_with("Song 10")));
     let provided = with_provider(Duration::from_secs(3600));
     assert_eq!(
         names(provided.recommend(&ctx(1))),
@@ -191,6 +192,35 @@ fn test_smart_recommend_false_sorts_by_classic_rate_and_omits_reason() {
     assert_eq!(entries[1].reason, None);
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+/// 새 곡은 점수가 같다. 늘 곡 목록의 앞쪽만 나오면 안 되고, 같은 화면에서 바뀌어도 안 된다.
+#[test]
+fn new_songs_take_turns() {
+    let dir = tempfile::tempdir().unwrap();
+    let songs: Vec<(i32, &str)> = (0..40).map(|id| (id, "Song")).collect();
+    let mut db = crate::store::record_db::RecordDB::new(dir.path().join("record.db"), None);
+    assert!(db.initialize());
+    db.upsert(5, Mode::B4, Difficulty::SC, 95.0, false, false);
+    let records = Arc::new(RecordManager::new(Arc::new(db)));
+    let local = LocalFloorRecommender::new(same_floor_songs(&songs), records);
+    let order = |picked: i32, day: i64| -> Vec<i32> {
+        let ctx = ctx(picked);
+        let mut candidates = local.same_floor(&ctx);
+        shuffle_new_songs(&ctx, day, &mut candidates);
+        candidates.iter().map(|c| c.song_id).collect()
+    };
+
+    let first = order(1, 100);
+    assert_eq!(order(1, 100), first, "같은 화면");
+    assert_ne!(order(2, 100), first, "다른 곡을 고름");
+    assert_ne!(order(1, 101), first, "다음 날");
+    assert_eq!(first[5], 5, "기록이 있는 곡은 제자리다");
+
+    let shown: std::collections::HashSet<i32> = (0..40)
+        .flat_map(|picked| order(picked, 100).into_iter().take(5))
+        .collect();
+    assert!(shown.len() > 30, "{} of 39", shown.len());
 }
 
 #[test]
@@ -1026,10 +1056,11 @@ fn test_candidate_ranking_integration_multi_signal_hierarchy() {
         "Total 7 candidates (Song 0 and unowned Song 8 excluded)"
     );
 
-    let order: Vec<_> = entries
+    let mut order: Vec<_> = entries
         .iter()
         .map(|e| (e.song_id, e.reason.as_ref().map(|r| r.kind)))
         .collect();
+    order[2..4].sort_by_key(|(song_id, _)| *song_id); // 새 곡끼리의 순서는 날마다 다르다
     assert_eq!(
         order,
         [

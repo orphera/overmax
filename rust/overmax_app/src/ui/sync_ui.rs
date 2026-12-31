@@ -212,7 +212,10 @@ fn filter_card<F: Fn(SyncFilterSettings)>(
                         .fill(Theme::SECONDARY)
                         .corner_radius(CornerRadius::same(Theme::R_SM));
                         if ui.add(reset_btn).clicked() {
-                            filter = SyncFilterSettings::default();
+                            filter = SyncFilterSettings {
+                                open: filter.open,
+                                ..Default::default()
+                            };
                             filter_changed = true;
                         }
                     });
@@ -224,8 +227,15 @@ fn filter_card<F: Fn(SyncFilterSettings)>(
             }
         });
 
+    // 저장은 파일을 쓰는 일이라 슬라이더를 끄는 동안에는 미루고 놓을 때 한 번만 한다.
+    let unsaved_id = filter_id.with("unsaved");
+    let unsaved = filter_changed || ui.data(|d| d.get_temp(unsaved_id).unwrap_or(false));
+    let save = unsaved && !ui.input(|i| i.pointer.any_down());
     if filter_changed {
         ui.data_mut(|d| d.insert_temp(filter_id, filter.clone()));
+    }
+    ui.data_mut(|d| d.insert_temp(unsaved_id, unsaved && !save));
+    if save {
         on_filter_change(filter.clone());
     }
     filter

@@ -44,8 +44,6 @@ pub fn prepare_pattern_upload(
         overmax_mc: is_max_combo,
         varchive_rate: varchive.map(|(rate, _)| f64::from(rate)),
         varchive_mc: varchive.map(|(_, is_max_combo)| is_max_combo),
-        upload_status: String::new(),
-        upload_message: String::new(),
     })
 }
 

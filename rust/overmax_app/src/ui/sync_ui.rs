@@ -16,6 +16,7 @@ where
     pub steam_id: &'a mut String,
     pub status: &'a str,
     pub candidates: &'a [SyncCandidate],
+    pub upload_results: &'a std::collections::HashMap<RecordKey, String>,
     pub steam_users: &'a std::collections::HashMap<String, crate::system::steam_session::SteamUser>,
     pub initial_filter: &'a SyncFilterSettings,
     pub on_scan: F1,
@@ -89,7 +90,8 @@ pub fn render_sync<F1, F2, F3, F4>(
             .show(ui, |ui| {
                 ui.style_mut().spacing.item_spacing.y = 12.0;
                 for c in sort_candidates(filtered_candidates, sort_mode) {
-                    candidate_row(ui, c, props.on_upload, props.on_delete);
+                    let result = props.upload_results.get(&c.key());
+                    candidate_row(ui, c, result, props.on_upload, props.on_delete);
                 }
             });
     };
@@ -673,6 +675,7 @@ fn dual_thumb_range_slider(
 fn candidate_row<F: Fn(RecordKey), D: Fn(RecordKey)>(
     ui: &mut egui::Ui,
     c: &SyncCandidate,
+    upload_result: Option<&String>,
     on_upload: F,
     on_delete: D,
 ) {
@@ -751,10 +754,10 @@ fn candidate_row<F: Fn(RecordKey), D: Fn(RecordKey)>(
                     }
                 });
             });
-            if !c.upload_status.is_empty() {
+            if let Some(result) = upload_result {
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new(format!("{} {}", c.upload_status, c.upload_message))
+                    RichText::new(result)
                         .size(Theme::FONT_SMALL)
                         .color(Theme::TEXT_ACCENT),
                 );

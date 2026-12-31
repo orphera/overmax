@@ -71,9 +71,8 @@ impl NativeApp {
             match res {
                 Ok(list) => {
                     let n = list.len();
-                    if let Ok(mut g) = self.sync_state.candidates.lock() {
-                        *g = list;
-                    }
+                    *overmax_core::lock_or_recover(&self.sync_state.candidates) = list;
+                    overmax_core::lock_or_recover(&self.sync_state.upload_results).clear();
                     if let Ok(mut s) = self.sync_state.status.lock() {
                         *s = crate::t!("candidate-count", n = n as i64);
                     }
@@ -137,13 +136,12 @@ impl NativeApp {
                 None => msg.clone(),
             };
             history_record.message = result_msg.clone();
-            let mut matched_candidate = false;
-            if let Ok(mut list) = self.sync_state.candidates.lock() {
-                if let Some(c) = list.iter_mut().find(|item| item.matches_key(&key)) {
-                    c.upload_status = status.clone();
-                    c.upload_message = result_msg.clone();
-                    matched_candidate = true;
-                }
+            let matched_candidate = overmax_core::lock_or_recover(&self.sync_state.candidates)
+                .iter()
+                .any(|candidate| candidate.matches_key(&key));
+            if matched_candidate {
+                overmax_core::lock_or_recover(&self.sync_state.upload_results)
+                    .insert(key, format!("{status} {result_msg}"));
             }
             self.record_db.insert_upload_history(&history_record);
             self.upload_history.push(history_record);

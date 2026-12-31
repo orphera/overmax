@@ -16,8 +16,6 @@ pub struct SyncCandidate {
     pub overmax_mc: bool,
     pub varchive_rate: Option<f64>,
     pub varchive_mc: Option<bool>,
-    pub upload_status: String,
-    pub upload_message: String,
 }
 
 pub const LEVEL_LABELS: [&str; 30] = [
@@ -141,8 +139,6 @@ pub fn build_candidates(
             overmax_mc: row.local_mc,
             varchive_rate: row.varchive_rate,
             varchive_mc: row.varchive_mc,
-            upload_status: String::new(),
-            upload_message: String::new(),
         });
     }
 
@@ -238,8 +234,6 @@ mod tests {
             overmax_mc: true,
             varchive_rate: Some(98.0),
             varchive_mc: Some(false), // Local MC true, V-Archive MC false
-            upload_status: String::new(),
-            upload_message: String::new(),
         };
 
         let cand2 = SyncCandidate {
@@ -253,8 +247,6 @@ mod tests {
             overmax_mc: false,
             varchive_rate: None, // Unregistered
             varchive_mc: None,
-            upload_status: String::new(),
-            upload_message: String::new(),
         };
 
         let mut filter = SyncFilterSettings::default();

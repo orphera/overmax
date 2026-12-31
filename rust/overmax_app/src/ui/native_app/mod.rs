@@ -111,6 +111,8 @@ pub struct SharedSyncState {
     pub steam_id: Arc<Mutex<String>>,
     pub status: Arc<Mutex<String>>,
     pub candidates: Arc<Mutex<Vec<SyncCandidate>>>,
+    /// 후보 목록에서 올린 결과. 다시 찾으면 비운다.
+    pub upload_results: Arc<Mutex<std::collections::HashMap<overmax_data::RecordKey, String>>>,
     pub steam_users: Arc<Mutex<std::collections::HashMap<String, steam_session::SteamUser>>>,
 }
 
@@ -404,6 +406,7 @@ impl NativeApp {
             steam_id: Arc::new(Mutex::new(steam0)),
             status: Arc::new(Mutex::new(String::new())),
             candidates: Arc::new(Mutex::new(Vec::new())),
+            upload_results: Default::default(),
             steam_users: Arc::new(Mutex::new(
                 steam_session::all_login_users()
                     .into_iter()

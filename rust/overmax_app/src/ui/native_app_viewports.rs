@@ -360,6 +360,7 @@ impl NativeApp {
                     s.debug.debug_on_hover = false;
                 });
                 let list = overmax_core::lock_or_recover(&sync_state.candidates).clone();
+                let results = overmax_core::lock_or_recover(&sync_state.upload_results).clone();
                 let users = overmax_core::lock_or_recover(&sync_state.steam_users);
                 let mut steam_g = overmax_core::lock_or_recover(&sync_state.steam_id);
                 let status_s = overmax_core::lock_or_recover(&sync_state.status).clone();
@@ -370,6 +371,7 @@ impl NativeApp {
                         steam_id: &mut steam_g,
                         status: &status_s,
                         candidates: &list,
+                        upload_results: &results,
                         steam_users: &users,
                         initial_filter: &filter,
                         on_scan: || {

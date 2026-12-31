@@ -1,3 +1,5 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use overmax_core::{Difficulty, Mode};
 
 use super::scoring::{
@@ -5,7 +7,7 @@ use super::scoring::{
     derive_skill_profile, retry_priority, session_flow_score, top50_boundary_score, unplayed_score,
     SessionPlayInfo, SessionTrend, SessionTrendState, SkillProfile, REASON_THRESHOLD,
 };
-use super::types::{RawCandidate, RecommendReason, RecommendReasonKind};
+use super::types::{RawCandidate, RecommendContext, RecommendReason, RecommendReasonKind};
 use crate::service::record_manager::RecordManager;
 use crate::store::record_db::VArchiveTop50Summary;
 
@@ -74,12 +76,15 @@ impl Player {
         )
     }
 
-    /// 점수가 높은 순서로 놓고 사유를 붙인다. 점수가 같으면 곡 목록의 순서 그대로다.
-    pub fn sort(&self, candidates: &mut [RawCandidate<'_>]) {
+    /// 점수가 높은 순서로 놓고 사유를 붙인다. 점수가 같으면 곡 목록의 순서이고, 새 곡끼리는 섞는다.
+    /// 사유가 있는 곡이 밀려나면 새 곡을 줄인다.
+    pub fn sort(&self, ctx: &RecommendContext, candidates: &mut Vec<RawCandidate<'_>>) {
+        shuffle_new_songs(ctx, self.now_unix / 86_400, candidates);
         for c in candidates.iter_mut() {
             (c.score, c.reason) = self.score(c);
         }
         candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
+        make_room(ctx.max_results, candidates);
     }
 
     fn score(&self, c: &RawCandidate<'_>) -> (f64, Option<RecommendReason>) {
@@ -110,6 +115,51 @@ impl Player {
         let reason = derive_recommend_reason(retry, top50, flow, rank, trend, c.skill_floor, skill);
         (retry + top50 + flow, reason)
     }
+}
+
+/// 사유가 있는 곡에 자리를 내줄 때도 새 곡은 이만큼 남긴다.
+const MIN_NEW_SONGS: usize = 3;
+
+/// 새 곡의 점수는 다른 추천보다 높을 때가 많아 목록을 다 채운다. 보여 줄 `max_results`개 안에
+/// 사유가 있는 곡이 들어가도록 넘치는 새 곡을 뒤로 보낸다. 사유가 없는 곡에는 내주지 않는다.
+fn make_room(max_results: usize, candidates: &mut Vec<RawCandidate<'_>>) {
+    let with_reason = candidates
+        .iter()
+        .filter(|c| c.is_played() && c.reason.is_some())
+        .count();
+    let keep = max_results.saturating_sub(with_reason).max(MIN_NEW_SONGS);
+    let mut new_songs = 0;
+    let (mut front, back): (Vec<_>, Vec<_>) = candidates.drain(..).partition(|c| {
+        new_songs += usize::from(!c.is_played());
+        c.is_played() || new_songs <= keep
+    });
+    front.extend(back);
+    *candidates = front;
+}
+
+/// 새 곡끼리 자리를 바꾼다. 새 곡은 점수가 모두 같아서 그대로 두면 늘 곡 목록의 앞쪽만 나온다.
+/// 순서는 고른 패턴과 날짜(UTC)로 정하므로, 같은 화면에서는 다시 계산해도 같다.
+pub(crate) fn shuffle_new_songs(
+    ctx: &RecommendContext,
+    day: i64,
+    candidates: &mut Vec<RawCandidate<'_>>,
+) {
+    let slots: Vec<bool> = candidates.iter().map(|c| c.is_played()).collect();
+    let (played, mut new): (Vec<_>, Vec<_>) = candidates.drain(..).partition(|c| c.is_played());
+    new.sort_by_cached_key(|c| {
+        let mut hasher = DefaultHasher::new();
+        (day, ctx.song_id, ctx.difficulty.as_str()).hash(&mut hasher);
+        (c.song_id, c.diff.as_str()).hash(&mut hasher);
+        hasher.finish()
+    });
+    let (mut played, mut new) = (played.into_iter(), new.into_iter());
+    candidates.extend(slots.into_iter().filter_map(|is_played| {
+        if is_played {
+            played.next()
+        } else {
+            new.next()
+        }
+    }));
 }
 
 pub(crate) fn now_unix() -> i64 {

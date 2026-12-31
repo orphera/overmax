@@ -137,7 +137,7 @@ impl Recommender {
         if result.entries.is_empty() {
             local.retain_recommendable(ctx, &mut candidates);
             match &player {
-                Some(player) => player.sort(&mut candidates),
+                Some(player) => player.sort(ctx, &mut candidates),
                 None => sort_classic(&mut candidates),
             }
             candidates.truncate(ctx.max_results);

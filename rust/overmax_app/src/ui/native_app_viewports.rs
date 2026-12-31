@@ -1,8 +1,9 @@
 //! Deferred viewports + `eframe::App` (split from `native_app.rs` for file-size limits).
 
 use eframe::egui::{self, RichText, ViewportBuilder, ViewportCommand, ViewportId};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
+#[cfg(target_os = "windows")]
+use std::sync::{atomic::AtomicBool, Arc};
 
 use crate::ui::debug_ui;
 use crate::ui::dialog_theme::DialogTheme;
@@ -116,19 +117,9 @@ impl NativeApp {
         let overlay_on = self.overlay_on(ovs.always_visible);
 
         #[cfg(target_os = "windows")]
-        let game_hwnd = self.window_snapshot.map(|window| window.window as isize);
-        #[cfg(not(target_os = "windows"))]
-        let game_hwnd = None;
-
-        #[cfg(target_os = "windows")]
         let is_active = self.determine_active_state();
         #[cfg(not(target_os = "windows"))]
         let is_active = true;
-
-        #[cfg(target_os = "windows")]
-        let cached_hwnd = self.platform.win_cache.cached_hwnd;
-        #[cfg(not(target_os = "windows"))]
-        let cached_hwnd = None;
 
         let song_info = self.current_song_label();
         let play_state_info = if let Some(ctx) = &self.session.context {
@@ -183,12 +174,8 @@ impl NativeApp {
             game_found: self.window_snapshot.is_some(),
             is_active,
             overlay_on,
-            always_visible: ovs.always_visible,
             opacity: ovs.opacity,
             capture_engine: cap_settings.engine,
-            content_protected: cap_settings.content_protected,
-            cached_hwnd,
-            game_hwnd,
             song_info,
             play_state_info,
             jacket_match_info,
@@ -220,10 +207,7 @@ impl NativeApp {
                 .lock()
                 .map(|g| g.clone())
                 .unwrap_or_default(),
-            sync_open: self.ui_state.sync_open.clone(),
             debug_open: self.ui_state.debug_open.clone(),
-            scan_pending: self.ui_state.scan_pending.clone(),
-            sync_steam_id: self.sync_state.steam_id.clone(),
             fetch_tx: self.sync_channels.fetch_req_tx.clone(),
             steam_users: self.sync_state.steam_users.clone(),
             log_lines: self.debug_state.log_lines.clone(),
@@ -329,7 +313,8 @@ impl NativeApp {
         let history = self.upload_history.clone();
         let scale = self.settings.get_merged().overlay.scale as f32;
         let title = crate::t!("upload-history-title").to_string();
-        // 창이 생성된 뒤 첫 프레임에 한 번만 Win32 프레임리스/투명 스타일을 입힌다.
+        // 창이 생긴 뒤에 Win32 프레임리스/투명 스타일을 입힌다. 여러 번 입혀도 결과는 같다.
+        #[cfg(target_os = "windows")]
         let style_applied = Arc::new(AtomicBool::new(false));
         // 헤더 드래그는 시작 프레임에 한 번만 OS 네이티브 이동 루프(StartDrag)에 넘긴다.
         #[cfg(target_os = "windows")]

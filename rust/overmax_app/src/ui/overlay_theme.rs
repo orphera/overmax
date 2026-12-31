@@ -28,17 +28,6 @@ impl Theme {
     pub const WARN: Color32 = Color32::from_rgb(255, 75, 75);
     pub const RED: Color32 = Color32::from_rgb(255, 75, 75);
 
-    // Log Category Colors
-    pub const LOG_CAPTURE: Color32 = Color32::from_rgb(126, 200, 227);
-    pub const LOG_OVERLAY: Color32 = Color32::from_rgb(181, 234, 215);
-    pub const LOG_VARCHIVE: Color32 = Color32::from_rgb(255, 214, 165);
-    pub const LOG_WINDOW: Color32 = Color32::from_rgb(201, 177, 255);
-    pub const LOG_MAIN: Color32 = Color32::from_rgb(255, 255, 181);
-    pub const LOG_DEFAULT: Color32 = Color32::from_rgb(204, 204, 204);
-
-    // Button States
-    pub const BTN_PAUSED: Color32 = Color32::from_rgb(90, 58, 26);
-
     pub const CARD: Color32 = Color32::from_rgb(22, 30, 48); // SECTION_BG
     pub const STROKE: Color32 = Color32::from_rgb(28, 36, 54); // TAB_INACTIVE_BG
 
@@ -50,13 +39,9 @@ impl Theme {
     // Action Colors
     pub const PRIMARY: Color32 = Color32::from_rgb(255, 209, 102); // TEXT_ACCENT
     pub const SECONDARY: Color32 = Color32::from_rgb(63, 80, 117); // TAB_ACTIVE_BG
-    #[allow(dead_code)]
-    pub const DANGER: Color32 = Color32::from_rgb(255, 75, 75); // WARN
 
     // Layout & Sizing
-    pub const LABEL_WIDTH: f32 = 100.0;
     pub const CONTROL_HEIGHT: f32 = 32.0;
-    pub const ROW_SPACING: f32 = 12.0;
 
     // Font Sizes (unscaled)
     pub const FONT_HEADING: f32 = 24.0;
@@ -105,48 +90,5 @@ pub fn apply_secondary_window_style(ctx: &egui::Context) {
         s.spacing.button_padding = egui::vec2(12.0, 8.0);
         s.spacing.scroll.bar_width = 6.0;
         s.spacing.scroll.bar_inner_margin = 2.0;
-    });
-}
-
-/// Renders a professional "Pill" tab bar.
-pub fn render_pill_tabs(ui: &mut egui::Ui, _id_source: &str, labels: &[&str], active: &mut usize) {
-    ui.horizontal(|ui| {
-        ui.style_mut().spacing.item_spacing.x = 4.0;
-
-        egui::Frame::new()
-            .fill(Theme::TAB_INACTIVE_BG)
-            .corner_radius(egui::CornerRadius::same(Theme::R_SM))
-            .inner_margin(egui::Margin::same(4))
-            .show(ui, |ui| {
-                for (idx, label) in labels.iter().enumerate() {
-                    let is_active = *active == idx;
-                    let text_color = if is_active {
-                        Theme::TEXT_ACCENT
-                    } else {
-                        Theme::TEXT_SECONDARY
-                    };
-                    let bg_fill = if is_active {
-                        Theme::TAB_ACTIVE_BG
-                    } else {
-                        egui::Color32::TRANSPARENT
-                    };
-
-                    let response = ui.add(
-                        egui::Button::new(
-                            egui::RichText::new(*label)
-                                .size(Theme::FONT_BODY)
-                                .color(text_color)
-                                .strong(),
-                        )
-                        .fill(bg_fill)
-                        .corner_radius(egui::CornerRadius::same(Theme::R_SM))
-                        .stroke(egui::Stroke::NONE),
-                    );
-
-                    if response.clicked() {
-                        *active = idx;
-                    }
-                }
-            });
     });
 }

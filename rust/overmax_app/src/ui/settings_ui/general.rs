@@ -54,7 +54,6 @@ fn overlay_section(ui: &mut egui::Ui, draft: &mut Value) {
                     .clicked()
                 {
                     overlay.insert("scale".into(), serde_json::json!(val));
-                    ui.ctx().request_repaint_of(ui.ctx().parent_viewport_id());
                 }
             }
         });
@@ -76,7 +75,6 @@ fn overlay_section(ui: &mut egui::Ui, draft: &mut Value) {
             130.0,
         ) {
             overlay.insert("base_opacity".into(), serde_json::json!(opacity));
-            ui.ctx().request_repaint_of(ui.ctx().parent_viewport_id());
         }
     });
 
@@ -94,7 +92,6 @@ fn overlay_section(ui: &mut egui::Ui, draft: &mut Value) {
             let response = ui.checkbox(&mut lite_mode, crate::t!("settings-enable"));
             if response.changed() {
                 overlay.insert("lite_mode".into(), serde_json::json!(lite_mode));
-                ui.ctx().request_repaint_of(ui.ctx().parent_viewport_id());
             }
         },
     );
@@ -113,7 +110,6 @@ fn overlay_section(ui: &mut egui::Ui, draft: &mut Value) {
             let response = ui.checkbox(&mut always_visible, crate::t!("settings-always-show"));
             if response.changed() {
                 overlay.insert("always_visible".into(), serde_json::json!(always_visible));
-                ui.ctx().request_repaint_of(ui.ctx().parent_viewport_id());
             }
         },
     );
@@ -195,7 +191,6 @@ fn overlay_section(ui: &mut egui::Ui, draft: &mut Value) {
         if changed {
             position.insert("snap".into(), serde_json::json!(snap));
             overlay.insert("position".into(), serde_json::json!(position));
-            ui.ctx().request_repaint_of(ui.ctx().parent_viewport_id());
         }
     });
 }

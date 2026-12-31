@@ -17,7 +17,6 @@ impl DialogTheme {
     pub const BG_CONTROL: Color32 = Color32::from_rgb(28, 36, 56);
     pub const BG_CONTROL_ACTIVE: Color32 = Color32::from_rgb(60, 80, 120);
     pub const BG_CONTROL_HOVER: Color32 = Color32::from_rgb(45, 60, 92);
-    pub const BG_ACCENT_BTN: Color32 = Color32::from_rgb(255, 209, 102);
 
     // Text Colors
     pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(240, 244, 255);
@@ -29,7 +28,6 @@ impl DialogTheme {
     // Action & Status Colors
     pub const PRIMARY: Color32 = Color32::from_rgb(255, 209, 102);
     pub const SECONDARY: Color32 = Color32::from_rgb(60, 80, 120);
-    pub const DANGER: Color32 = Color32::from_rgb(255, 75, 75);
 
     // Unified Corner Radius
     pub const R_SM: u8 = 6;
@@ -50,7 +48,6 @@ impl DialogTheme {
     pub const FONT_SECTION: f32 = 14.5;
     pub const FONT_BODY: f32 = 13.0;
     pub const FONT_HINT: f32 = 11.5;
-    pub const FONT_TINY: f32 = 10.5;
 }
 
 /// Applies unified secondary window styling.
@@ -328,12 +325,7 @@ pub fn text_input_full(ui: &mut egui::Ui, text: &mut String, hint_text: &str) ->
 }
 
 /// Standardized Pill Tabs for Secondary Dialogs.
-pub fn render_dialog_tabs(
-    ui: &mut egui::Ui,
-    _id_source: &str,
-    labels: &[&str],
-    active: &mut usize,
-) {
+pub fn render_dialog_tabs(ui: &mut egui::Ui, labels: &[&str], active: &mut usize) {
     ui.horizontal(|ui| {
         ui.style_mut().spacing.item_spacing.x = DialogTheme::GAP_XS;
 

@@ -74,14 +74,6 @@ fn test_resolve_locale_explicit_and_auto() {
     assert_eq!(auto_loc, empty_loc);
     assert!(matches!(auto_loc, Locale::Ko | Locale::En | Locale::Ja));
 
-    // Translation verification for new keys
-    set_locale(Locale::Ko);
-    assert_eq!(t!("settings-lang-auto"), "자동");
-    set_locale(Locale::En);
-    assert_eq!(t!("settings-lang-auto"), "Auto");
-    set_locale(Locale::Ja);
-    assert_eq!(t!("settings-lang-auto"), "自動");
-
     // Settings JSON integration
     let s_ko = serde_json::json!({ "language": "ko" });
     set_locale_from_settings(&s_ko);

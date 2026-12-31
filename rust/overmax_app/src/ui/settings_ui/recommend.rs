@@ -60,7 +60,6 @@ fn recommend_section(ui: &mut egui::Ui, draft: &mut Value) {
                             draft["recommend"] = serde_json::json!({});
                         }
                         draft["recommend"]["smart_recommend"] = serde_json::json!(is_smart);
-                        ui.ctx().request_repaint_of(ui.ctx().parent_viewport_id());
                     }
                 }
             });
@@ -114,7 +113,6 @@ fn recommend_section(ui: &mut egui::Ui, draft: &mut Value) {
                                 draft["recommend"] = serde_json::json!({});
                             }
                             draft["recommend"]["target_rate"] = serde_json::json!(val);
-                            ui.ctx().request_repaint_of(ui.ctx().parent_viewport_id());
                         }
                     }
                 });

@@ -509,11 +509,6 @@ impl NativeApp {
         }
     }
 
-    #[inline]
-    pub fn paths(&self) -> &AppPaths {
-        &self.paths
-    }
-
     fn current_steam_id(&self) -> String {
         self.sync_state
             .steam_id

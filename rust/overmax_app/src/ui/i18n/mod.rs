@@ -42,11 +42,7 @@ pub fn resolve_locale(lang: Option<&str>) -> Locale {
         Some("ko") => Locale::Ko,
         Some("en") => Locale::En,
         Some("ja") => Locale::Ja,
-        Some("auto") | None | Some("") => match crate::ui::platform::detect_os_language() {
-            "ja" => Locale::Ja,
-            "en" => Locale::En,
-            _ => Locale::Ko,
-        },
+
         _ => match crate::ui::platform::detect_os_language() {
             "ja" => Locale::Ja,
             "en" => Locale::En,
@@ -71,13 +67,6 @@ macro_rules! t_select {
             $crate::ui::i18n::Locale::Ko => $ko,
             $crate::ui::i18n::Locale::En => $en,
             $crate::ui::i18n::Locale::Ja => $ja,
-        }
-    };
-    // Transitional arm: Japanese translation not yet authored; falls back to English.
-    (Ko => $ko:expr, En => $en:expr) => {
-        match $crate::ui::i18n::current_locale() {
-            $crate::ui::i18n::Locale::Ko => $ko,
-            $crate::ui::i18n::Locale::En | $crate::ui::i18n::Locale::Ja => $en,
         }
     };
 }
@@ -480,60 +469,11 @@ macro_rules! t {
             Ja => "オーバーレイスナップ位置"
         )
     };
-    ("settings-top-left") => {
-        $crate::t_select!(
-            Ko => "좌상단",
-            En => "Top-Left",
-            Ja => "左上"
-        )
-    };
-    ("settings-top-right") => {
-        $crate::t_select!(
-            Ko => "우상단",
-            En => "Top-Right",
-            Ja => "右上"
-        )
-    };
-    ("settings-bottom-left") => {
-        $crate::t_select!(
-            Ko => "좌하단",
-            En => "Bottom-Left",
-            Ja => "左下"
-        )
-    };
-    ("settings-bottom-right") => {
-        $crate::t_select!(
-            Ko => "우하단",
-            En => "Bottom-Right",
-            Ja => "右下"
-        )
-    };
-    ("settings-manual") => {
-        $crate::t_select!(
-            Ko => "수동",
-            En => "Manual",
-            Ja => "手動"
-        )
-    };
-    ("settings-varchive-account") => {
-        $crate::t_select!(
-            Ko => "V-Archive 계정",
-            En => "V-Archive Account",
-            Ja => "V-Archiveアカウント"
-        )
-    };
     ("settings-link-status") => {
         $crate::t_select!(
             Ko => "연동 상태",
             En => "Link Status",
             Ja => "連携状態"
-        )
-    };
-    ("settings-data-sync") => {
-        $crate::t_select!(
-            Ko => "데이터 동기화",
-            En => "Data Sync",
-            Ja => "データ同期"
         )
     };
     ("settings-browse") => {
@@ -737,13 +677,6 @@ macro_rules! t {
             Ko => "새로고침",
             En => "Refresh",
             Ja => "更新"
-        )
-    };
-    ("settings-account-path-required") => {
-        $crate::t_select!(
-            Ko => "업로드를 사용하려면 account.txt 파일 경로를 설정해야 합니다.",
-            En => "You must configure the account.txt file path to use upload.",
-            Ja => "アップロードには account.txt ファイルパスの設定が必要です。"
         )
     };
     ("settings-tab-general") => {
@@ -961,20 +894,6 @@ macro_rules! t {
             Ja => "言語"
         )
     };
-    ("settings-lang-auto") => {
-        $crate::t_select!(
-            Ko => "자동",
-            En => "Auto",
-            Ja => "自動"
-        )
-    };
-    ("settings-language-hint") => {
-        $crate::t_select!(
-            Ko => "자동 선택 시 OS 언어에 맞춥니다",
-            En => "Follows OS language when set to Auto",
-            Ja => "自動設定時はOSの言語に合わせます"
-        )
-    };
     ("settings-recommend-provider") => {
         $crate::t_select!(
             Ko => "추천 Provider",
@@ -1106,13 +1025,6 @@ macro_rules! t {
             Ko => "해제 시 화면 캡쳐에 잡히는 대신, 특정 영역에 오버레이가 위치하면 곡 인식이 제대로 동작하지 않게 됩니다.",
             En => "Disabling this exposes the overlay to screen capture, but recognition may fail if the overlay covers key areas.",
             Ja => "無効にするとオーバーレイが画面キャプチャに露出しますが、主要領域を覆うと認識が失敗する場合があります。"
-        )
-    };
-    ("settings-find-sync-candidates-btn") => {
-        $crate::t_select!(
-            Ko => "🔍 동기화 후보 찾기",
-            En => "🔍 Find Sync Candidates",
-            Ja => "🔍 同期候補を検索"
         )
     };
     ("settings-capture-method-win") => {
@@ -1336,20 +1248,6 @@ macro_rules! t {
             Ja => "キーパターン集中型譜面"
         )
     };
-    ("overlay-gold-rec") => {
-        $crate::t_select!(
-            Ko => "황배",
-            En => "Recommendation",
-            Ja => "推奨"
-        )
-    };
-    ("overlay-assist-key") => {
-        $crate::t_select!(
-            Ko => "보조",
-            En => "Assist Key",
-            Ja => "アシストキー"
-        )
-    };
     ("overlay-no-record") => {
         $crate::t_select!(
             Ko => "기록 없음",
@@ -1370,13 +1268,6 @@ macro_rules! t {
             Ko => "추천 결과 없음",
             En => "No recommendations",
             Ja => "おすすめなし"
-        )
-    };
-    ("rec-patterns-suffix") => {
-        $crate::t_select!(
-            Ko => "개 패턴",
-            En => " patterns",
-            Ja => " 譜面"
         )
     };
     ("rec-select-song") => {
@@ -1421,13 +1312,6 @@ macro_rules! t {
             Ko => format!("Overmax를 시작할 수 없습니다.\n\n사유: {}", $err),
             En => format!("Overmax cannot start.\n\nReason: {}", $err),
             Ja => format!("Overmaxを起動できません。\n\n理由: {}", $err)
-        )
-    };
-    ("sys-reason") => {
-        $crate::t_select!(
-            Ko => "사유",
-            En => "Reason",
-            Ja => "理由"
         )
     };
 }

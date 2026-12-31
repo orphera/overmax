@@ -23,10 +23,7 @@ pub struct SettingsUiContext {
     pub root: Arc<std::path::PathBuf>,
     pub paths: Arc<overmax_data::AppPaths>,
     pub current_steam_id: String,
-    pub sync_open: Arc<AtomicBool>,
     pub debug_open: Arc<AtomicBool>,
-    pub scan_pending: Arc<AtomicBool>,
-    pub sync_steam_id: Arc<Mutex<String>>,
     pub fetch_tx: Sender<(String, String, i32)>,
     pub steam_users:
         Arc<Mutex<std::collections::HashMap<String, crate::system::steam_session::SteamUser>>>,
@@ -60,7 +57,6 @@ pub fn render_settings_form(ui: &mut egui::Ui, draft: &mut Value, ctx: &Settings
     let mut active = ui.data(|d| d.get_temp::<usize>(id).unwrap_or(0));
     render_dialog_tabs(
         ui,
-        "settings_tabs",
         &[
             crate::t!("settings-tab-general"),
             crate::t!("settings-tab-recommend"),

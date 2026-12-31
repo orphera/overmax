@@ -177,7 +177,6 @@ fn choice_row<T: Copy>(
                     .clicked()
                 {
                     on_select(*value);
-                    ui.ctx().request_repaint_of(ui.ctx().parent_viewport_id());
                 }
             }
         });

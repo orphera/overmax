@@ -187,7 +187,6 @@ pub fn native_options(settings: &overmax_data::Settings) -> eframe::NativeOption
 pub struct WindowsWindowCache {
     pub cached_hwnd: Option<isize>,
     pub logged_opacity_fail: bool,
-    pub prev_snap_geometry: Option<(i32, i32, i32, i32)>,
 }
 
 pub struct PlatformState {
@@ -510,6 +509,47 @@ impl PlatformState {
         }
 
         true
+    }
+
+    /// 창을 그린 패널의 크기로 맞추고, `origin`이 있으면 그 자리로 옮긴다. 바꿨으면 새 자리를 돌려준다.
+    /// 실제 창이 이미 그 자리면 건드리지 않는다. 매 프레임 SetWindowPos로 크기를 정하면 NVIDIA OpenGL
+    /// 드라이버가 그때마다 스핀 대기해 선곡 화면에서 UI 스레드가 코어 1개 가까이 쓴다 (#44).
+    fn place_overlay(
+        &self,
+        origin: Option<(i32, i32)>,
+        (width, height): (i32, i32),
+    ) -> Option<(i32, i32, i32, i32)> {
+        use windows_sys::Win32::Foundation::{HWND, RECT};
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+        let hwnd = self.win_cache.cached_hwnd? as HWND;
+        let mut now = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut now) } == 0 {
+            return None;
+        }
+        let (x, y) = origin.unwrap_or((now.left, now.top));
+        let current = (
+            now.left,
+            now.top,
+            now.right - now.left,
+            now.bottom - now.top,
+        );
+        let target = (x, y, width, height);
+        if current == target {
+            return None;
+        }
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                x,
+                y,
+                width,
+                height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        Some(target)
     }
 
     pub fn handle_screen_drag(

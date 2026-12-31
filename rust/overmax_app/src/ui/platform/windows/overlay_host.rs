@@ -1,53 +1,55 @@
 //! Windows overlay host: egui viewport geometry, topmost/active-state handling
 //! and the in-process overlay panel for `NativeApp`.
 
-use eframe::egui::{self, Vec2, ViewportCommand};
+use eframe::egui;
 
 use crate::ui::debug_ui;
 use crate::ui::native_app::NativeApp;
-use crate::ui::native_app_viewports::read_overlay_settings;
+use crate::ui::native_app_viewports::{read_overlay_settings, OverlaySettingsSnapshot};
 use crate::ui::overlay_ui;
+use overmax_frame::WindowRect;
 use windows_sys::Win32::Foundation::HWND;
+
+/// 모서리에 고정할 때 게임 가장자리와의 거리
+const SNAP_MARGIN: f32 = 16.0;
+
+/// 모서리에 고정한 창의 왼쪽 위 점. 수동 배치면 `None`이다.
+fn snap_origin(
+    snap: &str,
+    game: WindowRect,
+    (width, height): (i32, i32),
+    margin: i32,
+) -> Option<(i32, i32)> {
+    let left = game.left + margin;
+    let top = game.top + margin;
+    let right = game.left + game.width - width - margin;
+    let bottom = game.top + game.height - height - margin;
+    match snap {
+        "manual" => None,
+        "top_left" => Some((left, top)),
+        "top_right" => Some((right, top)),
+        "bottom_left" => Some((left, bottom)),
+        _ => Some((right, bottom)),
+    }
+}
 
 impl NativeApp {
     pub(crate) fn render_windows_overlay(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx();
         let ovs = read_overlay_settings(&self.settings.merged);
-        let scale = ovs.scale;
-        let opacity = ovs.opacity;
-        let snap_position = ovs.snap_position;
-
-        let height = if ovs.is_lite {
-            overlay_ui::LITE_BASE_HEIGHT
-        } else {
-            overlay_ui::BASE_HEIGHT
-        };
-
-        let game_rect_val = self.window_snapshot.map(|window| window.rect);
         let overlay_on = self.overlay_on(ovs.always_visible);
+        let mut force_topmost = false;
+        if self.state_tracker.prev_overlay_on.update(overlay_on) {
+            debug_ui::push_log(
+                &self.debug_state.log_lines,
+                self.max_log_lines(),
+                format!("[Overlay] ON={overlay_on} (Conf: {:.2})", self.confidence),
+            );
+            force_topmost = overlay_on;
+        }
 
-        let overlay_on_changed = self.state_tracker.prev_overlay_on.update(overlay_on);
-
-        let mut force_topmost = self.update_overlay_geometry(
-            ctx,
-            scale,
-            height,
-            &snap_position,
-            game_rect_val,
-            overlay_on,
-            overlay_on_changed,
-        );
-
-        self.render_overlay_panel(
-            ui,
-            scale,
-            opacity,
-            height,
-            &snap_position,
-            overlay_on,
-            &mut force_topmost,
-        );
-
+        if overlay_on {
+            self.render_overlay_panel(ui, &ovs, &mut force_topmost);
+        }
         // Windows 전용: 오버레이 창 가시성 및 최상위 권한 적용 (게임 미실행 시 숨김 처리하여 까만 뷰포트 노출 차단)
         let is_active = self.determine_active_state();
         if self.state_tracker.prev_active.update(Some(is_active)) {
@@ -70,143 +72,13 @@ impl NativeApp {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn update_overlay_geometry(
-        &mut self,
-        ctx: &egui::Context,
-        scale: f32,
-        height: f32,
-        snap_position: &str,
-        game_rect_val: Option<overmax_frame::WindowRect>,
-        overlay_on: bool,
-        overlay_on_changed: bool,
-    ) -> bool {
-        let prev_scale_val = *self.state_tracker.prev_scale;
-        let prev_lite = *self.state_tracker.prev_is_lite;
-
-        let scale_changed =
-            (scale - prev_scale_val).abs() > 0.001 && self.state_tracker.prev_scale.update(scale);
-        let is_lite = height == overlay_ui::LITE_BASE_HEIGHT;
-        let is_lite_changed = self.state_tracker.prev_is_lite.update(is_lite);
-
-        if overlay_on_changed || (overlay_on && (scale_changed || is_lite_changed)) {
-            debug_ui::push_log(
-                &self.debug_state.log_lines,
-                1000,
-                format!(
-                    "[Overlay] 레이아웃 업데이트: ON={}, Scale={:.2}->{:.2}, Lite={}->{} (Game: {}, Conf: {:.2})",
-                    overlay_on,
-                    prev_scale_val,
-                    scale,
-                    prev_lite,
-                    is_lite,
-                    game_rect_val.is_some(),
-                    self.confidence
-                ),
-            );
-
-            if overlay_on {
-                ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
-                    (overlay_ui::BASE_WIDTH * scale).ceil(),
-                    (height * scale).ceil(),
-                )));
-            }
-        }
-
-        let mut force_topmost = false;
-        if overlay_on && overlay_on_changed {
-            force_topmost = true;
-        }
-
-        // Windows 전용: 라이트 모드 구석 고정 위치 강제 적용
-        if overlay_on && snap_position != "manual" {
-            if let Some(hwnd_val) = self.platform.win_cache.cached_hwnd {
-                if let Some(g_rect) = game_rect_val {
-                    use windows_sys::Win32::UI::WindowsAndMessaging::*;
-
-                    let hwnd = hwnd_val as HWND;
-
-                    // 1. DPI Scale 구하기
-                    let dpi_scale = ctx.pixels_per_point();
-
-                    // 2. 현재 패널 높이(height)와 scale에 맞는 목표 물리적 크기(Physical Pixels) 구하기
-                    let target_phys_w =
-                        ((overlay_ui::BASE_WIDTH * scale).ceil() * dpi_scale) as i32;
-                    let target_phys_h = ((height * scale).ceil() * dpi_scale) as i32;
-
-                    let margin_px = (16.0 * dpi_scale) as i32;
-
-                    // 3. 물리 픽셀 도메인에서만 구석 위치(px, py) 계산
-                    let (px, py) = match snap_position {
-                        "top_left" => (g_rect.left + margin_px, g_rect.top + margin_px),
-                        "top_right" => (
-                            g_rect.left + g_rect.width - target_phys_w - margin_px,
-                            g_rect.top + margin_px,
-                        ),
-                        "bottom_left" => (
-                            g_rect.left + margin_px,
-                            g_rect.top + g_rect.height - target_phys_h - margin_px,
-                        ),
-                        _ => {
-                            // bottom_right
-                            (
-                                g_rect.left + g_rect.width - target_phys_w - margin_px,
-                                g_rect.top + g_rect.height - target_phys_h - margin_px,
-                            )
-                        }
-                    };
-
-                    // 4. 좌표 및 크기 변경 시 SetWindowPos로 윈도우 크기와 위치를 함께 갱신
-                    let current_geom = (px, py, target_phys_w, target_phys_h);
-                    let geom_changed =
-                        self.platform.win_cache.prev_snap_geometry != Some(current_geom);
-
-                    if geom_changed {
-                        debug_ui::push_log(
-                                &self.debug_state.log_lines,
-                                1000,
-                                format!(
-                                    "[Win32 DPI] 오버레이 스냅 위치 보정: px={}, py={}, w={}, h={}, dpi_scale={:.2}",
-                                    px, py, target_phys_w, target_phys_h, dpi_scale
-                                ),
-                            );
-
-                        unsafe {
-                            SetWindowPos(
-                                hwnd,
-                                HWND_TOPMOST,
-                                px,
-                                py,
-                                target_phys_w,
-                                target_phys_h,
-                                SWP_NOACTIVATE,
-                            );
-                        }
-                        self.platform.win_cache.prev_snap_geometry = Some(current_geom);
-                    }
-                }
-            }
-        }
-
-        force_topmost
-    }
-
-    #[allow(clippy::too_many_arguments)]
     fn render_overlay_panel(
         &mut self,
         ui: &mut egui::Ui,
-        scale: f32,
-        opacity: f32,
-        height: f32,
-        snap_position: &str,
-        overlay_on: bool,
+        ovs: &OverlaySettingsSnapshot,
         force_topmost: &mut bool,
     ) {
         let local_mouse = super::get_local_mouse_pos(ui.ctx(), self.platform.win_cache.cached_hwnd);
-        if !overlay_on {
-            return;
-        }
-
         // 하드웨어 커서가 나타나 가상 커서와 이중으로 보이는 현상을 예방하기 위해 하드웨어 커서를 숨김
         if local_mouse.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::None);
@@ -223,25 +95,36 @@ impl NativeApp {
             }
         }
 
-        let actions = overlay_ui::draw_overlay_panel(
-            ui,
-            &overlay_ui::OverlayProps {
-                state: &self.session,
-                song_label: &self.current_song_label(),
-                pattern_tabs: &self.pattern_tabs,
-                recommendations: &self.recommendations,
-                scale,
-                opacity,
-                varchive_upload_needed: self.overlay_upload_needed,
-                varchive_upload_progress: self.auto_upload.progress(std::time::Instant::now()),
-                varchive_account_configured: self.is_varchive_account_configured(),
-                lite_mode: height == overlay_ui::LITE_BASE_HEIGHT,
-                is_snap_manual: snap_position == "manual",
-                session_initial_record: self.runtime.record_before_result(&self.session),
-                toast: self.toast.as_ref(),
-            },
+        // 창이 아직 다른 크기여도 패널은 언제나 제 폭으로 그린다. 창은 그린 뒤에 맞춘다.
+        let width = overlay_ui::BASE_WIDTH * ovs.scale;
+        let area = egui::Rect::from_min_size(
+            ui.max_rect().min,
+            egui::vec2(width, overlay_ui::BASE_HEIGHT * ovs.scale),
         );
-
+        let actions = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                overlay_ui::draw_overlay_panel(
+                    ui,
+                    &overlay_ui::OverlayProps {
+                        state: &self.session,
+                        song_label: &self.current_song_label(),
+                        pattern_tabs: &self.pattern_tabs,
+                        recommendations: &self.recommendations,
+                        scale: ovs.scale,
+                        opacity: ovs.opacity,
+                        varchive_upload_needed: self.overlay_upload_needed,
+                        varchive_upload_progress: self
+                            .auto_upload
+                            .progress(std::time::Instant::now()),
+                        varchive_account_configured: self.is_varchive_account_configured(),
+                        lite_mode: ovs.is_lite,
+                        is_snap_manual: ovs.snap_position == "manual",
+                        session_initial_record: self.runtime.record_before_result(&self.session),
+                        toast: self.toast.as_ref(),
+                    },
+                )
+            })
+            .inner;
         let is_drag = actions.start_drag || actions.drag_delta.is_some();
         let stop_drag = actions.restore_game_focus || ui.ctx().input(|i| !i.pointer.any_down());
         let dpi = ui.ctx().pixels_per_point();
@@ -252,23 +135,21 @@ impl NativeApp {
             ui.ctx().request_repaint();
         }
 
-        if let Some(rect) = actions.response_rect {
-            let target_w = (overlay_ui::BASE_WIDTH * scale).ceil();
-            let fit_h = rect.height().ceil();
-            // 크기가 실제로 다를 때만 보낸다. 매 프레임 InnerSize를 보내면 SetWindowPos가
-            // 반복되고, NVIDIA OpenGL 드라이버가 창 크기 처리마다 스핀 대기해 선곡 화면에서
-            // UI 스레드 CPU가 코어 1개 가까이 오른다 (#44).
-            let current = ui
-                .ctx()
-                .input(|i| i.viewport().inner_rect.map(|r| r.size()));
-            let needs_resize = current
-                .is_none_or(|size| (size.x - target_w).abs() > 0.5 || (size.y - fit_h).abs() > 0.5);
-            if target_w > 1.0 && fit_h > 1.0 && needs_resize {
-                ui.ctx()
-                    .send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(target_w, fit_h)));
+        if let (Some(rect), Some(game)) = (actions.response_rect, self.window_snapshot) {
+            let size = (
+                (width * dpi).ceil() as i32,
+                (rect.height() * dpi).ceil() as i32,
+            );
+            let margin = (SNAP_MARGIN * dpi) as i32;
+            let origin = snap_origin(&ovs.snap_position, game.rect, size, margin);
+            if let Some(placed) = self.platform.place_overlay(origin, size) {
+                debug_ui::push_log(
+                    &self.debug_state.log_lines,
+                    self.max_log_lines(),
+                    format!("[Overlay] 창 자리: {placed:?} (배율 {dpi:.2})"),
+                );
             }
         }
-
         if let Some(command) = actions.command {
             self.handle_ui_command(command);
             ui.ctx().request_repaint();
@@ -305,5 +186,27 @@ impl NativeApp {
                 fg_pid == my_pid
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_snapped_window_keeps_the_margin_on_both_sides_of_its_corner() {
+        let game = WindowRect {
+            left: -1920,
+            top: 100,
+            width: 1920,
+            height: 1080,
+        };
+        let at = |snap| snap_origin(snap, game, (360, 312), 16);
+
+        assert_eq!(at("top_left"), Some((-1904, 116)));
+        assert_eq!(at("top_right"), Some((-376, 116)));
+        assert_eq!(at("bottom_left"), Some((-1904, 852)));
+        assert_eq!(at("bottom_right"), Some((-376, 852)));
+        assert_eq!(at("manual"), None);
     }
 }

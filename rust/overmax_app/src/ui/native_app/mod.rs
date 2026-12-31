@@ -172,9 +172,7 @@ pub struct AppStateTracker {
     pub prev_debug_open: Changed<bool>,
     pub prev_settings_open: Changed<bool>,
     pub prev_sync_open: Changed<bool>,
-    pub prev_scale: Changed<f32>,
     pub prev_overlay_on: Changed<bool>,
-    pub prev_is_lite: Changed<bool>,
     pub prev_protected: Changed<Option<bool>>,
     pub prev_active: Changed<Option<bool>>,
 }
@@ -191,9 +189,7 @@ impl AppStateTracker {
             prev_debug_open: Changed::new(false),
             prev_settings_open: Changed::new(false),
             prev_sync_open: Changed::new(false),
-            prev_scale: Changed::new(1.0),
             prev_overlay_on: Changed::new(false),
-            prev_is_lite: Changed::new(false),
             prev_protected: Changed::new(None),
             prev_active: Changed::new(None),
         }

@@ -99,7 +99,9 @@ fn without_favorite_mark(
     // 1080p의 자켓(60px)에서 잰 길이
     let scaled = |px: usize| px * width / 60;
     let (inside, filled, around) = (scaled(12), scaled(16), scaled(19));
-    if channels < 3 || inside == 0 || height < around || data.len() != width * height * channels {
+    // 아주 작은 자켓에는 표시나 그 바깥을 볼 픽셀이 없다
+    let too_small = inside == 0 || around <= filled || height < around;
+    if channels < 3 || too_small || data.len() != width * height * channels {
         return Cow::Borrowed(data);
     }
     // x + y가 `from` 이상 `to` 미만인 픽셀의 자리
@@ -244,6 +246,15 @@ mod tests {
             } else {
                 assert!(!is_mark_yellow(Bgr::from_bgra_slice(a)));
             }
+        }
+    }
+
+    #[test]
+    fn a_yellow_jacket_of_any_size_is_read() {
+        for size in 1..=64 {
+            let yellow = [30, 200, 250, 255].repeat(size * size);
+            // 메우는 색도 같은 노란색이라 그림이 그대로다
+            assert_eq!(*without_favorite_mark(&yellow, size, size, 4), *yellow);
         }
     }
 }

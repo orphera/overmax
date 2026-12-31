@@ -13,6 +13,7 @@ use crate::ui::platform;
 use crate::ui::settings_ui;
 use crate::ui::sync_ui;
 use crate::ui::upload_history_ui;
+use overmax_data::config::varchive_account::varchive_user_id;
 
 pub(crate) fn game_window_title(settings: &overmax_data::Settings) -> &str {
     &settings.window_tracker.window_title
@@ -110,11 +111,8 @@ impl NativeApp {
     }
 
     fn build_debug_app_state_snapshot(&self) -> debug_ui::DebugAppStateSnapshot {
-        let ovs = read_overlay_settings(&self.settings.merged);
-        let settings_merged = self.settings.get_merged();
-        let cap_settings = settings_merged.screen_capture;
-
-        let overlay_on = self.overlay_on(ovs.always_visible);
+        let settings = self.settings.get_merged();
+        let overlay_on = self.overlay_on(settings.overlay.always_visible);
 
         #[cfg(target_os = "windows")]
         let is_active = self.determine_active_state();
@@ -174,8 +172,8 @@ impl NativeApp {
             game_found: self.window_snapshot.is_some(),
             is_active,
             overlay_on,
-            opacity: ovs.opacity,
-            capture_engine: cap_settings.engine,
+            opacity: settings.overlay.base_opacity as f32,
+            capture_engine: settings.screen_capture.engine,
             song_info,
             play_state_info,
             jacket_match_info,
@@ -264,25 +262,28 @@ impl NativeApp {
                                     .fill(DialogTheme::PRIMARY)
                                     .corner_radius(egui::CornerRadius::same(DialogTheme::R_SM));
                                     if ui.add(save_btn).clicked() {
-                                        let v_id = |settings: &serde_json::Value| {
-                                            varchive_v_id(settings, &settings_ctx.current_steam_id)
+                                        let v_id = || {
+                                            varchive_user_id(
+                                                &settings.get_merged(),
+                                                &settings_ctx.current_steam_id,
+                                            )
                                         };
-                                        let prev_v_id =
-                                            v_id(&overmax_core::lock_or_recover(&settings.merged));
+                                        let prev_v_id = v_id();
                                         if let Err(error) = settings.save(&mut local_draft) {
                                             send_debug_log(format!(
                                                 "[Settings] save failed: {error}"
                                             ));
                                         }
                                         crate::ui::i18n::set_locale_from_settings(&local_draft);
-                                        let new_v_id = v_id(&local_draft);
-
-                                        if !new_v_id.is_empty() && new_v_id != prev_v_id {
-                                            let _ = settings_ctx.fetch_tx.send((
-                                                settings_ctx.current_steam_id.clone(),
-                                                new_v_id,
-                                                0,
-                                            ));
+                                        let new_v_id = v_id();
+                                        if new_v_id != prev_v_id {
+                                            if let Some(v_id) = new_v_id {
+                                                let _ = settings_ctx.fetch_tx.send((
+                                                    settings_ctx.current_steam_id.clone(),
+                                                    v_id,
+                                                    0,
+                                                ));
+                                            }
                                         }
                                     }
                                 },
@@ -416,62 +417,6 @@ impl NativeApp {
     }
 }
 
-pub(crate) struct OverlaySettingsSnapshot {
-    #[cfg(target_os = "windows")]
-    pub(crate) scale: f32,
-    pub(crate) opacity: f32,
-    #[cfg(target_os = "windows")]
-    pub(crate) is_lite: bool,
-    pub(crate) always_visible: bool,
-    #[cfg(target_os = "windows")]
-    pub(crate) snap_position: String,
-}
-
-pub(crate) fn read_overlay_settings(
-    settings: &std::sync::Arc<std::sync::Mutex<serde_json::Value>>,
-) -> OverlaySettingsSnapshot {
-    let Ok(m) = settings.lock() else {
-        return OverlaySettingsSnapshot {
-            #[cfg(target_os = "windows")]
-            scale: 1.0,
-            opacity: 0.8,
-            #[cfg(target_os = "windows")]
-            is_lite: false,
-            always_visible: false,
-            #[cfg(target_os = "windows")]
-            snap_position: "manual".into(),
-        };
-    };
-    let overlay = m.get("overlay");
-    OverlaySettingsSnapshot {
-        #[cfg(target_os = "windows")]
-        scale: overlay
-            .and_then(|o| o.get("scale"))
-            .and_then(|v| v.as_f64())
-            .unwrap_or(1.0) as f32,
-        opacity: overlay
-            .and_then(|o| o.get("base_opacity"))
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.8) as f32,
-        #[cfg(target_os = "windows")]
-        is_lite: overlay
-            .and_then(|o| o.get("lite_mode"))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-        always_visible: overlay
-            .and_then(|o| o.get("always_visible"))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-        #[cfg(target_os = "windows")]
-        snap_position: overlay
-            .and_then(|o| o.get("position"))
-            .and_then(|p| p.get("snap"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("manual")
-            .to_string(),
-    }
-}
-
 impl eframe::App for NativeApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -599,18 +544,6 @@ impl NativeApp {
             ctx.send_viewport_cmd(ViewportCommand::ContentProtected(content_protected));
         }
     }
-}
-
-fn varchive_v_id(settings: &serde_json::Value, steam_id: &str) -> String {
-    settings
-        .get("varchive")
-        .and_then(|v| v.get("user_map"))
-        .and_then(|m| m.get(steam_id))
-        .and_then(|e| e.get("v_id"))
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_string()
 }
 
 #[cfg(test)]

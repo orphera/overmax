@@ -5,7 +5,6 @@ use overmax_data::SyncCandidate;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use crate::system::steam_session;
 use crate::ui::debug_ui;
 use crate::ui::upload_history_ui;
 use eframe::egui;
@@ -190,12 +189,7 @@ impl NativeApp {
         let settings = self.settings.get_merged();
         let steam = self.current_steam_id();
         let account_path = account_path_for_steam(&settings, &steam);
-        let v_id = settings
-            .varchive
-            .user_map
-            .get(&steam)
-            .and_then(|u| u.v_id.clone())
-            .unwrap_or_default();
+        let v_id = varchive_user_id(&settings, &steam).unwrap_or_default();
         let tx = self.sync_channels.upload_res_tx.clone();
         let button_mode = candidate.button_mode;
         let uploaded = (
@@ -305,31 +299,16 @@ impl NativeApp {
     }
 
     pub(crate) fn handle_auto_refresh(&mut self) {
-        let settings = self.settings.get_merged();
-        let varchive = &settings.varchive;
-
-        let sid = steam_session::most_recent_steam_id().unwrap_or_default();
-        if sid.is_empty() {
+        let Some(v_id) = self.varchive_user_id() else {
             return;
-        }
-
-        let v_id = varchive
-            .user_map
-            .get(&sid)
-            .and_then(|u| u.v_id.as_deref())
-            .unwrap_or("");
-
-        if !v_id.is_empty() {
-            debug_ui::push_log(
-                &self.debug_state.log_lines,
-                self.max_log_lines(),
-                format!("[VArchive] 자동 갱신 시작 (SteamID: {sid})"),
-            );
-            let _ = self
-                .sync_channels
-                .fetch_req_tx
-                .send((sid, v_id.to_string(), 0));
-        }
+        };
+        let steam_id = self.current_steam_id();
+        debug_ui::push_log(
+            &self.debug_state.log_lines,
+            self.max_log_lines(),
+            format!("[VArchive] 자동 갱신 시작 (SteamID: {steam_id})"),
+        );
+        let _ = self.sync_channels.fetch_req_tx.send((steam_id, v_id, 0));
     }
 
     pub(crate) fn poll_fetch_requests(&mut self, ctx: &egui::Context) {

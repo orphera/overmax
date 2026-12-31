@@ -22,6 +22,7 @@ pub struct DebugAppStateSnapshot {
     pub jacket_match_info: String,
     pub capture_res_info: String,
     pub detection: DetectionReadout,
+    pub similarity_threshold: f32,
     pub telemetry_snapshot: Option<overmax_detect::PipelineTelemetrySnapshot>,
 }
 
@@ -378,13 +379,14 @@ fn render_app_state_dashboard(ui: &mut egui::Ui, state: &DebugAppStateSnapshot) 
                                 .strong(),
                         );
                         ui.add_space(3.0);
+                        let threshold = state.similarity_threshold;
                         let (sim_txt, sim_color) = match state.detection.top_jacket_similarity {
-                            Some(sim) if sim >= 0.75 => (
-                                format!("{:.3} (Pass >= 0.75)", sim),
+                            Some(sim) if sim >= threshold => (
+                                format!("{sim:.3} (Pass >= {threshold:.2})"),
                                 Color32::from_rgb(100, 255, 150),
                             ),
                             Some(sim) => (
-                                format!("{:.3} (Fail < 0.75)", sim),
+                                format!("{sim:.3} (Fail < {threshold:.2})"),
                                 Color32::from_rgb(255, 120, 120),
                             ),
                             None => ("None".to_string(), Theme::TEXT_MUTED),
@@ -406,16 +408,13 @@ fn render_app_state_dashboard(ui: &mut egui::Ui, state: &DebugAppStateSnapshot) 
                                 .strong(),
                         );
                         ui.add_space(3.0);
-                        let (hit_txt, hit_color) = if state.detection.stable_hits >= 3 {
-                            (
-                                format!("{} / 3 (Stable)", state.detection.stable_hits),
-                                Color32::from_rgb(100, 255, 150),
-                            )
+                        let hits = state.detection.stable_hits;
+                        let needed = overmax_detect::STABLE_READS;
+                        let hit_txt = format!("{hits} / {needed}");
+                        let hit_color = if hits as usize >= needed {
+                            Color32::from_rgb(100, 255, 150)
                         } else {
-                            (
-                                format!("{} / 3 (Acquiring)", state.detection.stable_hits),
-                                Color32::from_rgb(255, 180, 50),
-                            )
+                            Color32::from_rgb(255, 180, 50)
                         };
                         ui.label(
                             RichText::new(hit_txt)

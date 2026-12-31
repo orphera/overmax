@@ -171,6 +171,7 @@ impl NativeApp {
             jacket_match_info,
             capture_res_info,
             detection: self.last_detection,
+            similarity_threshold: settings.jacket_matcher.similarity_threshold as f32,
             telemetry_snapshot: self.last_telemetry_snapshot,
         }
     }

@@ -22,11 +22,28 @@ pub struct DebugAppStateSnapshot {
     pub play_state_info: String,
     pub jacket_match_info: String,
     pub capture_res_info: String,
+    pub detection: DetectionReadout,
+    pub telemetry_snapshot: Option<overmax_detect::PipelineTelemetrySnapshot>,
+}
+
+/// 마지막 감지 결과 중 디버그 창에 보여 줄 값
+#[derive(Clone, Copy, Debug)]
+pub struct DetectionReadout {
     pub top_jacket_similarity: Option<f32>,
     pub roi_scale: f32,
     pub roi_offset_y: i32,
     pub stable_hits: u32,
-    pub telemetry_snapshot: Option<overmax_detect::PipelineTelemetrySnapshot>,
+}
+
+impl Default for DetectionReadout {
+    fn default() -> Self {
+        Self {
+            top_jacket_similarity: None,
+            roi_scale: 1.0,
+            roi_offset_y: 0,
+            stable_hits: 0,
+        }
+    }
 }
 
 /// 디버그 창에 보여 줄 줄들. 오래된 것부터 버린다.
@@ -310,7 +327,7 @@ fn render_app_state_dashboard(ui: &mut egui::Ui, state: &DebugAppStateSnapshot) 
                                 .strong(),
                         );
                         ui.add_space(3.0);
-                        let (sim_txt, sim_color) = match state.top_jacket_similarity {
+                        let (sim_txt, sim_color) = match state.detection.top_jacket_similarity {
                             Some(sim) if sim >= 0.75 => (
                                 format!("{:.3} (Pass >= 0.75)", sim),
                                 Color32::from_rgb(100, 255, 150),
@@ -338,14 +355,14 @@ fn render_app_state_dashboard(ui: &mut egui::Ui, state: &DebugAppStateSnapshot) 
                                 .strong(),
                         );
                         ui.add_space(3.0);
-                        let (hit_txt, hit_color) = if state.stable_hits >= 3 {
+                        let (hit_txt, hit_color) = if state.detection.stable_hits >= 3 {
                             (
-                                format!("{} / 3 (Stable)", state.stable_hits),
+                                format!("{} / 3 (Stable)", state.detection.stable_hits),
                                 Color32::from_rgb(100, 255, 150),
                             )
                         } else {
                             (
-                                format!("{} / 3 (Acquiring)", state.stable_hits),
+                                format!("{} / 3 (Acquiring)", state.detection.stable_hits),
                                 Color32::from_rgb(255, 180, 50),
                             )
                         };
@@ -369,7 +386,7 @@ fn render_app_state_dashboard(ui: &mut egui::Ui, state: &DebugAppStateSnapshot) 
                         ui.label(
                             RichText::new(format!(
                                 "Scale: {:.3}x | Offset Y: {}px",
-                                state.roi_scale, state.roi_offset_y
+                                state.detection.roi_scale, state.detection.roi_offset_y
                             ))
                             .size(Theme::FONT_BODY)
                             .color(Theme::TEXT_ACCENT)

@@ -22,9 +22,18 @@ impl NativeApp {
             if let Some(snap) = output.telemetry_snapshot {
                 self.last_telemetry_snapshot = Some(snap);
             }
-            self.last_detection_output = Some(output.clone());
+            self.last_detection = debug_ui::DetectionReadout {
+                top_jacket_similarity: output.top_jacket_similarity,
+                roi_scale: output.roi_scale,
+                roi_offset_y: output.roi_offset_y,
+                stable_hits: output.stable_hits,
+            };
+            #[cfg(all(target_os = "linux", any(debug_assertions, feature = "telemetry")))]
+            {
+                self.last_delivery = output.delivery_telemetry;
+            }
             self.window_snapshot = output.window_snapshot;
-            self.capture_fatal = output.capture_fatal.clone();
+            self.capture_fatal = output.capture_fatal;
 
             self.confidence = output.confidence;
             if self.session != output.state {

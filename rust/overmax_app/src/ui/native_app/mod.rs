@@ -236,7 +236,9 @@ pub struct NativeApp {
     pub(crate) auto_upload: overmax_runtime::auto_upload::AutoUploadScheduler,
     pub(crate) platform: platform::PlatformState,
     pub(crate) toast: Option<crate::ui::components::ToastMessage>,
-    pub(crate) last_detection_output: Option<DetectionOutput>,
+    pub(crate) last_detection: debug_ui::DetectionReadout,
+    #[cfg(all(target_os = "linux", any(debug_assertions, feature = "telemetry")))]
+    pub(crate) last_delivery: Option<overmax_detect::DetectionDeliveryTelemetry>,
     pub(crate) last_telemetry_snapshot: Option<overmax_detect::PipelineTelemetrySnapshot>,
     #[cfg(any(debug_assertions, feature = "telemetry"))]
     pub(crate) runtime_telemetry: Option<Arc<overmax_detect::RuntimeTelemetry>>,
@@ -448,7 +450,9 @@ impl NativeApp {
             auto_upload: Default::default(),
             platform,
             toast: None,
-            last_detection_output: None,
+            last_detection: Default::default(),
+            #[cfg(all(target_os = "linux", any(debug_assertions, feature = "telemetry")))]
+            last_delivery: None,
             last_telemetry_snapshot: None,
             #[cfg(any(debug_assertions, feature = "telemetry"))]
             runtime_telemetry,

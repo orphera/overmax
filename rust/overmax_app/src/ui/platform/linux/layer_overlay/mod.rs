@@ -50,7 +50,6 @@ use smithay_client_toolkit::{
 use std::io::{Read as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -73,8 +72,6 @@ pub struct LinuxOverlaySnapshot {
     pub song_label: String,
     pub pattern_tabs: Vec<PatternTabInfo>,
     pub recommendations: RecommendResult,
-    pub settings_open: Arc<AtomicBool>,
-    pub sync_open: Arc<AtomicBool>,
     pub scale: f32,
     pub opacity: f32,
     pub varchive_upload_needed: bool,
@@ -112,35 +109,21 @@ pub struct LinuxLayerOverlayHandle {
 #[derive(Default)]
 struct PublishedSnapshots {
     latest: Option<Arc<LinuxOverlaySnapshot>>,
-    last: Option<LastPublishedSnapshot>,
+    last: Option<Arc<LinuxOverlaySnapshot>>,
     #[cfg(any(debug_assertions, feature = "telemetry"))]
     last_delivery_generation: u64,
-}
-
-struct LastPublishedSnapshot {
-    snapshot: Arc<LinuxOverlaySnapshot>,
-    settings_open: bool,
-    sync_open: bool,
 }
 
 impl LinuxLayerOverlayHandle {
     #[allow(unused_mut)]
     pub fn publish(&self, mut snapshot: LinuxOverlaySnapshot) {
-        let settings_open = snapshot.settings_open.load(Ordering::Relaxed);
-        let sync_open = snapshot.sync_open.load(Ordering::Relaxed);
         let Ok(mut published) = self.published.lock() else {
             return;
         };
-        let display_unchanged = published.last.as_ref().is_some_and(|last| {
-            same_display_snapshot(
-                &last.snapshot,
-                last.settings_open,
-                last.sync_open,
-                &snapshot,
-                settings_open,
-                sync_open,
-            )
-        });
+        let display_unchanged = published
+            .last
+            .as_ref()
+            .is_some_and(|last| same_display_snapshot(last, &snapshot));
         #[cfg(any(debug_assertions, feature = "telemetry"))]
         let new_delivery = snapshot
             .delivery_telemetry
@@ -176,11 +159,7 @@ impl LinuxLayerOverlayHandle {
         }
         let snapshot = Arc::new(snapshot);
         published.latest = Some(snapshot.clone());
-        published.last = Some(LastPublishedSnapshot {
-            snapshot,
-            settings_open,
-            sync_open,
-        });
+        published.last = Some(snapshot);
         drop(published);
 
         // A full socket buffer means a wake-up is already pending, so a failed
@@ -200,20 +179,11 @@ impl LinuxLayerOverlayHandle {
     }
 }
 
-fn same_display_snapshot(
-    previous: &LinuxOverlaySnapshot,
-    previous_settings_open: bool,
-    previous_sync_open: bool,
-    next: &LinuxOverlaySnapshot,
-    next_settings_open: bool,
-    next_sync_open: bool,
-) -> bool {
+fn same_display_snapshot(previous: &LinuxOverlaySnapshot, next: &LinuxOverlaySnapshot) -> bool {
     previous.state == next.state
         && previous.song_label == next.song_label
         && previous.pattern_tabs == next.pattern_tabs
         && previous.recommendations == next.recommendations
-        && previous_settings_open == next_settings_open
-        && previous_sync_open == next_sync_open
         && previous.scale == next.scale
         && previous.opacity == next.opacity
         && previous.varchive_upload_needed == next.varchive_upload_needed

@@ -9,8 +9,6 @@ use eframe::egui::{
 };
 use overmax_core::GameSessionState;
 use overmax_data::RecommendResult;
-use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
 
 pub const BASE_WIDTH: f32 = 360.0;
 pub const BASE_HEIGHT: f32 = 380.0;
@@ -81,8 +79,6 @@ pub struct OverlayProps<'a> {
     pub song_label: &'a str,
     pub pattern_tabs: &'a [PatternTabInfo],
     pub recommendations: &'a RecommendResult,
-    pub settings_open: Arc<AtomicBool>,
-    pub sync_open: Arc<AtomicBool>,
     pub scale: f32,
     pub opacity: f32,
     pub varchive_upload_needed: bool,
@@ -121,22 +117,15 @@ pub fn draw_overlay_panel(ui: &mut egui::Ui, props: &OverlayProps) -> OverlayAct
         .stroke(egui::Stroke::NONE)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            OverlayHeader::new(
-                props.state,
-                props.song_label,
-                props.pattern_tabs,
-                &props.settings_open,
-                &px,
-            )
-            .sync_open(&props.sync_open)
-            .upload_history_button()
-            .varchive_upload_needed(props.varchive_upload_needed)
-            .varchive_upload_progress(props.varchive_upload_progress)
-            .varchive_account_configured(props.varchive_account_configured)
-            .is_snap_manual(props.is_snap_manual)
-            .session_initial_record(props.session_initial_record)
-            .toast(props.toast)
-            .show(ui, &mut actions);
+            OverlayHeader::new(props.state, props.song_label, props.pattern_tabs, &px)
+                .upload_history_button()
+                .varchive_upload_needed(props.varchive_upload_needed)
+                .varchive_upload_progress(props.varchive_upload_progress)
+                .varchive_account_configured(props.varchive_account_configured)
+                .is_snap_manual(props.is_snap_manual)
+                .session_initial_record(props.session_initial_record)
+                .toast(props.toast)
+                .show(ui, &mut actions);
             ui.add_space(px.panel_gap());
             draw_body(
                 ui,
@@ -315,8 +304,6 @@ mod tests {
             let mut out1 = ctx.run_ui(egui::RawInput::default(), |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     let px = super::Px::new(scale);
-                    let settings_open =
-                        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                     let mut actions = super::OverlayActions::default();
 
                     let start_y = ui.cursor().top();
@@ -324,7 +311,6 @@ mod tests {
                         &state_detecting,
                         "Test Song Name",
                         &pattern_tabs,
-                        &settings_open,
                         &px,
                     )
                     .varchive_upload_needed(false)
@@ -340,8 +326,6 @@ mod tests {
             let mut out2 = ctx.run_ui(egui::RawInput::default(), |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     let px = super::Px::new(scale);
-                    let settings_open =
-                        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                     let mut actions = super::OverlayActions::default();
 
                     let start_y = ui.cursor().top();
@@ -349,7 +333,6 @@ mod tests {
                         &state_no_badge,
                         "Test Song Name",
                         &pattern_tabs,
-                        &settings_open,
                         &px,
                     )
                     .varchive_upload_needed(false)
@@ -365,8 +348,6 @@ mod tests {
             let mut out3 = ctx.run_ui(egui::RawInput::default(), |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     let px = super::Px::new(scale);
-                    let settings_open =
-                        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                     let mut actions = super::OverlayActions::default();
 
                     let start_y = ui.cursor().top();
@@ -374,7 +355,6 @@ mod tests {
                         &state_normal_badge,
                         "Test Song Name",
                         &pattern_tabs,
-                        &settings_open,
                         &px,
                     )
                     .varchive_upload_needed(false)
@@ -390,8 +370,6 @@ mod tests {
             let mut out4 = ctx.run_ui(egui::RawInput::default(), |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     let px = super::Px::new(scale);
-                    let settings_open =
-                        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                     let mut actions = super::OverlayActions::default();
 
                     let start_y = ui.cursor().top();
@@ -399,7 +377,6 @@ mod tests {
                         &state_perfect_badge,
                         "Test Song Name",
                         &pattern_tabs,
-                        &settings_open,
                         &px,
                     )
                     .varchive_upload_needed(false)

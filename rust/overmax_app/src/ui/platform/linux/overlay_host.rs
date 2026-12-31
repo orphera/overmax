@@ -30,8 +30,6 @@ impl NativeApp {
                 song_label: self.current_song_label(),
                 pattern_tabs: self.pattern_tabs.clone(),
                 recommendations: self.recommendations.clone(),
-                settings_open: self.ui_state.settings_open.clone(),
-                sync_open: self.ui_state.sync_open.clone(),
                 scale: overlay.scale as f32,
                 opacity: overlay.base_opacity as f32,
                 varchive_upload_needed: self.overlay_upload_needed,

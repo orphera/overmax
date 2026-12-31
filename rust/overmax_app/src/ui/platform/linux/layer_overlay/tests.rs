@@ -11,7 +11,6 @@ use overmax_data::RecommendResult;
 use overmax_frame::{WindowRect, WindowSnapshot};
 use std::io::Read as _;
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -154,16 +153,12 @@ fn parses_v1_focus_and_v2_fullscreen_states() {
 }
 
 #[test]
-fn publish_skips_equal_display_state_and_tracks_atomic_values() {
-    let settings_open = Arc::new(AtomicBool::new(false));
-    let sync_open = Arc::new(AtomicBool::new(false));
+fn publish_skips_equal_display_state() {
     let snapshot = LinuxOverlaySnapshot {
         state: GameSessionState::detecting(),
         song_label: String::new(),
         pattern_tabs: Vec::new(),
         recommendations: RecommendResult::empty(),
-        settings_open: settings_open.clone(),
-        sync_open,
         scale: 1.0,
         opacity: 0.8,
         varchive_upload_needed: false,
@@ -374,15 +369,6 @@ fn publish_skips_equal_display_state_and_tracks_atomic_values() {
         reader
             .read(&mut wake)
             .expect("changed opacity wakes backend")
-            > 0
-    );
-
-    settings_open.store(true, Ordering::Relaxed);
-    handle.publish(snapshot);
-    assert!(
-        reader
-            .read(&mut wake)
-            .expect("changed atomic display value wakes backend")
             > 0
     );
 

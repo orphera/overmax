@@ -1190,24 +1190,31 @@ macro_rules! t {
             Ja => "ファイルに保存できませんでした。終了すると元に戻ります。"
         )
     };
+    ("overlay-game-not-found") => {
+        $crate::t_select!(
+            Ko => "DJMAX RESPECT V 창을 찾지 못했습니다",
+            En => "DJMAX RESPECT V window not found",
+            Ja => "DJMAX RESPECT Vのウィンドウが見つかりません"
+        )
+    };
     ("Linux 앱 실행") => {
         $crate::t_select!(
             Ko => "Linux 앱 실행",
-            En => "Linux 앱 실행",
+            En => "Linux App Launcher",
             Ja => "Linuxアプリを実行"
         )
     };
     ("앱 메뉴") => {
         $crate::t_select!(
             Ko => "앱 메뉴",
-            En => "앱 메뉴",
+            En => "App Menu",
             Ja => "アプリメニュー"
         )
     };
     ("바로가기 생성") => {
         $crate::t_select!(
             Ko => "바로가기 생성",
-            En => "바로가기 생성",
+            En => "Create Shortcut",
             Ja => "ショートカット作成"
         )
     };

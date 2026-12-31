@@ -41,13 +41,13 @@ pub(super) fn draw_degraded(ui: &mut egui::Ui, snapshot: &LinuxOverlaySnapshot) 
             ui.add(egui::Label::new(message).truncate())
                 .on_hover_text(message);
             ui.horizontal(|ui| {
-                if ui.button("Settings").clicked() {
+                if ui.button(crate::t!("settings-title")).clicked() {
                     actions.command = Some(UiCommand::OpenSettings);
                 }
-                if ui.button("Debug").clicked() {
+                if ui.button(crate::t!("settings-debug-window")).clicked() {
                     actions.command = Some(UiCommand::OpenDebug);
                 }
-                if ui.button("Exit").clicked() {
+                if ui.button(crate::t!("tray-exit")).clicked() {
                     actions.command = Some(UiCommand::Exit);
                 }
             });
@@ -60,7 +60,7 @@ pub(super) fn degraded_message(snapshot: &LinuxOverlaySnapshot) -> &str {
     if let Some(error) = snapshot.capture_fatal.as_deref() {
         return error;
     }
-    "DJMAX RESPECT V window not found"
+    crate::t!("overlay-game-not-found")
 }
 
 pub(super) fn is_degraded(snapshot: &LinuxOverlaySnapshot) -> bool {

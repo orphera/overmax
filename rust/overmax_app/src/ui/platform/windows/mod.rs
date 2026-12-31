@@ -50,31 +50,26 @@ pub fn init_platform_on_startup() -> Result<(), String> {
 pub fn install_cjk_fonts(ctx: &egui::Context) -> bool {
     let mut fonts = FontDefinitions::default();
 
-    let font_names = [
-        ("malgun", "malgun.ttf"),
-        ("msgothic", "msgothic.ttc"),
-        ("msyh", "msyh.ttc"),
-        ("meiryo", "meiryo.ttc"),
-        ("gulim", "gulim.ttc"),
+    // 언어마다 하나만 읽는다. 뒤의 것은 앞의 것이 없을 때만 쓴다.
+    let font_names: [&[(&str, &str)]; 3] = [
+        &[("malgun", "malgun.ttf"), ("gulim", "gulim.ttc")],
+        &[("msgothic", "msgothic.ttc"), ("meiryo", "meiryo.ttc")],
+        &[("msyh", "msyh.ttc")],
     ];
 
     let font_dirs = get_platform_font_dirs();
     let mut loaded_fonts = Vec::new();
 
-    for (name, filename) in font_names {
-        for dir in &font_dirs {
-            let path = dir.join(filename);
-            if let Ok(bytes) = std::fs::read(&path) {
-                let mut font_data = FontData::from_owned(bytes);
-                if filename.ends_with(".ttc") {
-                    font_data.index = 0;
-                }
-                fonts
-                    .font_data
-                    .insert(name.to_string(), std::sync::Arc::new(font_data));
-                loaded_fonts.push(name.to_string());
-                break;
-            }
+    for candidates in font_names {
+        let found = candidates.iter().find_map(|(name, filename)| {
+            let bytes = font_dirs
+                .iter()
+                .find_map(|dir| std::fs::read(dir.join(filename)).ok())?;
+            Some((name.to_string(), FontData::from_owned(bytes)))
+        });
+        if let Some((name, font)) = found {
+            fonts.font_data.insert(name.clone(), Arc::new(font));
+            loaded_fonts.push(name);
         }
     }
 

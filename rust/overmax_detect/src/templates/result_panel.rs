@@ -5,12 +5,12 @@
 //! 인원 배치(2인 / 1인·3인 이상)와 패널 쪽을 함께 정한다.
 use crate::roi::RoiManager;
 use overmax_core::{PanelSide, SceneType};
-use overmax_frame::{CapturedFrame, ImageView};
+use overmax_frame::{CapturedFrame, RoiRect};
 
 const DJ_POWER_WIDTH: usize = 76;
 const DJ_POWER_HEIGHT: usize = 16;
 const DJ_POWER: &[u8] = include_bytes!("result_panel/dj_power-076x016.gray");
-/// 샘플 실측: 일치 0.88(1440p)~0.999, 라벨이 없는 자리·화면은 최대 0.30.
+/// 샘플 실측(높이 720~1440): 일치 0.80~0.999, 라벨이 없는 자리·화면은 최대 0.25.
 const DJ_POWER_MIN: f64 = 0.7;
 
 const CANDIDATES: [(SceneType, PanelSide); 4] = [
@@ -32,7 +32,7 @@ pub fn probe_own_result_panel(
             PanelSide::Left => "dj_power_probe_left",
             PanelSide::Right => "dj_power_probe_right",
         };
-        let Some(score) = dj_power_score_at(frame, rois.get_roi_for_scene(name, scene)) else {
+        let Some(score) = dj_power_score(frame, rois, name, scene, side) else {
             continue;
         };
         if score >= DJ_POWER_MIN && best.is_none_or(|(_, b)| score > b) {
@@ -49,39 +49,60 @@ pub fn detect_own_result_panel(
     rois: &RoiManager,
 ) -> Option<(SceneType, PanelSide)> {
     let (scene, side) = probe_own_result_panel(frame, rois)?;
-    let panel = dj_power_score_at(frame, rois.get_roi_for_scene_side("dj_power", scene, side))?;
+    let panel = dj_power_score(frame, rois, "dj_power", scene, side)?;
     (panel >= DJ_POWER_MIN).then_some((scene, side))
 }
 
-fn dj_power_score_at(frame: &CapturedFrame, roi: Option<overmax_frame::RoiRect>) -> Option<f64> {
-    roi.and_then(|roi| roi.crop(frame))
-        .map(|crop| dj_power_score(&crop))
-}
-
-/// 크롭을 템플릿 격자 칸마다 평균 내어 줄인 뒤 정규화 상호상관을 구한다.
-/// 템플릿보다 작은 크롭(1080p보다 작은 창)은 글자가 뭉개져 다른 자리와 구별되지 않는다.
-fn dj_power_score(crop: &ImageView<'_>) -> f64 {
-    if crop.width < DJ_POWER_WIDTH || crop.height < DJ_POWER_HEIGHT {
-        return 0.0;
+/// 템플릿 칸마다 화면의 그 자리를 읽어 정규화 상호상관을 구한다.
+/// 글자 획이 1~2px라서 1px만 어긋나도 점수가 무너진다. 창 크기에 맞춰 소수점 자리까지 계산하고
+/// 이웃한 네 화소를 섞어 읽는다.
+fn dj_power_score(
+    frame: &CapturedFrame,
+    rois: &RoiManager,
+    name: &str,
+    scene: SceneType,
+    side: PanelSide,
+) -> Option<f64> {
+    let (left, top) = rois.exact_origin(name, scene, side)?;
+    let scale = rois.scale();
+    let area = RoiRect {
+        x1: left.floor() as i32,
+        y1: top.floor() as i32,
+        x2: (left + DJ_POWER_WIDTH as f32 * scale).ceil() as i32 + 1,
+        y2: (top + DJ_POWER_HEIGHT as f32 * scale).ceil() as i32 + 1,
+    };
+    let view = area.crop(frame)?;
+    if view.width < 2 || view.height < 2 {
+        return None;
     }
+    let luma: Vec<f32> = (0..view.height)
+        .flat_map(|y| view.row(y).chunks_exact(4))
+        .map(|p| overmax_cv::Bgr::from_bgra_slice(p).luma(overmax_cv::LumaMethod::Weighted))
+        .map(f32::from)
+        .collect();
+
+    // 칸의 한가운데가 놓이는 화소와, 그다음 화소 쪽으로 치우친 정도
+    let place = |start: f32, index: usize, len: usize| {
+        let at = (start + (index as f32 + 0.5) * scale - 0.5).max(0.0);
+        let pixel = (at as usize).min(len - 2);
+        (pixel, (at - pixel as f32).min(1.0))
+    };
+    let columns: [(usize, f32); DJ_POWER_WIDTH] =
+        std::array::from_fn(|x| place(left - area.x1 as f32, x, view.width));
     let mut cells = [0.0_f64; DJ_POWER_WIDTH * DJ_POWER_HEIGHT];
-    let mut counts = [0_u32; DJ_POWER_WIDTH * DJ_POWER_HEIGHT];
-    for y in 0..crop.height {
-        let ty = y * DJ_POWER_HEIGHT / crop.height;
-        for (x, pixel) in crop.row(y).chunks_exact(4).take(crop.width).enumerate() {
-            let tx = x * DJ_POWER_WIDTH / crop.width;
-            let luma =
-                overmax_cv::Bgr::from_bgra_slice(pixel).luma(overmax_cv::LumaMethod::Weighted);
-            cells[ty * DJ_POWER_WIDTH + tx] += f64::from(luma);
-            counts[ty * DJ_POWER_WIDTH + tx] += 1;
+    for (y, line) in cells.chunks_exact_mut(DJ_POWER_WIDTH).enumerate() {
+        let (y, dy) = place(top - area.y1 as f32, y, view.height);
+        let (upper, lower) = luma[y * view.width..].split_at(view.width);
+        for (cell, (x, dx)) in line.iter_mut().zip(columns) {
+            let mix = |row: &[f32]| row[x] * (1.0 - dx) + row[x + 1] * dx;
+            *cell = f64::from(mix(upper) * (1.0 - dy) + mix(lower) * dy);
         }
     }
     let n = cells.len() as f64;
     let (mut sum, mut square, mut dot) = (0.0, 0.0, 0.0);
     let (mut t_sum, mut t_square) = (0.0, 0.0);
-    for (i, (cell, count)) in cells.iter().zip(counts).enumerate() {
-        let v = cell / f64::from(count.max(1));
-        let t = f64::from(DJ_POWER[i]);
+    for (v, t) in cells.iter().zip(DJ_POWER) {
+        let t = f64::from(*t);
         sum += v;
         square += v * v;
         dot += v * t;
@@ -91,9 +112,9 @@ fn dj_power_score(crop: &ImageView<'_>) -> f64 {
     let variance = n * square - sum * sum;
     let t_variance = n * t_square - t_sum * t_sum;
     if variance <= n || t_variance <= n {
-        return 0.0;
+        return Some(0.0);
     }
-    (n * dot - sum * t_sum) / (variance * t_variance).sqrt()
+    Some((n * dot - sum * t_sum) / (variance * t_variance).sqrt())
 }
 
 #[cfg(test)]
@@ -120,6 +141,58 @@ mod tests {
         assert_eq!(DJ_POWER.len(), DJ_POWER_WIDTH * DJ_POWER_HEIGHT);
     }
 
+    /// 라벨은 창 크기와 관계없이 찾는다. GDI와 Linux 캡처는 창 크기 그대로 넘긴다.
+    #[test]
+    fn finds_the_label_in_windows_of_any_size() {
+        // 1080p 화면에서 라벨 왼쪽 위로부터 (x, y)만큼 떨어진 화소
+        let screen = |x: i32, y: i32| {
+            let inside =
+                (0..DJ_POWER_WIDTH as i32).contains(&x) && (0..DJ_POWER_HEIGHT as i32).contains(&y);
+            let i = y * DJ_POWER_WIDTH as i32 + x;
+            f32::from(if inside { DJ_POWER[i as usize] } else { 20 })
+        };
+        // 마지막은 16:10 창이라 위아래에 검은 띠가 있다.
+        for (width, height, bar) in [
+            (1280, 720, 0),
+            (1366, 768, 0),
+            (1600, 900, 0),
+            (1920, 1080, 0),
+            (2560, 1440, 0),
+            (1440, 810, 45),
+        ] {
+            let scale = width as f32 / 1920.0;
+            let blank = CapturedFrame {
+                width,
+                height: height + bar * 2,
+                bgra: vec![20; (width * (height + bar * 2) * 4) as usize],
+            };
+            let rois = RoiManager::new(blank.width, blank.height);
+            assert_eq!(detect_own_result_panel(&blank, &rois), None);
+            for (scene, side) in CANDIDATES {
+                let mut frame = blank.clone();
+                let label = crate::regions::find("dj_power", scene).unwrap();
+                let label = label.screen_rect(side);
+                let start = |v: i32| (v as f32 * scale) as i32 - 1;
+                for y in start(label.y)..start(label.y + label.height) + 3 {
+                    for x in start(label.x)..start(label.x + label.width) + 3 {
+                        let u = (x as f32 + 0.5) / scale - 0.5 - label.x as f32;
+                        let v = (y as f32 + 0.5) / scale - 0.5 - label.y as f32;
+                        let (u0, v0) = (u.floor() as i32, v.floor() as i32);
+                        let (du, dv) = (u - u0 as f32, v - v0 as f32);
+                        let row = |v| screen(u0, v) * (1.0 - du) + screen(u0 + 1, v) * du;
+                        let value = row(v0) * (1.0 - dv) + row(v0 + 1) * dv;
+                        let i = (((y + bar) * width + x) * 4) as usize;
+                        frame.bgra[i..i + 4].fill(value.round() as u8);
+                    }
+                }
+                assert_eq!(
+                    detect_own_result_panel(&frame, &rois),
+                    Some((scene, side)),
+                    "{width}x{height}"
+                );
+            }
+        }
+    }
     /// scratch/ 샘플(커밋되지 않음)이 있을 때만 확인한다.
     #[test]
     fn finds_own_panel_in_scratch_samples() {

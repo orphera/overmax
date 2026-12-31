@@ -63,10 +63,7 @@ impl NativeApp {
                 capture_fatal: self.capture_fatal.clone(),
                 overlay_visible_override: self.overlay_visible_override,
                 #[cfg(any(debug_assertions, feature = "telemetry"))]
-                delivery_telemetry: self
-                    .last_detection_output
-                    .as_ref()
-                    .and_then(|output| output.delivery_telemetry),
+                delivery_telemetry: self.last_delivery,
             },
         );
     }

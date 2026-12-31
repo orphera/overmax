@@ -22,9 +22,18 @@ impl NativeApp {
             if let Some(snap) = output.telemetry_snapshot {
                 self.last_telemetry_snapshot = Some(snap);
             }
-            self.last_detection_output = Some(output.clone());
+            self.last_detection = debug_ui::DetectionReadout {
+                top_jacket_similarity: output.top_jacket_similarity,
+                roi_scale: output.roi_scale,
+                roi_offset_y: output.roi_offset_y,
+                stable_hits: output.stable_hits,
+            };
+            #[cfg(all(target_os = "linux", any(debug_assertions, feature = "telemetry")))]
+            {
+                self.last_delivery = output.delivery_telemetry;
+            }
             self.window_snapshot = output.window_snapshot;
-            self.capture_fatal = output.capture_fatal.clone();
+            self.capture_fatal = output.capture_fatal;
 
             self.confidence = output.confidence;
             if self.session != output.state {
@@ -65,9 +74,6 @@ impl NativeApp {
 
         if changed {
             self.refresh_overlay_data();
-            if let Ok(recs) = serde_json::to_value(&self.recommendations) {
-                self.ipc_publisher.update_recommendations(recs);
-            }
             self.log_overlay_state();
             ctx.request_repaint();
         }
@@ -90,6 +96,9 @@ impl NativeApp {
         // 경로(감지 결과, 업로드 결과, V-Archive 조회, Steam 세션 전환 등)가 이 함수를
         // 거치므로 여기서 1회 계산해 캐시한다. 렌더 경로는 필드만 참조한다.
         self.overlay_upload_needed = self.current_pattern_needs_upload();
+        if let Ok(recs) = serde_json::to_value(&self.recommendations) {
+            self.ipc_publisher.update_recommendations(recs);
+        }
     }
 
     fn recommend_for_state(&self, state: &GameSessionState) -> RecommendResult {

@@ -17,7 +17,7 @@ pub mod templates;
 
 pub use detection_pipeline::{
     detect_freestyle_result_colorbar_match, detect_static_scene, DetectionOutput,
-    DetectionPipeline, JacketMatchStatus, SleepHint,
+    DetectionPipeline, JacketMatchStatus, SleepHint, STABLE_READS,
 };
 pub use jacket_index::{JacketHit, JacketIndex};
 pub use play_state::{detect_button_mode, detect_difficulty, detect_max_combo, MIN_VALID_RATE};

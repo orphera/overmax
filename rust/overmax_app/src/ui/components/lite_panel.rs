@@ -19,7 +19,7 @@ impl LitePanel {
         ui.set_max_height(target_height);
 
         // 수동 배치 드래그 영역에서 제외할 우측 버튼 묶음의 실제 왼쪽 끝
-        let mut buttons_left_x: Option<f32> = None;
+        let mut buttons_left_x = f32::INFINITY;
         let response = Frame::new()
             .fill(Theme::PANEL_BG)
             .corner_radius(CornerRadius::same((8.0 * props.scale) as u8))
@@ -84,7 +84,6 @@ impl LitePanel {
                     // 우측 배치: 일반 헤더와 같은 버튼 묶음 (설정/동기화/업로드 기록/업로드)
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         buttons_left_x = HeaderButtons {
-                            upload_history: true,
                             upload_needed: props.varchive_upload_needed,
                             upload_progress: props.varchive_upload_progress,
                             account_configured: props.varchive_account_configured,

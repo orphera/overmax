@@ -12,6 +12,8 @@ use std::time::Instant;
 
 const JACKET_MATCH_INTERVAL: f64 = 0.25;
 const JACKET_CHANGE_THRESHOLD: f32 = 2.5;
+/// 곡 정보가 안정됐다고 보려면 이만큼 잇달아 같게 읽혀야 한다.
+pub const STABLE_READS: usize = 5;
 const JACKET_FORCE_RECHECK_SEC: f64 = 2.0;
 const JACKET_FORCE_RECHECK_LONG_SEC: f64 = 30.0;
 
@@ -104,7 +106,7 @@ impl<J: JacketIndex> DetectionPipeline<J> {
             jacket_index,
             rois: RoiManager::new(1920, 1080),
             hysteresis: HysteresisBuffer::new(4, 0.5, 2, 0.25, 2),
-            play_state: PlayStateDetector::new(5),
+            play_state: PlayStateDetector::new(STABLE_READS),
             current_song_id: None,
             last_scene_check_ts: 0.0,
             last_scene: SceneType::Unknown,

@@ -4,7 +4,6 @@ use eframe::egui::{
     self, Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, ViewportClass,
 };
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::ui::overlay_theme::{apply_secondary_window_style, Theme};
@@ -16,25 +15,95 @@ pub struct DebugAppStateSnapshot {
     pub game_found: bool,
     pub is_active: bool,
     pub overlay_on: bool,
-    pub always_visible: bool,
     pub opacity: f32,
     pub capture_engine: String,
-    pub content_protected: bool,
-    pub cached_hwnd: Option<isize>,
-    pub game_hwnd: Option<isize>,
     pub song_info: String,
     pub play_state_info: String,
     pub jacket_match_info: String,
     pub capture_res_info: String,
+    pub detection: DetectionReadout,
+    pub similarity_threshold: f32,
+    pub telemetry_snapshot: Option<overmax_detect::PipelineTelemetrySnapshot>,
+}
+
+/// 마지막 감지 결과 중 디버그 창에 보여 줄 값
+#[derive(Clone, Copy, Debug)]
+pub struct DetectionReadout {
     pub top_jacket_similarity: Option<f32>,
     pub roi_scale: f32,
     pub roi_offset_y: i32,
     pub stable_hits: u32,
-    pub telemetry_snapshot: Option<overmax_detect::PipelineTelemetrySnapshot>,
+}
+
+impl Default for DetectionReadout {
+    fn default() -> Self {
+        Self {
+            top_jacket_similarity: None,
+            roi_scale: 1.0,
+            roi_offset_y: 0,
+            stable_hits: 0,
+        }
+    }
 }
 
 /// 디버그 창에 보여 줄 줄들. 오래된 것부터 버린다.
 pub type LogLines = Arc<Mutex<VecDeque<Arc<str>>>>;
+
+/// 필터 버튼과 그 버튼이 다루는 태그. 실패한 줄은 태그와 상관없이 Error가,
+/// 여기 없는 태그는 Main이 다룬다.
+const FILTERS: [(&str, &[&str]); 6] = [
+    ("Main", &[]),
+    (
+        "Engine",
+        &[
+            "[Detection]",
+            "[DXGI]",
+            "[GeometrySource]",
+            "[SceneTransition]",
+            "[Telemetry]",
+            "[VerifiedEvent]",
+            "[WindowTracker]",
+        ],
+    ),
+    ("Win32", &["[Win32]"]),
+    ("Overlay", &["[Overlay]", "[LinuxOverlay]"]),
+    ("VArchive", &["[VArchive]", "[VArchiveClient]", "[Sync]"]),
+    ("Error", &[]),
+];
+const MAIN_FILTER: usize = 0;
+const ERROR_FILTER: usize = 5;
+
+/// `line`을 다루는 필터의 번호
+fn filter_of(line: &str) -> usize {
+    let lower = line.to_lowercase();
+    if ["error", "fail", "실패"]
+        .iter()
+        .any(|word| lower.contains(word))
+    {
+        return ERROR_FILTER;
+    }
+    FILTERS
+        .iter()
+        .position(|(_, tags)| tags.iter().any(|tag| line.contains(tag)))
+        .unwrap_or(MAIN_FILTER)
+}
+
+/// 디버그 창이 로그를 보여 주는 방식
+pub struct LogView {
+    /// `FILTERS`의 버튼이 켜져 있는가
+    shown: [bool; FILTERS.len()],
+    /// 멈춘 동안 보여 줄 줄. 로그는 뒤에서 계속 쌓인다.
+    frozen: Option<VecDeque<Arc<str>>>,
+}
+
+impl Default for LogView {
+    fn default() -> Self {
+        Self {
+            shown: [true; FILTERS.len()],
+            frozen: None,
+        }
+    }
+}
 
 /// 지금 있는 줄을 한 줄에 하나씩 이은 글
 pub fn log_text(lines: &LogLines) -> String {
@@ -52,19 +121,12 @@ pub fn push_log(lines: &LogLines, max_lines: usize, line: impl AsRef<str>) {
     g.push_back(Arc::from(line.as_ref()));
 }
 
-pub fn close_if_requested(ctx: &egui::Context, open: &Arc<AtomicBool>) {
-    if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
-        open.store(false, Ordering::Relaxed);
-    }
-}
-
 pub fn render_debug(
     ui: &mut egui::Ui,
     class: ViewportClass,
     title: &str,
-    lines: &Arc<Mutex<VecDeque<Arc<str>>>>,
-    paused: &Arc<AtomicBool>,
-    filters: &Arc<Mutex<std::collections::HashMap<String, bool>>>,
+    lines: &LogLines,
+    view: &mut LogView,
     app_state: &DebugAppStateSnapshot,
 ) {
     apply_secondary_window_style(ui.ctx());
@@ -73,9 +135,9 @@ pub fn render_debug(
         egui::Window::new(title).show(ui.ctx(), |ui| {
             render_app_state_dashboard(ui, app_state);
             ui.add_space(8.0);
-            render_controls(ui, lines, paused, filters);
+            render_controls(ui, lines, view);
             ui.add_space(8.0);
-            log_scroll(ui, lines, filters);
+            log_scroll(ui, lines, view);
         });
     } else {
         egui::CentralPanel::default()
@@ -101,7 +163,10 @@ pub fn render_debug(
                     );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let total_lines = if let Ok(g) = lines.lock() { g.len() } else { 0 };
+                        let total_lines = match &view.frozen {
+                            Some(frozen) => frozen.len(),
+                            None => overmax_core::lock_or_recover(lines).len(),
+                        };
                         ui.label(
                             RichText::new(format!("{} lines", total_lines))
                                 .color(Theme::TEXT_MUTED)
@@ -114,10 +179,10 @@ pub fn render_debug(
                 render_app_state_dashboard(ui, app_state);
                 ui.add_space(14.0);
 
-                render_controls(ui, lines, paused, filters);
+                render_controls(ui, lines, view);
                 ui.add_space(12.0);
 
-                log_scroll(ui, lines, filters);
+                log_scroll(ui, lines, view);
             });
     }
 }
@@ -314,13 +379,14 @@ fn render_app_state_dashboard(ui: &mut egui::Ui, state: &DebugAppStateSnapshot) 
                                 .strong(),
                         );
                         ui.add_space(3.0);
-                        let (sim_txt, sim_color) = match state.top_jacket_similarity {
-                            Some(sim) if sim >= 0.75 => (
-                                format!("{:.3} (Pass >= 0.75)", sim),
+                        let threshold = state.similarity_threshold;
+                        let (sim_txt, sim_color) = match state.detection.top_jacket_similarity {
+                            Some(sim) if sim >= threshold => (
+                                format!("{sim:.3} (Pass >= {threshold:.2})"),
                                 Color32::from_rgb(100, 255, 150),
                             ),
                             Some(sim) => (
-                                format!("{:.3} (Fail < 0.75)", sim),
+                                format!("{sim:.3} (Fail < {threshold:.2})"),
                                 Color32::from_rgb(255, 120, 120),
                             ),
                             None => ("None".to_string(), Theme::TEXT_MUTED),
@@ -342,16 +408,13 @@ fn render_app_state_dashboard(ui: &mut egui::Ui, state: &DebugAppStateSnapshot) 
                                 .strong(),
                         );
                         ui.add_space(3.0);
-                        let (hit_txt, hit_color) = if state.stable_hits >= 3 {
-                            (
-                                format!("{} / 3 (Stable)", state.stable_hits),
-                                Color32::from_rgb(100, 255, 150),
-                            )
+                        let hits = state.detection.stable_hits;
+                        let needed = overmax_detect::STABLE_READS;
+                        let hit_txt = format!("{hits} / {needed}");
+                        let hit_color = if hits as usize >= needed {
+                            Color32::from_rgb(100, 255, 150)
                         } else {
-                            (
-                                format!("{} / 3 (Acquiring)", state.stable_hits),
-                                Color32::from_rgb(255, 180, 50),
-                            )
+                            Color32::from_rgb(255, 180, 50)
                         };
                         ui.label(
                             RichText::new(hit_txt)
@@ -373,7 +436,7 @@ fn render_app_state_dashboard(ui: &mut egui::Ui, state: &DebugAppStateSnapshot) 
                         ui.label(
                             RichText::new(format!(
                                 "Scale: {:.3}x | Offset Y: {}px",
-                                state.roi_scale, state.roi_offset_y
+                                state.detection.roi_scale, state.detection.roi_offset_y
                             ))
                             .size(Theme::FONT_BODY)
                             .color(Theme::TEXT_ACCENT)
@@ -475,14 +538,9 @@ fn render_app_state_dashboard(ui: &mut egui::Ui, state: &DebugAppStateSnapshot) 
         });
 }
 
-fn render_controls(
-    ui: &mut egui::Ui,
-    lines: &Arc<Mutex<VecDeque<Arc<str>>>>,
-    paused: &Arc<AtomicBool>,
-    filters: &Arc<Mutex<std::collections::HashMap<String, bool>>>,
-) {
+fn render_controls(ui: &mut egui::Ui, lines: &LogLines, view: &mut LogView) {
     ui.horizontal(|ui| {
-        let is_paused = paused.load(Ordering::Relaxed);
+        let is_paused = view.frozen.is_some();
         let pause_label = if is_paused { "▶ Resume" } else { "⏸ Pause" };
         let pause_btn = egui::Button::new(RichText::new(pause_label).size(Theme::FONT_TINY))
             .fill(if is_paused {
@@ -493,7 +551,7 @@ fn render_controls(
             .corner_radius(CornerRadius::same(6));
 
         if ui.add(pause_btn).clicked() {
-            paused.store(!is_paused, Ordering::Relaxed);
+            view.frozen = (!is_paused).then(|| overmax_core::lock_or_recover(lines).clone());
         }
 
         let clear_btn = egui::Button::new(RichText::new("🗑 Clear").size(Theme::FONT_TINY))
@@ -501,8 +559,9 @@ fn render_controls(
             .corner_radius(CornerRadius::same(6));
 
         if ui.add(clear_btn).clicked() {
-            if let Ok(mut g) = lines.lock() {
-                g.clear();
+            overmax_core::lock_or_recover(lines).clear();
+            if let Some(frozen) = &mut view.frozen {
+                frozen.clear();
             }
         }
 
@@ -513,73 +572,34 @@ fn render_controls(
                 .color(Theme::TEXT_MUTED),
         );
 
-        let filter_keys = [
-            "All", "Main", "Engine", "Win32", "Overlay", "VArchive", "Error",
-        ];
-        let mut filter_map = overmax_core::lock_or_recover(filters);
-
-        for key in filter_keys {
-            let active = if key == "All" {
-                filter_map.values().all(|&v| v)
-            } else {
-                *filter_map.get(key).unwrap_or(&true)
-            };
-
-            let filter_btn = egui::Button::new(RichText::new(key).size(Theme::FONT_TINY))
-                .fill(if active {
-                    Color32::from_rgb(0, 150, 180)
-                } else {
-                    Theme::SECTION_BG
-                })
-                .corner_radius(CornerRadius::same(6));
-
-            if ui.add(filter_btn).clicked() {
-                if key == "All" {
-                    let next = !active;
-                    for v in filter_map.values_mut() {
-                        *v = next;
-                    }
-                } else {
-                    let next = !active;
-                    filter_map.insert(key.to_string(), next);
-                }
+        let all = view.shown.iter().all(|shown| *shown);
+        if filter_button(ui, "All", all) {
+            view.shown = [!all; FILTERS.len()];
+        }
+        for ((name, _), shown) in FILTERS.iter().zip(&mut view.shown) {
+            if filter_button(ui, name, *shown) {
+                *shown = !*shown;
             }
         }
     });
 }
 
-fn log_scroll(
-    ui: &mut egui::Ui,
-    lines: &Arc<Mutex<VecDeque<Arc<str>>>>,
-    filters: &Arc<Mutex<std::collections::HashMap<String, bool>>>,
-) {
-    let raw_lines: Vec<Arc<str>> = if let Ok(g) = lines.lock() {
-        g.iter().cloned().collect()
-    } else {
-        Vec::new()
-    };
-
-    let filter_map = overmax_core::lock_or_recover(filters);
-    let filtered_lines: Vec<&Arc<str>> = raw_lines
-        .iter()
-        .filter(|line| {
-            let l = line.as_ref();
-            if l.contains("ERR") || l.contains("Error") || l.contains("fail") {
-                *filter_map.get("Error").unwrap_or(&true)
-            } else if l.contains("[Engine]") || l.contains("[Detection]") {
-                *filter_map.get("Engine").unwrap_or(&true)
-            } else if l.contains("[Win32]") || l.contains("[DPI]") {
-                *filter_map.get("Win32").unwrap_or(&true)
-            } else if l.contains("[Overlay]") {
-                *filter_map.get("Overlay").unwrap_or(&true)
-            } else if l.contains("[V-Archive]") || l.contains("[Sync]") {
-                *filter_map.get("VArchive").unwrap_or(&true)
-            } else {
-                *filter_map.get("Main").unwrap_or(&true)
-            }
+fn filter_button(ui: &mut egui::Ui, name: &str, active: bool) -> bool {
+    let button = egui::Button::new(RichText::new(name).size(Theme::FONT_TINY))
+        .fill(if active {
+            Color32::from_rgb(0, 150, 180)
+        } else {
+            Theme::SECTION_BG
         })
-        .collect();
+        .corner_radius(CornerRadius::same(6));
+    ui.add(button).clicked()
+}
 
+fn log_scroll(ui: &mut egui::Ui, lines: &LogLines, view: &LogView) {
+    let lines = match &view.frozen {
+        Some(frozen) => frozen.clone(),
+        None => overmax_core::lock_or_recover(lines).clone(),
+    };
     Frame::new()
         .fill(Color32::from_rgb(12, 14, 20))
         .stroke(Stroke::new(1.0_f32, Color32::from_rgb(30, 35, 48)))
@@ -591,27 +611,42 @@ fn log_scroll(
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
-                    for line in filtered_lines {
-                        let text = line.as_ref();
-                        let color = if text.contains("ERR")
-                            || text.contains("Error")
-                            || text.contains("fail")
-                        {
-                            Color32::from_rgb(255, 100, 100)
-                        } else if text.contains("[Win32]") || text.contains("[DPI]") {
-                            Color32::from_rgb(180, 180, 255)
-                        } else if text.contains("[Overlay]") {
-                            Theme::TEXT_ACCENT
-                        } else {
-                            Theme::TEXT_PRIMARY
+                    for text in &lines {
+                        let filter = filter_of(text);
+                        if !view.shown[filter] {
+                            continue;
+                        }
+                        let color = match FILTERS[filter].0 {
+                            "Error" => Color32::from_rgb(255, 100, 100),
+                            "Win32" => Color32::from_rgb(180, 180, 255),
+                            "Overlay" => Theme::TEXT_ACCENT,
+                            _ => Theme::TEXT_PRIMARY,
                         };
-
                         ui.label(
-                            RichText::new(text)
+                            RichText::new(text.as_ref())
                                 .font(egui::FontId::monospace(11.0))
                                 .color(color),
                         );
                     }
                 });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_line_belongs_to_the_button_its_tag_says() {
+        let button = |line: &str| FILTERS[filter_of(line)].0;
+
+        assert_eq!(button("[VArchive] 자동 갱신 시작"), "VArchive");
+        assert_eq!(button("[VArchiveClient] 기록 요청 중"), "VArchive");
+        assert_eq!(button("[Sync] 로컬 기록 삭제 완료"), "VArchive");
+        assert_eq!(button("[Detection] 자켓 매칭"), "Engine");
+        assert_eq!(button("[UI] open settings"), "Main");
+        assert_eq!(button("[VArchive] 업로드 실패: x"), "Error");
+        assert_eq!(button("[Settings] save failed: x"), "Error");
+        assert_eq!(button("[IPC] overlay visibility override"), "Main");
+    }
 }

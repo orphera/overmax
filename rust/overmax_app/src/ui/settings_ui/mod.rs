@@ -3,7 +3,7 @@
 use crate::ui::dialog_theme::{apply_dialog_style, render_dialog_tabs, DialogTheme};
 use eframe::egui::{self, Frame, Margin, RichText, ViewportClass};
 use serde_json::{json, Map, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
@@ -23,11 +23,8 @@ pub struct SettingsUiContext {
     pub root: Arc<std::path::PathBuf>,
     pub paths: Arc<overmax_data::AppPaths>,
     pub current_steam_id: String,
-    pub sync_open: Arc<AtomicBool>,
     pub debug_open: Arc<AtomicBool>,
-    pub scan_pending: Arc<AtomicBool>,
-    pub sync_steam_id: Arc<Mutex<String>>,
-    pub fetch_tx: Sender<(String, String, i32)>,
+    pub commands: Sender<crate::ui::ui_command::UiCommand>,
     pub steam_users:
         Arc<Mutex<std::collections::HashMap<String, crate::system::steam_session::SteamUser>>>,
     pub log_lines: crate::ui::debug_ui::LogLines,
@@ -60,7 +57,6 @@ pub fn render_settings_form(ui: &mut egui::Ui, draft: &mut Value, ctx: &Settings
     let mut active = ui.data(|d| d.get_temp::<usize>(id).unwrap_or(0));
     render_dialog_tabs(
         ui,
-        "settings_tabs",
         &[
             crate::t!("settings-tab-general"),
             crate::t!("settings-tab-recommend"),
@@ -100,13 +96,6 @@ pub fn render_settings_deferred(
                     .inner_margin(Margin::same(DialogTheme::PANEL_PADDING as i8)),
             )
             .show(ui, |ui| render_settings_form(ui, draft, settings_ctx));
-    }
-}
-
-pub fn close_if_requested(ctx: &egui::Context, open: &Arc<AtomicBool>) {
-    if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
-        open.store(false, Ordering::Relaxed);
-        ctx.request_repaint_of(ctx.parent_viewport_id());
     }
 }
 
@@ -160,4 +149,60 @@ fn user_entry_mut<'a>(draft: &'a mut Value, steam_id: &str) -> &'a mut Map<Strin
     entry
         .as_object_mut()
         .expect("entry must be verified as a JSON Object")
+}
+
+/// 입력칸에 친 글을 저장할 값으로 바꾼다. 앞뒤 공백을 떼고, 쓸 수 없는 포트는 `saved`의 값으로 되돌린다.
+pub fn finish_typing(draft: &mut Value, saved: &Value) {
+    let trim = |value: Option<&mut Value>| {
+        if let Some(Value::String(text)) = value {
+            *text = text.trim().to_string();
+        }
+    };
+    trim(draft.pointer_mut("/recommend_provider/url"));
+    trim(draft.pointer_mut("/recommend_provider/name"));
+    if let Some(Value::Object(accounts)) = draft.pointer_mut("/varchive/user_map") {
+        for account in accounts.values_mut() {
+            trim(account.get_mut("v_id"));
+            trim(account.get_mut("account_path"));
+        }
+    }
+    if let Some(port) = draft.pointer_mut("/ipc/port") {
+        if let Value::String(text) = port {
+            *port = match advanced::parse_port(text) {
+                Some(number) => json!(number),
+                None => saved["ipc"]["port"].clone(),
+            };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_text_is_trimmed_and_checked_only_when_saved() {
+        let saved = json!({"ipc": {"port": 30110}});
+        let typed = |port: &str| {
+            let mut draft = json!({
+                "ipc": {"port": port},
+                "recommend_provider": {"url": " http://a ", "name": "My Server "},
+                "varchive": {"user_map": {"1": {"v_id": " me", "account_path": "C:/My Docs/a.txt "}}},
+            });
+            finish_typing(&mut draft, &saved);
+            draft
+        };
+
+        assert_eq!(
+            typed(" 8080"),
+            json!({
+                "ipc": {"port": 8080},
+                "recommend_provider": {"url": "http://a", "name": "My Server"},
+                "varchive": {"user_map": {"1": {"v_id": "me", "account_path": "C:/My Docs/a.txt"}}},
+            })
+        );
+        for wrong in ["80", "70000", "", "port"] {
+            assert_eq!(typed(wrong)["ipc"]["port"], json!(30110), "{wrong}");
+        }
+    }
 }

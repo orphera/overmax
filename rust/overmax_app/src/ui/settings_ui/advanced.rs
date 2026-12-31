@@ -1,16 +1,14 @@
 //! 설정 창의 고급 탭: 저장 위치·디버그·IPC·캡처·업데이트.
 
 #[cfg(target_os = "windows")]
-use crate::ui::dialog_theme::segmented_row;
+use crate::ui::dialog_theme::choice_row;
 use crate::ui::dialog_theme::{
     field_row, section_card, setting_row, text_input_with_button, DialogTheme,
 };
 use eframe::egui::{self, Color32, RichText};
-#[cfg(target_os = "windows")]
-use eframe::egui::{CornerRadius, Stroke};
 
 use super::{object_section_mut, SettingsUiContext};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 
 pub(super) fn advanced_tab(ui: &mut egui::Ui, draft: &mut Value, ctx: &SettingsUiContext) {
@@ -21,7 +19,7 @@ pub(super) fn advanced_tab(ui: &mut egui::Ui, draft: &mut Value, ctx: &SettingsU
         storage_section(ui, ctx);
     });
     section_card(ui, crate::t!("settings-diagnostics"), |ui| {
-        debug_section(ui, draft, ctx);
+        debug_section(ui, ctx);
     });
     section_card(ui, crate::t!("settings-screen-capture"), |ui| {
         #[cfg(all(target_os = "linux", feature = "portal-capture"))]
@@ -118,7 +116,7 @@ fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn debug_section(ui: &mut egui::Ui, draft: &mut Value, ctx: &SettingsUiContext) {
+fn debug_section(ui: &mut egui::Ui, ctx: &SettingsUiContext) {
     let mut is_open = ctx.debug_open.load(Ordering::Relaxed);
 
     setting_row(
@@ -131,10 +129,8 @@ fn debug_section(ui: &mut egui::Ui, draft: &mut Value, ctx: &SettingsUiContext) 
                 .on_hover_text(crate::t!("settings-debug-window-desc"))
                 .changed()
             {
-                let debug_obj = object_section_mut(draft, "debug");
-                debug_obj.insert("enabled".to_string(), Value::Bool(is_open));
                 ctx.debug_open.store(is_open, Ordering::Relaxed);
-                ui.ctx().request_repaint();
+                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
             }
         },
     );
@@ -248,42 +244,41 @@ fn ipc_section(ui: &mut egui::Ui, draft: &mut Value, ctx: &SettingsUiContext) {
         });
 
         // ── 포트 설정 ──
-        let current_port = ipc_obj.get("port").and_then(Value::as_u64).unwrap_or(30110);
-        let mut port_text = port_draft_text(ipc_obj, current_port);
+        // 치는 동안에는 글자 그대로 두고, 저장할 때 `finish_typing`이 숫자로 바꾼다.
+        let mut port_text = match ipc_obj.get("port") {
+            Some(Value::String(text)) => text.clone(),
+            Some(port) => port.to_string(),
+            None => String::new(),
+        };
         ui.add_space(DialogTheme::GAP_SM);
         setting_row(
             ui,
             crate::t!("settings-ipc-port"),
             crate::t!("settings-ipc-port-hint"),
             |ui| {
+                let text_color = parse_port(&port_text)
+                    .is_none()
+                    .then_some(DialogTheme::TEXT_WARN);
                 let text_edit = egui::TextEdit::singleline(&mut port_text)
                     .font(egui::FontId::new(
                         DialogTheme::FONT_BODY,
                         egui::FontFamily::Monospace,
                     ))
+                    .text_color_opt(text_color)
                     .vertical_align(egui::Align::Center);
                 let response =
                     ui.add_sized(egui::vec2(90.0, DialogTheme::CONTROL_HEIGHT), text_edit);
                 if response.changed() {
-                    let cleaned: String =
-                        port_text.chars().filter(|c| c.is_ascii_digit()).collect();
-                    if let Ok(port) = cleaned.parse::<u16>() {
-                        if (1024..=65535).contains(&port) {
-                            ipc_obj.insert("port".to_string(), json!(port));
-                        }
-                    }
+                    ipc_obj.insert("port".to_string(), json!(port_text));
                 }
             },
         );
     }
 }
 
-/// 포트 임시 편집 문자열. 확정된 값과 다른 미완성 입력을 유지하기 위한 최소 장치.
-fn port_draft_text(ipc_obj: &Map<String, Value>, fallback: u64) -> String {
-    match ipc_obj.get("port").and_then(Value::as_u64) {
-        Some(p) => p.to_string(),
-        None => fallback.to_string(),
-    }
+/// 쓸 수 있는 포트 번호(1024 이상)로 읽는다.
+pub(super) fn parse_port(text: &str) -> Option<u16> {
+    text.trim().parse().ok().filter(|port| *port >= 1024)
 }
 
 fn capture_section(ui: &mut egui::Ui, draft: &mut Value) {
@@ -297,44 +292,22 @@ fn capture_section(ui: &mut egui::Ui, draft: &mut Value) {
             .unwrap_or("auto")
             .to_string();
 
-        segmented_row(
+        let engines = [
+            (crate::t!("settings-capture-mode-auto"), "auto"),
+            (crate::t!("settings-capture-mode-dxgi"), "dxgi"),
+            (crate::t!("settings-capture-mode-gdi"), "gdi"),
+        ];
+        if let Some(engine) = choice_row(
             ui,
             crate::t!("settings-capture-method-win"),
             crate::t!("settings-capture-engine-hint"),
-            |ui| {
-                ui.horizontal(|ui| {
-                    ui.style_mut().spacing.item_spacing.x = DialogTheme::GAP_XS;
-                    ui.spacing_mut().button_padding = egui::vec2(6.0, 4.0);
-
-                    // right_to_left 이므로 역순으로 추가하여 화면에는 [자동 | DXGI | GDI] 순으로 배치
-                    for (label, val) in [
-                        (crate::t!("settings-capture-mode-gdi"), "gdi"),
-                        (crate::t!("settings-capture-mode-dxgi"), "dxgi"),
-                        (crate::t!("settings-capture-mode-auto"), "auto"),
-                    ] {
-                        let is_active = engine == val;
-                        let btn = egui::Button::new(
-                            RichText::new(label).size(DialogTheme::FONT_BODY).strong(),
-                        )
-                        .fill(if is_active {
-                            DialogTheme::BG_CONTROL_ACTIVE
-                        } else {
-                            DialogTheme::BG_CONTROL
-                        })
-                        .stroke(Stroke::new(1.0, DialogTheme::BG_CARD_STROKE))
-                        .corner_radius(CornerRadius::same(DialogTheme::R_SM))
-                        .wrap_mode(egui::TextWrapMode::Extend);
-
-                        if ui
-                            .add_sized(egui::vec2(108.0, DialogTheme::CONTROL_HEIGHT), btn)
-                            .clicked()
-                        {
-                            screen_capture.insert("engine".into(), json!(val));
-                        }
-                    }
-                });
-            },
-        );
+            "",
+            108.0,
+            &engines,
+            engine.as_str(),
+        ) {
+            screen_capture.insert("engine".into(), json!(engine));
+        }
 
         ui.add_space(DialogTheme::GAP_MD);
     }

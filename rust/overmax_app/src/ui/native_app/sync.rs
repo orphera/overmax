@@ -1,12 +1,11 @@
 //! V-Archive 동기화: 기록 스캔·업로드·삭제·조회 요청 처리와 자동 업로드.
 
 use overmax_core::PlayContext;
-use overmax_data::SyncCandidate;
-use std::sync::atomic::Ordering;
+use overmax_data::{RecordKey, SyncCandidate};
 use std::sync::Arc;
 
-use crate::system::steam_session;
 use crate::ui::debug_ui;
+use crate::ui::ui_command::UiCommand;
 use crate::ui::upload_history_ui;
 use eframe::egui;
 use overmax_data::config::varchive_account::{
@@ -17,64 +16,36 @@ use overmax_runtime::varchive_jobs::{UploadCacheError, UploadOutcome};
 use super::NativeApp;
 
 impl NativeApp {
-    pub(crate) fn poll_delete_requests(&mut self, ctx: &egui::Context) {
-        while let Ok(key) = self.sync_channels.delete_req_rx.try_recv() {
-            let cand = self
-                .sync_state
-                .candidates
-                .lock()
-                .ok()
-                .and_then(|g| g.iter().find(|c| c.matches_key(&key)).cloned());
-            if let Some(c) = cand {
-                let pattern = format!("{} ({} {})", c.song_name, c.button_mode, c.difficulty);
-                let deleted =
-                    self.record_manager
-                        .try_delete(c.song_id, c.button_mode, c.difficulty);
-                let line = match &deleted {
-                    Ok(true) => format!("[Sync] 로컬 기록 삭제 완료: {pattern}"),
-                    Ok(false) => format!("[Sync] 지울 로컬 기록이 없음: {pattern}"),
-                    Err(e) => format!("[Sync] 로컬 기록 삭제 실패: {pattern}: {e}"),
-                };
-                debug_ui::push_log(&self.debug_state.log_lines, self.max_log_lines(), line);
-                if deleted == Ok(true) {
-                    self.spawn_scan(ctx.clone());
-                    self.refresh_overlay_data();
-                }
-            }
-        }
+    pub(crate) fn sync_candidate(&self, key: &RecordKey) -> Option<SyncCandidate> {
+        overmax_core::lock_or_recover(&self.sync_state.candidates)
+            .iter()
+            .find(|candidate| candidate.matches_key(key))
+            .cloned()
     }
 
-    pub(crate) fn poll_scan_requests(&mut self, ctx: &egui::Context) {
-        if self.ui_state.scan_pending.swap(false, Ordering::Relaxed) {
-            if let Ok(mut s) = self.sync_state.status.lock() {
-                *s = crate::t!("status-scanning").to_string();
-            }
+    pub(crate) fn delete_record(&mut self, c: &SyncCandidate, ctx: &egui::Context) {
+        let pattern = format!("{} ({} {})", c.song_name, c.button_mode, c.difficulty);
+        let deleted = self
+            .record_manager
+            .try_delete(c.song_id, c.button_mode, c.difficulty);
+        let line = match &deleted {
+            Ok(true) => format!("[Sync] 로컬 기록 삭제 완료: {pattern}"),
+            Ok(false) => format!("[Sync] 지울 로컬 기록이 없음: {pattern}"),
+            Err(e) => format!("[Sync] 로컬 기록 삭제 실패: {pattern}: {e}"),
+        };
+        debug_ui::push_log(&self.debug_state.log_lines, self.max_log_lines(), line);
+        if deleted == Ok(true) {
             self.spawn_scan(ctx.clone());
+            self.refresh_overlay_data();
         }
     }
-
-    pub(crate) fn poll_upload_requests(&mut self, ctx: &egui::Context) {
-        while let Ok(key) = self.sync_channels.upload_req_rx.try_recv() {
-            let cand = self
-                .sync_state
-                .candidates
-                .lock()
-                .ok()
-                .and_then(|g| g.iter().find(|c| c.matches_key(&key)).cloned());
-            if let Some(c) = cand {
-                self.spawn_upload(c, false, ctx.clone());
-            }
-        }
-    }
-
     pub(crate) fn drain_sync_scan(&self) {
         while let Ok(res) = self.sync_channels.sync_rx.try_recv() {
             match res {
                 Ok(list) => {
                     let n = list.len();
-                    if let Ok(mut g) = self.sync_state.candidates.lock() {
-                        *g = list;
-                    }
+                    *overmax_core::lock_or_recover(&self.sync_state.candidates) = list;
+                    overmax_core::lock_or_recover(&self.sync_state.upload_results).clear();
                     if let Ok(mut s) = self.sync_state.status.lock() {
                         *s = crate::t!("candidate-count", n = n as i64);
                     }
@@ -138,13 +109,12 @@ impl NativeApp {
                 None => msg.clone(),
             };
             history_record.message = result_msg.clone();
-            let mut matched_candidate = false;
-            if let Ok(mut list) = self.sync_state.candidates.lock() {
-                if let Some(c) = list.iter_mut().find(|item| item.matches_key(&key)) {
-                    c.upload_status = status.clone();
-                    c.upload_message = result_msg.clone();
-                    matched_candidate = true;
-                }
+            let matched_candidate = overmax_core::lock_or_recover(&self.sync_state.candidates)
+                .iter()
+                .any(|candidate| candidate.matches_key(&key));
+            if matched_candidate {
+                overmax_core::lock_or_recover(&self.sync_state.upload_results)
+                    .insert(key, format!("{status} {result_msg}"));
             }
             self.record_db.insert_upload_history(&history_record);
             self.upload_history.push(history_record);
@@ -175,7 +145,7 @@ impl NativeApp {
         }
     }
 
-    fn spawn_scan(&self, ctx: egui::Context) {
+    pub(crate) fn spawn_scan(&self, ctx: egui::Context) {
         overmax_runtime::varchive_jobs::spawn_scan(
             self.paths.songs_json(),
             self.record_db.clone(),
@@ -185,17 +155,17 @@ impl NativeApp {
         );
     }
 
-    fn spawn_upload(&self, candidate: SyncCandidate, is_quick_upload: bool, ctx: egui::Context) {
+    pub(crate) fn spawn_upload(
+        &self,
+        candidate: SyncCandidate,
+        is_quick_upload: bool,
+        ctx: egui::Context,
+    ) {
         let key = candidate.key();
         let settings = self.settings.get_merged();
         let steam = self.current_steam_id();
         let account_path = account_path_for_steam(&settings, &steam);
-        let v_id = settings
-            .varchive
-            .user_map
-            .get(&steam)
-            .and_then(|u| u.v_id.clone())
-            .unwrap_or_default();
+        let v_id = varchive_user_id(&settings, &steam).unwrap_or_default();
         let tx = self.sync_channels.upload_res_tx.clone();
         let button_mode = candidate.button_mode;
         let uploaded = (
@@ -305,37 +275,16 @@ impl NativeApp {
     }
 
     pub(crate) fn handle_auto_refresh(&mut self) {
-        let settings = self.settings.get_merged();
-        let varchive = &settings.varchive;
-
-        let sid = steam_session::most_recent_steam_id().unwrap_or_default();
-        if sid.is_empty() {
+        let Some(v_id) = self.varchive_user_id() else {
             return;
-        }
-
-        let v_id = varchive
-            .user_map
-            .get(&sid)
-            .and_then(|u| u.v_id.as_deref())
-            .unwrap_or("");
-
-        if !v_id.is_empty() {
-            debug_ui::push_log(
-                &self.debug_state.log_lines,
-                self.max_log_lines(),
-                format!("[VArchive] 자동 갱신 시작 (SteamID: {sid})"),
-            );
-            let _ = self
-                .sync_channels
-                .fetch_req_tx
-                .send((sid, v_id.to_string(), 0));
-        }
-    }
-
-    pub(crate) fn poll_fetch_requests(&mut self, ctx: &egui::Context) {
-        while let Ok((steam_id, v_id, button)) = self.sync_channels.fetch_req_rx.try_recv() {
-            self.spawn_fetch(steam_id, v_id, button, ctx.clone());
-        }
+        };
+        let steam_id = self.current_steam_id();
+        debug_ui::push_log(
+            &self.debug_state.log_lines,
+            self.max_log_lines(),
+            format!("[VArchive] 자동 갱신 시작 (SteamID: {steam_id})"),
+        );
+        let _ = self.ui_cmd_tx.send(UiCommand::FetchRecords { v_id });
     }
 
     pub(crate) fn drain_fetch_results(&mut self) {
@@ -360,13 +309,13 @@ impl NativeApp {
         }
     }
 
-    fn spawn_fetch(&self, steam_id: String, v_id: String, button: i32, ctx: egui::Context) {
+    pub(crate) fn spawn_fetch(&self, v_id: String, ctx: egui::Context) {
         let log_lines = self.debug_state.log_lines.clone();
         let max_lines = self.max_log_lines();
         overmax_runtime::varchive_jobs::spawn_fetch(
-            steam_id,
+            self.current_steam_id(),
             v_id,
-            button,
+            0,
             self.record_db.clone(),
             self.sync_channels.fetch_res_tx.clone(),
             Arc::new(move |line: String| debug_ui::push_log(&log_lines, max_lines, line)),

@@ -17,7 +17,6 @@ impl DialogTheme {
     pub const BG_CONTROL: Color32 = Color32::from_rgb(28, 36, 56);
     pub const BG_CONTROL_ACTIVE: Color32 = Color32::from_rgb(60, 80, 120);
     pub const BG_CONTROL_HOVER: Color32 = Color32::from_rgb(45, 60, 92);
-    pub const BG_ACCENT_BTN: Color32 = Color32::from_rgb(255, 209, 102);
 
     // Text Colors
     pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(240, 244, 255);
@@ -29,7 +28,6 @@ impl DialogTheme {
     // Action & Status Colors
     pub const PRIMARY: Color32 = Color32::from_rgb(255, 209, 102);
     pub const SECONDARY: Color32 = Color32::from_rgb(60, 80, 120);
-    pub const DANGER: Color32 = Color32::from_rgb(255, 75, 75);
 
     // Unified Corner Radius
     pub const R_SM: u8 = 6;
@@ -50,7 +48,6 @@ impl DialogTheme {
     pub const FONT_SECTION: f32 = 14.5;
     pub const FONT_BODY: f32 = 13.0;
     pub const FONT_HINT: f32 = 11.5;
-    pub const FONT_TINY: f32 = 10.5;
 }
 
 /// Applies unified secondary window styling.
@@ -157,35 +154,59 @@ pub fn setting_row(
     });
 }
 
-/// Standard Layout Pattern 2: Segmented Option Row (Title & Hint on left, Buttons right-aligned).
-pub fn segmented_row(
+/// 여러 값 중 하나를 고르는 버튼 줄. `options`는 화면에 보이는 순서대로 넘긴다.
+/// 누른 값을 돌려준다. 버튼 폭은 `min_width`와 가장 긴 라벨 중 큰 쪽으로 통일한다.
+pub fn choice_row<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     title: &str,
     hint: &str,
-    add_buttons: impl FnOnce(&mut egui::Ui),
-) {
-    ui.horizontal(|ui| {
-        ui.set_min_width(ui.available_width());
-        ui.vertical(|ui| {
-            ui.label(
-                RichText::new(title)
-                    .color(DialogTheme::TEXT_PRIMARY)
-                    .size(DialogTheme::FONT_BODY)
-                    .strong(),
-            );
-            if !hint.is_empty() {
-                ui.label(
-                    RichText::new(hint)
-                        .color(DialogTheme::TEXT_MUTED)
-                        .size(DialogTheme::FONT_HINT),
-                );
+    hover: &str,
+    min_width: f32,
+    options: &[(&str, T)],
+    current: T,
+) -> Option<T> {
+    let mut selected = None;
+    setting_row(ui, title, hint, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = DialogTheme::GAP_XS;
+            ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
+
+            let font = egui::FontId::proportional(DialogTheme::FONT_BODY);
+            let text_width = |text: &str| {
+                let galley =
+                    ui.painter()
+                        .layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE);
+                galley.size().x + 2.0 * ui.spacing().button_padding.x + 4.0
+            };
+            let width = options
+                .iter()
+                .map(|(text, _)| text_width(text))
+                .fold(min_width, f32::max);
+
+            // 줄이 오른쪽부터 채워지므로 뒤에서부터 넣는다.
+            for (text, value) in options.iter().rev() {
+                let button =
+                    egui::Button::new(RichText::new(*text).size(DialogTheme::FONT_BODY).strong())
+                        .fill(if *value == current {
+                            DialogTheme::BG_CONTROL_ACTIVE
+                        } else {
+                            DialogTheme::BG_CONTROL
+                        })
+                        .stroke(Stroke::new(1.0, DialogTheme::BG_CARD_STROKE))
+                        .corner_radius(CornerRadius::same(DialogTheme::R_SM))
+                        .wrap_mode(egui::TextWrapMode::Extend);
+                let mut response =
+                    ui.add_sized(egui::vec2(width, DialogTheme::CONTROL_HEIGHT), button);
+                if !hover.is_empty() {
+                    response = response.on_hover_text(hover);
+                }
+                if response.clicked() {
+                    selected = Some(*value);
+                }
             }
         });
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            add_buttons(ui);
-        });
     });
+    selected
 }
 
 /// Renders an RTL-friendly slider where the formatted value text is placed at the right edge
@@ -227,7 +248,7 @@ pub fn rtl_slider(
     changed
 }
 
-/// Standard Layout Pattern 3: Vertical Field Row (Label & Hint on line 1, Full-width input on line 2).
+/// Standard Layout Pattern 2: Vertical Field Row (Label & Hint on line 1, Full-width input on line 2).
 pub fn field_row(
     ui: &mut egui::Ui,
     label: &str,
@@ -328,12 +349,7 @@ pub fn text_input_full(ui: &mut egui::Ui, text: &mut String, hint_text: &str) ->
 }
 
 /// Standardized Pill Tabs for Secondary Dialogs.
-pub fn render_dialog_tabs(
-    ui: &mut egui::Ui,
-    _id_source: &str,
-    labels: &[&str],
-    active: &mut usize,
-) {
+pub fn render_dialog_tabs(ui: &mut egui::Ui, labels: &[&str], active: &mut usize) {
     ui.horizontal(|ui| {
         ui.style_mut().spacing.item_spacing.x = DialogTheme::GAP_XS;
 

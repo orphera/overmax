@@ -5,8 +5,8 @@ use eframe::egui;
 
 use crate::ui::debug_ui;
 use crate::ui::native_app::NativeApp;
-use crate::ui::native_app_viewports::{read_overlay_settings, OverlaySettingsSnapshot};
 use crate::ui::overlay_ui;
+use overmax_data::OverlaySettings;
 use overmax_frame::WindowRect;
 use windows_sys::Win32::Foundation::HWND;
 
@@ -35,8 +35,8 @@ fn snap_origin(
 
 impl NativeApp {
     pub(crate) fn render_windows_overlay(&mut self, ui: &mut egui::Ui) {
-        let ovs = read_overlay_settings(&self.settings.merged);
-        let overlay_on = self.overlay_on(ovs.always_visible);
+        let settings = self.settings.get_merged().overlay;
+        let overlay_on = self.overlay_on(settings.always_visible);
         if self.state_tracker.prev_overlay_on.update(overlay_on) {
             debug_ui::push_log(
                 &self.debug_state.log_lines,
@@ -46,7 +46,7 @@ impl NativeApp {
         }
 
         if overlay_on {
-            self.render_overlay_panel(ui, &ovs);
+            self.render_overlay_panel(ui, &settings);
         }
         // Windows 전용: 오버레이 창 가시성 및 최상위 권한 적용 (게임 미실행 시 숨김 처리하여 까만 뷰포트 노출 차단)
         let is_active = self.determine_active_state();
@@ -70,7 +70,9 @@ impl NativeApp {
         }
     }
 
-    fn render_overlay_panel(&mut self, ui: &mut egui::Ui, ovs: &OverlaySettingsSnapshot) {
+    fn render_overlay_panel(&mut self, ui: &mut egui::Ui, settings: &OverlaySettings) {
+        let scale = settings.scale as f32;
+        let snap = settings.position.snap.as_str();
         let local_mouse = super::get_local_mouse_pos(ui.ctx(), self.platform.win_cache.cached_hwnd);
         // 하드웨어 커서가 나타나 가상 커서와 이중으로 보이는 현상을 예방하기 위해 하드웨어 커서를 숨김
         if local_mouse.is_some() {
@@ -89,10 +91,10 @@ impl NativeApp {
         }
 
         // 창이 아직 다른 크기여도 패널은 언제나 제 폭으로 그린다. 창은 그린 뒤에 맞춘다.
-        let width = overlay_ui::BASE_WIDTH * ovs.scale;
+        let width = overlay_ui::BASE_WIDTH * scale;
         let area = egui::Rect::from_min_size(
             ui.max_rect().min,
-            egui::vec2(width, overlay_ui::BASE_HEIGHT * ovs.scale),
+            egui::vec2(width, overlay_ui::BASE_HEIGHT * scale),
         );
         let actions = ui
             .scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
@@ -103,15 +105,15 @@ impl NativeApp {
                         song_label: &self.current_song_label(),
                         pattern_tabs: &self.pattern_tabs,
                         recommendations: &self.recommendations,
-                        scale: ovs.scale,
-                        opacity: ovs.opacity,
+                        scale,
+                        opacity: settings.base_opacity as f32,
                         varchive_upload_needed: self.overlay_upload_needed,
                         varchive_upload_progress: self
                             .auto_upload
                             .progress(std::time::Instant::now()),
                         varchive_account_configured: self.is_varchive_account_configured(),
-                        lite_mode: ovs.is_lite,
-                        is_snap_manual: ovs.snap_position == "manual",
+                        lite_mode: settings.lite_mode,
+                        is_snap_manual: snap == "manual",
                         session_initial_record: self.runtime.record_before_result(&self.session),
                         toast: self.toast.as_ref(),
                     },
@@ -122,7 +124,7 @@ impl NativeApp {
         let stop_drag = actions.restore_game_focus || ui.ctx().input(|i| !i.pointer.any_down());
         let dpi = ui.ctx().pixels_per_point();
         if let Some(cmd) = self.platform.handle_screen_drag(is_drag, stop_drag, dpi) {
-            self.handle_ui_command(cmd);
+            self.handle_ui_command(ui.ctx(), cmd);
         }
         if self.platform.is_dragging {
             ui.ctx().request_repaint();
@@ -134,7 +136,7 @@ impl NativeApp {
                 (rect.height() * dpi).ceil() as i32,
             );
             let margin = (SNAP_MARGIN * dpi) as i32;
-            let origin = snap_origin(&ovs.snap_position, game.rect, size, margin);
+            let origin = snap_origin(snap, game.rect, size, margin);
             if let Some(placed) = self.platform.place_overlay(origin, size) {
                 debug_ui::push_log(
                     &self.debug_state.log_lines,
@@ -144,7 +146,7 @@ impl NativeApp {
             }
         }
         if let Some(command) = actions.command {
-            self.handle_ui_command(command);
+            self.handle_ui_command(ui.ctx(), command);
             ui.ctx().request_repaint();
         }
         if let Some(mouse_pos) = local_mouse {

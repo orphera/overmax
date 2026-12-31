@@ -77,6 +77,7 @@ pub fn run_native_app() -> eframe::Result<()> {
             visuals.window_shadow = eframe::egui::Shadow::NONE;
             visuals.widgets.noninteractive.bg_stroke = eframe::egui::Stroke::NONE;
             cc.egui_ctx.set_visuals(visuals);
+            crate::ui::overlay_theme::hide_layout_guides(&cc.egui_ctx);
             let _ = overlay_ui::install_cjk_fonts(&cc.egui_ctx);
             NativeApp::new(
                 cc.egui_ctx.clone(),
@@ -97,13 +98,11 @@ pub struct SharedUiState {
     pub settings_open: Arc<AtomicBool>,
     pub sync_open: Arc<AtomicBool>,
     pub upload_history_open: Arc<AtomicBool>,
-    pub scan_pending: Arc<AtomicBool>,
 }
 
 pub struct SharedDebugState {
     pub log_lines: debug_ui::LogLines,
-    pub paused: Arc<AtomicBool>,
-    pub filters: Arc<Mutex<std::collections::HashMap<String, bool>>>,
+    pub view: Arc<Mutex<debug_ui::LogView>>,
 }
 
 #[derive(Clone)]
@@ -111,6 +110,8 @@ pub struct SharedSyncState {
     pub steam_id: Arc<Mutex<String>>,
     pub status: Arc<Mutex<String>>,
     pub candidates: Arc<Mutex<Vec<SyncCandidate>>>,
+    /// 후보 목록에서 올린 결과. 다시 찾으면 비운다.
+    pub upload_results: Arc<Mutex<std::collections::HashMap<overmax_data::RecordKey, String>>>,
     pub steam_users: Arc<Mutex<std::collections::HashMap<String, steam_session::SteamUser>>>,
 }
 
@@ -127,40 +128,25 @@ pub(crate) type UploadResultMsg = (
 pub(crate) struct SyncWorkerChannels {
     pub(crate) sync_rx: Receiver<Result<Vec<SyncCandidate>, String>>,
     pub(crate) sync_tx: Sender<Result<Vec<SyncCandidate>, String>>,
-    pub(crate) upload_req_rx: Receiver<overmax_data::RecordKey>,
-    pub(crate) upload_req_tx: Sender<overmax_data::RecordKey>,
     pub(crate) upload_res_rx: Receiver<UploadResultMsg>,
     pub(crate) upload_res_tx: Sender<UploadResultMsg>,
-    pub(crate) fetch_req_rx: Receiver<(String, String, i32)>,
-    pub(crate) fetch_req_tx: Sender<(String, String, i32)>,
     pub(crate) fetch_res_rx: Receiver<(i32, Result<(), String>)>,
     pub(crate) fetch_res_tx: Sender<(i32, Result<(), String>)>,
-    pub(crate) delete_req_rx: Receiver<overmax_data::RecordKey>,
-    pub(crate) delete_req_tx: Sender<overmax_data::RecordKey>,
 }
 
 impl SyncWorkerChannels {
     /// 동기화 워커와 UI 간의 모든 mpsc 채널 쌍을 생성해 번들로 반환한다.
     fn new() -> Self {
         let (sync_tx, sync_rx) = mpsc::channel();
-        let (upload_req_tx, upload_req_rx) = mpsc::channel();
         let (upload_res_tx, upload_res_rx) = mpsc::channel();
-        let (delete_req_tx, delete_req_rx) = mpsc::channel::<overmax_data::RecordKey>();
-        let (fetch_req_tx, fetch_req_rx) = mpsc::channel();
         let (fetch_res_tx, fetch_res_rx) = mpsc::channel();
         Self {
             sync_rx,
             sync_tx,
-            upload_req_rx,
-            upload_req_tx,
             upload_res_rx,
             upload_res_tx,
-            fetch_req_rx,
-            fetch_req_tx,
             fetch_res_rx,
             fetch_res_tx,
-            delete_req_rx,
-            delete_req_tx,
         }
     }
 }
@@ -211,6 +197,7 @@ pub struct NativeApp {
     pub(crate) sync_channels: SyncWorkerChannels,
     pub(crate) detection_rx: Receiver<DetectionOutput>,
     pub(crate) ui_cmd_rx: Receiver<UiCommand>,
+    pub(crate) ui_cmd_tx: Sender<UiCommand>,
     pub(crate) varchive_db: Arc<VArchiveDB>,
     /// IPC 서버가 보는 곡 목록. `varchive_db`가 바뀌면 함께 바꾼다.
     ipc_songs: Arc<Mutex<Arc<VArchiveDB>>>,
@@ -236,7 +223,9 @@ pub struct NativeApp {
     pub(crate) auto_upload: overmax_runtime::auto_upload::AutoUploadScheduler,
     pub(crate) platform: platform::PlatformState,
     pub(crate) toast: Option<crate::ui::components::ToastMessage>,
-    pub(crate) last_detection_output: Option<DetectionOutput>,
+    pub(crate) last_detection: debug_ui::DetectionReadout,
+    #[cfg(all(target_os = "linux", any(debug_assertions, feature = "telemetry")))]
+    pub(crate) last_delivery: Option<overmax_detect::DetectionDeliveryTelemetry>,
     pub(crate) last_telemetry_snapshot: Option<overmax_detect::PipelineTelemetrySnapshot>,
     #[cfg(any(debug_assertions, feature = "telemetry"))]
     pub(crate) runtime_telemetry: Option<Arc<overmax_detect::RuntimeTelemetry>>,
@@ -357,13 +346,6 @@ impl NativeApp {
             image_index_reload_rx,
         );
 
-        let mut filters = std::collections::HashMap::new();
-        filters.insert("[ScreenCapture]".to_string(), true);
-        filters.insert("[Overlay]".to_string(), true);
-        filters.insert("[VArchive]".to_string(), true);
-        filters.insert("[WindowTracker]".to_string(), true);
-        filters.insert("[Main]".to_string(), true);
-
         // IPC 서버 매니저 (설정 OFF가 기본 — enabled 시에만 바인딩됨)
         let (ipc_cmd_tx, ipc_cmd_rx) = mpsc::channel();
         let ipc_songs = Arc::new(Mutex::new(varchive_db.clone()));
@@ -389,19 +371,18 @@ impl NativeApp {
             settings_open: settings_open.clone(),
             sync_open: sync_open.clone(),
             upload_history_open: upload_history_open.clone(),
-            scan_pending: Arc::new(AtomicBool::new(false)),
         };
 
         let debug_state = SharedDebugState {
             log_lines: Arc::new(Mutex::new(VecDeque::new())),
-            paused: Arc::new(AtomicBool::new(false)),
-            filters: Arc::new(Mutex::new(filters)),
+            view: Default::default(),
         };
 
         let sync_state = SharedSyncState {
             steam_id: Arc::new(Mutex::new(steam0)),
             status: Arc::new(Mutex::new(String::new())),
             candidates: Arc::new(Mutex::new(Vec::new())),
+            upload_results: Default::default(),
             steam_users: Arc::new(Mutex::new(
                 steam_session::all_login_users()
                     .into_iter()
@@ -428,6 +409,7 @@ impl NativeApp {
             sync_channels,
             detection_rx,
             ui_cmd_rx,
+            ui_cmd_tx,
             varchive_db,
             sheet_meta,
             startup_cache_manager,
@@ -448,7 +430,9 @@ impl NativeApp {
             auto_upload: Default::default(),
             platform,
             toast: None,
-            last_detection_output: None,
+            last_detection: Default::default(),
+            #[cfg(all(target_os = "linux", any(debug_assertions, feature = "telemetry")))]
+            last_delivery: None,
             last_telemetry_snapshot: None,
             #[cfg(any(debug_assertions, feature = "telemetry"))]
             runtime_telemetry,
@@ -507,11 +491,6 @@ impl NativeApp {
         while self.game_found_rx.try_recv().is_ok() {
             self.refresh_steam_session("게임 창 발견");
         }
-    }
-
-    #[inline]
-    pub fn paths(&self) -> &AppPaths {
-        &self.paths
     }
 
     fn current_steam_id(&self) -> String {

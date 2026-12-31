@@ -2,13 +2,14 @@
 //! 메인 오버레이와 같은 헤더 룩(Theme, 같은 버튼 크기·라운드)을 쓰며, 제목표시줄 없이(프레임리스)
 //! 헤더에서 드래그하고 헤더의 ✕로 닫는다.
 
+use crate::ui::native_app_viewports::close_window;
 use crate::ui::overlay_theme::Theme;
 use eframe::egui::{
     self, Align, Align2, CornerRadius, FontId, Frame, Layout, Margin, RichText, Sense, TextWrapMode,
 };
 use overmax_data::{UploadHistoryRecord, UPLOAD_HISTORY_LIMIT};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -60,14 +61,6 @@ fn format_timestamp(unix_secs: i64, offset: time::UtcOffset) -> String {
         local.hour(),
         local.minute()
     )
-}
-
-/// Esc 또는 OS 닫기 요청 시 창을 닫는다.
-pub fn close_if_requested(ctx: &egui::Context, open: &Arc<AtomicBool>) {
-    if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
-        open.store(false, Ordering::Relaxed);
-        ctx.request_repaint_of(ctx.parent_viewport_id());
-    }
 }
 
 /// 창 본문. 창 전체를 패널 색으로 채운 뒤 헤더(제목 드래그 · ✕ 닫기)와 기록 카드 목록을 그린다.
@@ -188,7 +181,7 @@ fn render_header(ui: &mut egui::Ui, open: &Arc<AtomicBool>, scale: f32) -> bool 
         .on_hover_text(crate::t!("upload-history-close"))
         .clicked()
     {
-        open.store(false, Ordering::Relaxed);
+        close_window(ui.ctx(), open);
     }
     drag.dragged()
 }

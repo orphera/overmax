@@ -14,7 +14,7 @@ pub const BASE_WIDTH: f32 = 360.0;
 pub const BASE_HEIGHT: f32 = 380.0;
 pub const LITE_BASE_HEIGHT: f32 = 60.0;
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone)]
 pub struct OverlayActions {
     pub start_drag: bool,
     pub restore_game_focus: bool,
@@ -92,16 +92,6 @@ pub struct OverlayProps<'a> {
 }
 
 pub fn draw_overlay_panel(ui: &mut egui::Ui, props: &OverlayProps) -> OverlayActions {
-    // 레이아웃 경고(노란 선) 강제 비활성화
-    #[cfg(debug_assertions)]
-    {
-        ui.ctx().all_styles_mut(|s| {
-            s.debug.show_expand_width = false;
-            s.debug.show_expand_height = false;
-        });
-        ui.ctx().set_debug_on_hover(false);
-    }
-
     ui.set_opacity(props.opacity);
 
     if props.lite_mode {
@@ -118,7 +108,6 @@ pub fn draw_overlay_panel(ui: &mut egui::Ui, props: &OverlayProps) -> OverlayAct
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             OverlayHeader::new(props.state, props.song_label, props.pattern_tabs, &px)
-                .upload_history_button()
                 .varchive_upload_needed(props.varchive_upload_needed)
                 .varchive_upload_progress(props.varchive_upload_progress)
                 .varchive_account_configured(props.varchive_account_configured)

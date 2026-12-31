@@ -1,6 +1,6 @@
 use overmax_core::SceneType;
-use overmax_data::ImageIndexDb;
-use overmax_detect::build_virtual_atlas_for_side;
+use overmax_data::{ImageIndexDb, Settings};
+use overmax_detect::{build_virtual_atlas_for_side, STABLE_READS};
 use overmax_engine::DetectionPipeline;
 use overmax_frame::CapturedFrame;
 use overmax_tools::{image_files, load_frame};
@@ -10,6 +10,9 @@ use std::fs;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
+
+/// 화면 확인과 rate 판독의 최소 간격보다 길다.
+const READ_INTERVAL_SEC: f64 = 0.5;
 
 #[derive(PartialEq)]
 struct Verdict {
@@ -33,17 +36,20 @@ impl Verdict {
 fn run_detection(
     pipeline: &mut DetectionPipeline,
     mut next_frame: impl FnMut(&DetectionPipeline) -> CapturedFrame,
-    now: f64,
+    mut now: f64,
     song_titles: &HashMap<i32, String>,
 ) -> Verdict {
     pipeline.reset();
-    let f = next_frame(pipeline);
-    pipeline.detect(&f, now - 4.0);
-    let f = next_frame(pipeline);
-    pipeline.detect(&f, now - 2.0);
-    let f = next_frame(pipeline);
-    let out = pipeline.detect(&f, now);
-
+    let mut read = |pipeline: &mut DetectionPipeline| {
+        now += READ_INTERVAL_SEC;
+        let frame = next_frame(pipeline);
+        pipeline.detect(&frame, now)
+    };
+    // 화면을 알아보는 첫 번에 더해, 앱이 확정하는 데 필요한 만큼 읽는다.
+    for _ in 0..STABLE_READS {
+        read(pipeline);
+    }
+    let out = read(pipeline);
     let song_id = match out.current_song_id {
         Some(id) => id.to_string(),
         None => "None".to_string(),
@@ -60,12 +66,13 @@ fn run_detection(
     if let Some(ref ctx) = out.state.context {
         mode = ctx.mode.to_string();
         diff = ctx.diff.to_string();
-        let mc_suffix = if ctx.is_max_combo { " (MAX COMBO)" } else { "" };
-        info = if ctx.rate > 0.0 {
-            format!("{:.2}%{}", ctx.rate, mc_suffix)
+        let max_combo = if ctx.is_max_combo { " (MAX COMBO)" } else { "" };
+        let unconfirmed = if out.state.is_stable {
+            ""
         } else {
-            format!("Stable{}", mc_suffix)
+            " (not confirmed)"
         };
+        info = format!("{:.2}%{max_combo}{unconfirmed}", ctx.rate);
     }
 
     Verdict {
@@ -101,7 +108,8 @@ fn main() {
 
     // 2. 이미지 DB 로드
     let db_path = "cache/image_index.db";
-    let mut image_db = ImageIndexDb::new(db_path, 0.75);
+    let threshold = Settings::default().jacket_matcher.similarity_threshold;
+    let mut image_db = ImageIndexDb::new(db_path, threshold as f32);
 
     if image_db.load().is_err() {
         eprintln!("Error: Failed to load image index DB.");

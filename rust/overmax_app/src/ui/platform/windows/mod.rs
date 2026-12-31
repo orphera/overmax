@@ -255,6 +255,7 @@ unsafe extern "system" fn overlay_subclass_proc(
     const WM_NCCALCSIZE: u32 = 0x0083;
     const WM_NCPAINT: u32 = 0x0085;
     const WM_NCACTIVATE: u32 = 0x0086;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, STYLESTRUCT, WM_STYLECHANGING};
 
     if msg == WM_NCCALCSIZE && wparam != 0 {
         // 비클라이언트(캡션 버튼/상단 테두리) 영역을 0으로 만들어 DWM 캡션 렌더링을 완전히 제거
@@ -265,6 +266,10 @@ unsafe extern "system" fn overlay_subclass_proc(
     }
     if msg == WM_NCACTIVATE {
         return 1;
+    }
+    // winit은 창 상태가 바뀔 때 확장 스타일을 통째로 다시 쓰고, 거기에는 이 둘이 없다.
+    if msg == WM_STYLECHANGING && wparam as i32 == GWL_EXSTYLE {
+        (*(lparam as *mut STYLESTRUCT)).styleNew |= OVERLAY_EX_STYLE;
     }
 
     DefSubclassProc(hwnd, msg, wparam, lparam)
@@ -289,10 +294,13 @@ unsafe extern "system" fn nccalcsize_subclass_proc(
 
 const OVERLAY_TITLE: &str = "Overmax";
 
+/// 클릭해도 게임의 포커스를 가져오지 않고, 작업 전환 목록에도 나오지 않는다.
+const OVERLAY_EX_STYLE: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WS_EX_NOACTIVATE
+    | windows_sys::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWINDOW;
+
 /// 메인 오버레이 창: 비활성 툴윈도우 + 포커스 비획득 + 프레임리스 투명 스타일.
 fn setup_overlay_window(hwnd: windows_sys::Win32::Foundation::HWND) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::*;
-    apply_frameless_transparent_style(hwnd, (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) as i32, true);
+    apply_frameless_transparent_style(hwnd, OVERLAY_EX_STYLE as i32, true);
 }
 
 /// 제목으로 찾은 보조 창(업로드 기록 등)을 메인 오버레이와 같은 프레임리스 투명 스타일로 바꾼다.

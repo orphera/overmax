@@ -1,10 +1,6 @@
 use crate::ui::debug_ui;
 use crate::ui::native_app::NativeApp;
 use eframe::egui;
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex};
 
 impl NativeApp {
     pub(crate) fn start_log_pump(&mut self, ctx: &egui::Context) {
@@ -12,30 +8,16 @@ impl NativeApp {
             return;
         };
         let lines = self.debug_state.log_lines.clone();
-        let paused = self.debug_state.paused.clone();
         let ctx = ctx.clone();
         let max = self.max_log_lines();
         std::thread::spawn(move || {
             while let Ok(msg) = rx.recv() {
-                if !paused.load(Ordering::Relaxed) {
+                debug_ui::push_log(&lines, max, msg);
+                while let Ok(msg) = rx.try_recv() {
                     debug_ui::push_log(&lines, max, msg);
-                    drain_pending_logs(&lines, &rx, max, &paused);
-                    ctx.request_repaint();
                 }
+                ctx.request_repaint();
             }
         });
-    }
-}
-
-fn drain_pending_logs(
-    lines: &Arc<Mutex<VecDeque<Arc<str>>>>,
-    rx: &Receiver<String>,
-    max_lines: usize,
-    paused: &Arc<AtomicBool>,
-) {
-    while let Ok(msg) = rx.try_recv() {
-        if !paused.load(Ordering::Relaxed) {
-            debug_ui::push_log(lines, max_lines, msg);
-        }
     }
 }

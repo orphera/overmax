@@ -88,8 +88,7 @@ impl NativeApp {
         }
         let open = self.ui_state.debug_open.clone();
         let lines = self.debug_state.log_lines.clone();
-        let paused = self.debug_state.paused.clone();
-        let filters = self.debug_state.filters.clone();
+        let view = self.debug_state.view.clone();
         let title = self.debug_title();
         let app_state = self.build_debug_app_state_snapshot();
 
@@ -101,7 +100,14 @@ impl NativeApp {
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(200));
 
-                debug_ui::render_debug(ui, class, &title, &lines, &paused, &filters, &app_state);
+                debug_ui::render_debug(
+                    ui,
+                    class,
+                    &title,
+                    &lines,
+                    &mut overmax_core::lock_or_recover(&view),
+                    &app_state,
+                );
                 close_if_requested(ui.ctx(), &open);
             },
         );

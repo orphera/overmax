@@ -102,8 +102,7 @@ pub struct SharedUiState {
 
 pub struct SharedDebugState {
     pub log_lines: debug_ui::LogLines,
-    pub paused: Arc<AtomicBool>,
-    pub filters: Arc<Mutex<std::collections::HashMap<String, bool>>>,
+    pub view: Arc<Mutex<debug_ui::LogView>>,
 }
 
 #[derive(Clone)]
@@ -347,13 +346,6 @@ impl NativeApp {
             image_index_reload_rx,
         );
 
-        let mut filters = std::collections::HashMap::new();
-        filters.insert("[ScreenCapture]".to_string(), true);
-        filters.insert("[Overlay]".to_string(), true);
-        filters.insert("[VArchive]".to_string(), true);
-        filters.insert("[WindowTracker]".to_string(), true);
-        filters.insert("[Main]".to_string(), true);
-
         // IPC 서버 매니저 (설정 OFF가 기본 — enabled 시에만 바인딩됨)
         let (ipc_cmd_tx, ipc_cmd_rx) = mpsc::channel();
         let ipc_songs = Arc::new(Mutex::new(varchive_db.clone()));
@@ -383,8 +375,7 @@ impl NativeApp {
 
         let debug_state = SharedDebugState {
             log_lines: Arc::new(Mutex::new(VecDeque::new())),
-            paused: Arc::new(AtomicBool::new(false)),
-            filters: Arc::new(Mutex::new(filters)),
+            view: Default::default(),
         };
 
         let sync_state = SharedSyncState {

@@ -19,7 +19,7 @@ pub(super) fn advanced_tab(ui: &mut egui::Ui, draft: &mut Value, ctx: &SettingsU
         storage_section(ui, ctx);
     });
     section_card(ui, crate::t!("settings-diagnostics"), |ui| {
-        debug_section(ui, draft, ctx);
+        debug_section(ui, ctx);
     });
     section_card(ui, crate::t!("settings-screen-capture"), |ui| {
         #[cfg(all(target_os = "linux", feature = "portal-capture"))]
@@ -116,7 +116,7 @@ fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn debug_section(ui: &mut egui::Ui, draft: &mut Value, ctx: &SettingsUiContext) {
+fn debug_section(ui: &mut egui::Ui, ctx: &SettingsUiContext) {
     let mut is_open = ctx.debug_open.load(Ordering::Relaxed);
 
     setting_row(
@@ -129,8 +129,6 @@ fn debug_section(ui: &mut egui::Ui, draft: &mut Value, ctx: &SettingsUiContext) 
                 .on_hover_text(crate::t!("settings-debug-window-desc"))
                 .changed()
             {
-                let debug_obj = object_section_mut(draft, "debug");
-                debug_obj.insert("enabled".to_string(), Value::Bool(is_open));
                 ctx.debug_open.store(is_open, Ordering::Relaxed);
                 ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
             }

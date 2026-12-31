@@ -22,10 +22,19 @@ path = "src/bin/verify_groundtruth.rs"
 name = "crop_rois"
 path = "src/bin/crop_rois.rs"
 
+[[bin]]
+name = "verify_pipeline"
+path = "src/bin/verify_pipeline.rs"
+
 [dependencies]
 overmax-core = { path = "../overmax_core" }
+overmax-data = { path = "../overmax_data" }
 overmax-detect = { path = "../overmax_detect" }
+overmax-engine = { path = "../overmax_engine" }
 overmax-frame = { path = "../overmax_frame" }
 overmax-groundtruth = { path = "../overmax_groundtruth" }
 serde_json = "1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Console"] }

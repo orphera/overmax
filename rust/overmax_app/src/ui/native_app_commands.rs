@@ -75,7 +75,7 @@ impl NativeApp {
             if let Ok(guard) = self.ctx_holder.lock() {
                 if let Some(ctx) = guard.as_ref() {
                     ctx.send_viewport_cmd_to(
-                        crate::system::native_helpers::vp_settings(),
+                        crate::ui::native_app_viewports::vp_settings(),
                         eframe::egui::ViewportCommand::Focus,
                     );
                 }
@@ -95,7 +95,7 @@ impl NativeApp {
             if let Ok(guard) = self.ctx_holder.lock() {
                 if let Some(ctx) = guard.as_ref() {
                     ctx.send_viewport_cmd_to(
-                        crate::system::native_helpers::vp_debug(),
+                        crate::ui::native_app_viewports::vp_debug(),
                         eframe::egui::ViewportCommand::Focus,
                     );
                 }
@@ -115,7 +115,7 @@ impl NativeApp {
             if let Ok(guard) = self.ctx_holder.lock() {
                 if let Some(ctx) = guard.as_ref() {
                     ctx.send_viewport_cmd_to(
-                        crate::system::native_helpers::vp_upload_history(),
+                        crate::ui::native_app_viewports::vp_upload_history(),
                         eframe::egui::ViewportCommand::Focus,
                     );
                 }
@@ -132,7 +132,7 @@ impl NativeApp {
             if let Ok(guard) = self.ctx_holder.lock() {
                 if let Some(ctx) = guard.as_ref() {
                     ctx.send_viewport_cmd_to(
-                        crate::system::native_helpers::vp_sync(),
+                        crate::ui::native_app_viewports::vp_sync(),
                         eframe::egui::ViewportCommand::Focus,
                     );
                 }

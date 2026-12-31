@@ -323,10 +323,7 @@ impl NativeApp {
             debug_ui::push_log(
                 &self.debug_state.log_lines,
                 self.max_log_lines(),
-                format!(
-                    "[VArchive] 자동 갱신 시작 (SteamID: {}, V-ID: {})",
-                    sid, v_id
-                ),
+                format!("[VArchive] 자동 갱신 시작 (SteamID: {sid})"),
             );
             let _ = self
                 .sync_channels
@@ -343,7 +340,7 @@ impl NativeApp {
 
     pub(crate) fn drain_fetch_results(&mut self) {
         let mut refreshed = false;
-        while let Ok((v_id, btn, res)) = self.sync_channels.fetch_res_rx.try_recv() {
+        while let Ok((btn, res)) = self.sync_channels.fetch_res_rx.try_recv() {
             match res {
                 Ok(()) => {
                     refreshed = true;
@@ -352,7 +349,7 @@ impl NativeApp {
                     debug_ui::push_log(
                         &self.debug_state.log_lines,
                         self.max_log_lines(),
-                        format!("[VArchiveClient] {} ({}B) API 요청 실패: {}", v_id, btn, e),
+                        format!("[VArchiveClient] API 요청 실패 ({btn}B): {e}"),
                     );
                 }
             }

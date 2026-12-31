@@ -6,6 +6,5 @@ pub use overmax_runtime::ipc_server;
 pub mod desktop_entry_linux;
 pub mod diagnostics;
 pub mod log_file;
-pub mod native_helpers;
 pub mod single_instance;
 pub mod updater;

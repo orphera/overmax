@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use crate::system::cache_update;
 use crate::system::single_instance::SingleInstanceGuard;
 use crate::system::steam_session;
-use crate::system::updater::{self, AppUpdateConfig};
+use crate::system::updater;
 use crate::ui::debug_ui;
 use crate::ui::overlay_ui;
 use crate::ui::platform;
@@ -41,7 +41,7 @@ pub fn run_native_app() -> eframe::Result<()> {
         eprintln!("[AppPaths] 디렉터리 생성 및 시딩 실패: {e}");
     }
 
-    let Some(_single) = SingleInstanceGuard::try_acquire() else {
+    let Some(_single) = SingleInstanceGuard::acquire_or_explain() else {
         std::process::exit(0);
     };
     if let Err(e) = crate::system::log_file::redirect_std_streams(paths.data_dir()) {
@@ -53,31 +53,14 @@ pub fn run_native_app() -> eframe::Result<()> {
     let settings = SharedSettings::load(paths.clone());
     crate::ui::i18n::set_locale_from_settings(&overmax_core::lock_or_recover(&settings.merged));
     let app_settings = settings.get_merged();
-    let upd_cfg = AppUpdateConfig::from_settings(&app_settings);
-    let ok_notify = updater::notify_previous_update(paths.data_dir()).unwrap_or_else(|e| {
-        eprintln!("[AppUpdater] notify: {e}");
-        true
-    });
-    if !ok_notify {
-        return Ok(());
-    }
-    match updater::check_and_apply_update_blocking(paths.data_dir(), &upd_cfg) {
-        Ok(true) => {}
-        Ok(false) => {
-            drop(_single);
-            if let Ok(exe) = std::env::current_exe() {
-                if let Err(e) = std::process::Command::new(exe).spawn() {
-                    eprintln!("[AppUpdater] 재시작 실패: {}", e);
-                }
-            } else {
-                eprintln!("[AppUpdater] 실행 경로를 찾을 수 없습니다.");
-            }
-            std::process::exit(0);
+    // 바꾼 뒤에 물으면 Linux는 지워진 옛 파일의 경로를 돌려준다.
+    let exe = std::env::current_exe();
+    if updater::install_update(&app_settings.app_update) {
+        drop(_single);
+        if let Err(e) = exe.and_then(|exe| std::process::Command::new(exe).spawn()) {
+            eprintln!("[AppUpdater] 재시작 실패: {e}");
         }
-        Err(e) => {
-            eprintln!("[AppUpdater] {e}");
-            std::process::exit(1);
-        }
+        std::process::exit(0);
     }
 
     let options = platform::native_options(&app_settings);
@@ -121,7 +104,7 @@ pub struct SharedUiState {
 }
 
 pub struct SharedDebugState {
-    pub log_lines: Arc<Mutex<VecDeque<Arc<str>>>>,
+    pub log_lines: debug_ui::LogLines,
     pub paused: Arc<AtomicBool>,
     pub filters: Arc<Mutex<std::collections::HashMap<String, bool>>>,
 }
@@ -153,8 +136,8 @@ pub(crate) struct SyncWorkerChannels {
     pub(crate) upload_res_tx: Sender<UploadResultMsg>,
     pub(crate) fetch_req_rx: Receiver<(String, String, i32)>,
     pub(crate) fetch_req_tx: Sender<(String, String, i32)>,
-    pub(crate) fetch_res_rx: Receiver<(String, i32, Result<(), String>)>,
-    pub(crate) fetch_res_tx: Sender<(String, i32, Result<(), String>)>,
+    pub(crate) fetch_res_rx: Receiver<(i32, Result<(), String>)>,
+    pub(crate) fetch_res_tx: Sender<(i32, Result<(), String>)>,
     pub(crate) delete_req_rx: Receiver<overmax_data::RecordKey>,
     pub(crate) delete_req_tx: Sender<overmax_data::RecordKey>,
 }

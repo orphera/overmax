@@ -371,7 +371,6 @@ pub struct AppUpdateSettings {
     pub repo: String,
     pub asset_name: String,
     pub linux_asset_name: String,
-    pub latest_release_url: String,
 }
 
 impl Default for AppUpdateSettings {
@@ -382,7 +381,6 @@ impl Default for AppUpdateSettings {
             repo: "overmax".to_string(),
             asset_name: "overmax.zip".to_string(),
             linux_asset_name: "overmax-linux-x86_64.tar.gz".to_string(),
-            latest_release_url: String::new(),
         }
     }
 }

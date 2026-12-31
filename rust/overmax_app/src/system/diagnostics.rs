@@ -1,6 +1,6 @@
 //! 문제 제보용 진단 정보 zip 내보내기.
 //!
-//! 로그, 실행 환경, 사용자 설정을 하나의 zip으로 묶는다. 계정·경로처럼 플레이어를 특정할 수 있는
+//! 로그, 디버그 창의 줄, 실행 환경, 사용자 설정을 하나의 zip으로 묶는다. 계정·경로처럼 플레이어를 특정할 수 있는
 //! 값은 묶기 전에 가린다.
 
 use std::fs::{self, File};
@@ -19,18 +19,19 @@ pub fn default_file_name() -> String {
     format!("overmax-diagnostics-{}.zip", log_file::file_stamp())
 }
 
-/// `dest`에 진단 zip을 만든다.
-pub fn export(paths: &AppPaths, dest: &Path) -> io::Result<()> {
+/// `dest`에 진단 zip을 만든다. `debug_log`는 디버그 창에 지금 있는 줄이고, 파일로는 남지 않는다.
+pub fn export(paths: &AppPaths, debug_log: &str, dest: &Path) -> io::Result<()> {
     let masker = Masker::from_env();
     let mut zip = ZipWriter::new(File::create(dest)?);
-    let options = SimpleFileOptions::default();
+    let mut add = |name: &str, text: &str| -> io::Result<()> {
+        zip.start_file(name, SimpleFileOptions::default())?;
+        zip.write_all(masker.mask(text).as_bytes())
+    };
 
-    zip.start_file("system.txt", options)?;
-    zip.write_all(masker.mask(&system_info(paths)).as_bytes())?;
-
+    add("system.txt", &system_info(paths))?;
+    add("debug-window.log", debug_log)?;
     if let Ok(raw) = fs::read_to_string(paths.settings_user_json()) {
-        zip.start_file("settings.user.json", options)?;
-        zip.write_all(masker.mask(&mask_settings(&raw)).as_bytes())?;
+        add("settings.user.json", &mask_settings(&raw))?;
     }
 
     let log_dir = log_file::log_dir(paths.data_dir());
@@ -44,9 +45,12 @@ pub fn export(paths: &AppPaths, dest: &Path) -> io::Result<()> {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let bytes = fs::read(&path)?;
-            zip.start_file(format!("logs/{name}"), options)?;
-            zip.write_all(masker.mask(&String::from_utf8_lossy(&bytes)).as_bytes())?;
+            // 하나를 읽지 못해도 나머지는 담고, 읽지 못한 이유를 그 자리에 적는다.
+            let text = match fs::read(&path) {
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Err(error) => format!("<읽지 못함: {error}>"),
+            };
+            add(&format!("logs/{name}"), &text)?;
         }
     }
 
@@ -173,37 +177,41 @@ mod tests {
     }
 
     #[test]
-    fn export_writes_expected_entries() {
+    fn an_unreadable_log_does_not_stop_the_export() {
         let temp = tempfile::tempdir().expect("tempdir");
         let paths = AppPaths::new_portable(temp.path());
         fs::write(paths.settings_user_json(), r#"{"language":"ko"}"#).expect("settings");
         let logs = log_file::log_dir(paths.data_dir());
-        fs::create_dir_all(&logs).expect("logs");
+        // 로그 파일과 이름이 같은 폴더는 읽을 수 없다.
+        fs::create_dir_all(logs.join("overmax-20261126-000000.log")).expect("unreadable");
         fs::write(logs.join("overmax-20261127-000000.log"), "hello").expect("log");
 
         let dest = temp.path().join("out.zip");
-        export(&paths, &dest).expect("export");
+        let debug_log = "[Main] Steam 76561198000000001";
+        export(&paths, debug_log, &dest).expect("export");
 
         let mut archive = zip::ZipArchive::new(File::open(&dest).expect("open")).expect("zip");
-        let mut names: Vec<String> = (0..archive.len())
-            .map(|i| {
-                archive
-                    .by_index(i)
-                    .expect("entry")
-                    .name()
-                    .expect("name")
-                    .to_string()
-            })
+        let mut names: Vec<String> = archive
+            .file_names()
+            .map(|name| name.expect("name").into_owned())
             .collect();
         names.sort();
         assert_eq!(
             names,
             [
+                "debug-window.log",
+                "logs/overmax-20261126-000000.log",
                 "logs/overmax-20261127-000000.log",
                 "settings.user.json",
                 "system.txt"
             ]
         );
-        assert!(archive.by_name("system.txt").is_ok());
+        let mut read = |name: &str| {
+            let entry = archive.by_name(name).expect("entry");
+            io::read_to_string(entry).expect("text")
+        };
+        assert!(read("logs/overmax-20261126-000000.log").starts_with("<읽지 못함"));
+        assert_eq!(read("logs/overmax-20261127-000000.log"), "hello");
+        assert_eq!(read("debug-window.log"), "[Main] Steam <steamid>");
     }
 }

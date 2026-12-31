@@ -40,7 +40,7 @@ pub fn spawn_fetch(
     v_id: String,
     button: i32,
     record_db: Arc<RecordDB>,
-    tx: Sender<(String, i32, Result<(), String>)>,
+    tx: Sender<(i32, Result<(), String>)>,
     log: LogSink,
     notify: Notify,
 ) {
@@ -50,7 +50,7 @@ pub fn spawn_fetch(
             .filter(|mode| button == 0 || mode.button_count() == button);
         for mode in modes {
             let b = mode.button_count();
-            log(format!("[VArchiveClient] 기록 요청 중: {} ({}B)", v_id, b));
+            log(format!("[VArchiveClient] 기록 요청 중 ({b}B)"));
 
             let since = record_db.get_latest_updated_at_from_db(&steam_id, mode);
             if let Some(ref s) = since {
@@ -72,7 +72,7 @@ pub fn spawn_fetch(
                     });
                     saved
                 });
-            let _ = tx.send((v_id.clone(), b, result));
+            let _ = tx.send((b, result));
         }
         notify();
     });

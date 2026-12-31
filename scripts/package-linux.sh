@@ -30,6 +30,6 @@ tar -czf "$archive" -C dist overmax
 tar -tzf "$archive" overmax/overmax >/dev/null
 sha256sum "$archive" > "$archive.sha256"
 bash scripts/smoke-linux-bundle.sh "$archive" 2.35
-OVERMAX_LINUX_UPDATE_SMOKE_ARCHIVE="../../$archive" cargo test --locked -p overmax-app --lib system::updater::linux::tests::release_tarball_installs_and_updates_without_touching_user_data -- --exact
+OVERMAX_LINUX_UPDATE_SMOKE_ARCHIVE="../../$archive" cargo test --locked -p overmax-app --lib system::updater::tests::update_replaces_only_the_program -- --exact
 
 echo "Created $archive"

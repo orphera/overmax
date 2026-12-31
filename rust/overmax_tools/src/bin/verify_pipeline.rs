@@ -1,9 +1,9 @@
-use overmax_app::bin_utils::load_frame;
 use overmax_core::SceneType;
 use overmax_data::ImageIndexDb;
 use overmax_detect::build_virtual_atlas_for_side;
 use overmax_engine::DetectionPipeline;
 use overmax_frame::CapturedFrame;
+use overmax_tools::load_frame;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;

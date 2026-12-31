@@ -31,8 +31,7 @@
     "owner": "orphera",
     "repo": "overmax",
     "asset_name": "overmax.zip",
-    "linux_asset_name": "overmax-linux-x86_64.tar.gz",
-    "latest_release_url": ""
+    "linux_asset_name": "overmax-linux-x86_64.tar.gz"
   },
   "varchive": {
     "songs_api_url": "https://v-archive.net/db/v2/songs.json",

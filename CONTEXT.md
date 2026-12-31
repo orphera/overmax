@@ -26,7 +26,8 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 
 - 메모리 접근 / 프로세스 인젝션 금지 (화면 캡처와 OS 창 API 추적만 허용)
 - 인게임 성능 영향 최소화 (최우선 과제)
-- 자가 업데이트 및 락 제어: 업데이트 후 재시작 시 중복 실행 락(Named Mutex) 해제 지연으로 새 인스턴스가 조기 종료되는 것을 방지하기 위해, 부모 프로세스의 락 가드(`SingleInstanceGuard`)를 명시적으로 `drop()`한 후 새 프로세스를 spawn하고 기존 프로세스를 즉시 종료하는 안전한 재시작 워크플로우를 유지함.
+- 자가 업데이트 및 락 제어: 업데이트 후 재시작 시 중복 실행 락(Named Mutex) 해제 지연으로 새 인스턴스가 조기 종료되는 것을 방지하기 위해, 부모 프로세스의 락 가드(`SingleInstanceGuard`)를 명시적으로 `drop()`한 후 새 프로세스를 spawn하고 기존 프로세스를 즉시 종료하는 안전한 재시작 워크플로우를 유지함. 실행 파일 경로는 업데이트 전에 구한다(Linux는 바뀐 뒤에 물으면 지워진 파일의 경로를 준다). 업데이트 확인은 5초까지만 기다리고, 설치는 물어본 버전의 태그로만 한다.
+- 로그와 개인정보: 디버그 창의 줄과 로그 파일은 진단 zip에 들어간다. V-Archive 닉네임과 요청 주소는 로그에 적지 않는다(`GatewayError`가 주소를 뺀다). Steam ID와 사용자 폴더는 zip을 만들 때 가린다.
 - Python 레거시 코드 완전 제거 및 순수 Rust 코드베이스로 전환 완료 (`rust/` workspace)
 - 스팀(Steam) 경로 탐색 및 계정 연동: V-Archive 연동 등을 위한 스팀 계정 정보(`loginusers.vdf`)를 탐색할 때 Windows는 HKCU/HKLM 레지스트리, 기본 경로, 실행 중인 `steam.exe` 순으로 조회한다. 계정이 여럿이면 언제나 최근 로그인 계정을 쓴다. Linux는 `XDG_DATA_HOME`, native Steam 기본 경로, Flatpak Steam 데이터 경로 순으로 조회한다.
 - 현재 Windows 릴리스 및 실동작 지원 기준은 Windows 10 (버전 1809) / 11 64-bit이다.
@@ -45,7 +46,7 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 - **추적 및 캡처**: EWMH exact-title로 단일 X11 window를 선택하고 XComposite redirect와 MIT-SHM buffer는 유지한다. XWayland의 backing pixmap 교체로 frozen frame이 발생하지 않도록 named pixmap은 매 캡처마다 재획득·해제한다. 창 위치 변경은 verified history를 유지하고 크기 변경은 즉시 pipeline을 reset하여 새 ROI scale에서 재안정화한다.
 - **오버레이**: Linux 전용 layer-shell surface가 공용 overlay snapshot을 렌더링한다. exact-title foreign-toplevel의 committed entered-output으로 대상을 우선 선택하고, 확정할 수 없으면 게임 창과 Wayland output의 overlap 기반 선택으로 fallback한다. 선택 후 배치와 margin에는 output-local logical geometry만 사용한다. fractional scale은 compositor preferred scale의 120분율 값을 `wp_viewporter` destination과 실제 wgpu buffer 크기에 반영한다. borderless fullscreen에서는 기존 snap 설정을 적용하고, 창모드에서는 XWayland 좌표를 margin에 사용하지 않고 저장된 화면 기준 수동 위치만 적용한다. Hyprland·Sway·Niri 중 세션 IPC 환경변수가 정확히 하나일 때만 해당 geometry source를 선택하며, 중복 설정·모호한 추적은 수동 배치로 fail-closed한다. Niri adapter는 공개 IPC 계약 기반으로 구현하고 fixture 테스트를 통과했으나 실 compositor 검증은 남아 있다. 세 소스는 같은 반복을 쓴다: 관련 이벤트가 오면, 그리고 적어도 1초마다 위치를 다시 묻는다. 게임 창은 제목 하나로 찾고, 1초 동안 이벤트가 없어도 연결이 끊긴 것으로 보지 않는다. 창모드 자동 스냅 중 오버레이를 드래그하면 종료 시 좌표와 수동 스냅 설정을 함께 저장해 다음 갱신에서 자동 스냅 위치로 되돌아가지 않게 한다. geometry source는 위치 슬롯을 갱신한 뒤 app repaint 알림을 호출해 최신 오버레이 스냅샷이 다시 발행되도록 한다. background window와 `SceneType::Unknown`에서는 투명 버퍼와 empty input region으로 숨기며, egui의 즉시·지연 repaint 요청을 Wayland frame callback과 poll timeout으로 처리한다. foreign-toplevel의 activated/fullscreen 상태를 우선 사용하되, protocol 부재·중복 title·target close·manager 종료 시 기존 X11/EWMH 3-state 판정으로 fallback한다.
 - **오류 처리**: 일시적 window/pixmap 오류는 다음 tick에 재시도하고, X11 transport 오류만 tracker와 capturer를 재연결한다. 지원하지 않는 extension·pixel layout 같은 영구 capability 오류는 fail closed 상태를 표시하고 재연결 루프를 중단한다.
-- **단일 인스턴스**: `XDG_RUNTIME_DIR/overmax.lock`을 프로세스 수명 동안 보유하여 캡처 워커, overlay, 설정 및 SQLite 캐시의 중복 실행을 방지한다.
+- **단일 인스턴스**: `XDG_RUNTIME_DIR/overmax.lock`을 프로세스 수명 동안 보유하여 캡처 워커, overlay, 설정 및 SQLite 캐시의 중복 실행을 방지한다. 실행할 수 없으면 Windows와 같은 알림 창으로 이유를 알린다.
 - **배포 및 CI**: 공식 x86_64 Linux tarball은 Ubuntu 22.04/glibc 2.35 ABI 기준의 고정 CI 환경에서 생성한다. checksum, 번들 레이아웃, 실행 권한, headless `--version`, 동적 라이브러리와 GLIBC symbol 상한을 패키징 직후 검사하고, 실제 updater archive 계약으로 실행 파일 교체 및 사용자 설정·캐시 보존을 테스트한다. Linux/Windows build·test와 Linux clippy를 `--locked`로 실행하고, Xvfb+Openbox에서 window tracker, XComposite/MIT-SHM lifecycle 및 extension 부재 fail-closed 경로를 검증한다. 앱 시작 시 GitHub Releases의 Linux tarball에서 실행 파일만 원자적으로 교체하며, 사용자 승인 후 단일 인스턴스 락을 해제하고 재시작한다.
 - **실행 편의성**: 설정의 System 탭에서 현재 실행 파일과 실행 디렉터리를 사용하는 XDG 사용자 앱 메뉴용 `overmax.desktop`을 생성한다. Steam 시작 옵션은 Overmax를 백그라운드로 실행하되 `%command%` 게임 프로세스를 전면에 유지한다.
 - **미지원 범위**: Gamescope/Steam Deck Gaming Mode, native Wayland 게임 surface, XWayland 또는 `wlr-layer-shell`이 없는 세션, 다중 출력의 창모드, 창모드 자동 추적, non-SHM 캡처 fallback과 시스템 트레이는 현재 지원하지 않는다. X11 overlay fallback은 기존 eframe/winit X11 backend로 구현 가능하지만 event loop 생성 전 capability probe와 별도 root-overlay 경로가 필요하므로 지원 대상이 생길 때까지 보류한다.
@@ -69,7 +70,7 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 - `overmax_data`: 설정 파싱, SQLite DB (`RecordDB`), V-Archive API 클라이언트, 추천 정렬 로직 및 유사도 검색 알고리즘
 - `overmax_cv`: 이미지 매칭(HOG, Perceptual Hash), 템플릿 매칭 전처리(휘도/글로벌 콘트라스트 이진화, 문자 분할) 및 문자 매칭(이진 매칭, ZNCC 소프트 매칭). 재사용 크레이트
 - `overmax_groundtruth`: 판독 도구 검증용 정답 라벨 형식·로더·비교 규칙 (재사용 크레이트, DJMAX 의존 없음). 라벨은 `test/groundtruth/*.jsonl`, 이미지는 저장소에 넣지 않고 SHA-256으로 연결 (명세: `rust/overmax_groundtruth/README.md`)
-- `overmax_tools`: 앱 전용 개발 도구 (`verify_groundtruth`, `crop_rois`, 공용 `load_frame`). 앱 런타임은 이 크레이트의 로더만 개발용 바이너리에서 다시 내보낸다
+- `overmax_tools`: 앱 전용 개발 도구 (`verify_pipeline`, `verify_groundtruth`, `crop_rois`, 공용 `load_frame`). 앱은 이 크레이트를 쓰지 않는다
 
 ## 데이터 흐름 및 스레드 구조
 

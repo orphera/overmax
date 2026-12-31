@@ -33,7 +33,16 @@ pub struct DebugAppStateSnapshot {
     pub telemetry_snapshot: Option<overmax_detect::PipelineTelemetrySnapshot>,
 }
 
-pub fn push_log(lines: &Arc<Mutex<VecDeque<Arc<str>>>>, max_lines: usize, line: impl AsRef<str>) {
+/// 디버그 창에 보여 줄 줄들. 오래된 것부터 버린다.
+pub type LogLines = Arc<Mutex<VecDeque<Arc<str>>>>;
+
+/// 지금 있는 줄을 한 줄에 하나씩 이은 글
+pub fn log_text(lines: &LogLines) -> String {
+    let lines = overmax_core::lock_or_recover(lines);
+    lines.iter().map(|line| format!("{line}\n")).collect()
+}
+
+pub fn push_log(lines: &LogLines, max_lines: usize, line: impl AsRef<str>) {
     let Ok(mut g) = lines.lock() else {
         return;
     };

@@ -30,7 +30,7 @@ cargo run -p overmax-tools --bin crop_rois -- Freestyle scratch/gt_crops scratch
 cargo run -p overmax-tools --bin verify_groundtruth -- --draft scratch/gt_crops scratch > draft.jsonl
 ```
 
-판독기와 라벨 대조 (ROI 라벨 중 `*_rate` / `*_score`만 검사):
+판독기와 라벨 대조 (ROI 라벨 중 `*_rate` / `*_score`만 검사). 점수 판독기는 `0`을 읽지 않으므로, 점수의 `zero` 라벨은 "읽지 못함"이 정답이다:
 
 ```
 cargo run -p overmax-tools --bin verify_groundtruth -- test/groundtruth/auto_failures.jsonl scratch

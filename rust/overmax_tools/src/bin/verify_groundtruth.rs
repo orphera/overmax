@@ -173,6 +173,8 @@ fn main() {
             continue;
         };
         let expected = match expected_observation(&roi.reading) {
+            // 점수 판독기는 0을 읽지 않는다. 기록이 없는 것은 rate의 0.00%로 정한다.
+            Ok(Observed::Zero) if matches!(reader, Reader::Score) => Observed::Unreadable,
             Ok(e) => e,
             Err(e) => {
                 eprintln!("{}: {e}", sample.label.file);

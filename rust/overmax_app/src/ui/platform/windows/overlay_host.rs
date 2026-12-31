@@ -37,18 +37,16 @@ impl NativeApp {
     pub(crate) fn render_windows_overlay(&mut self, ui: &mut egui::Ui) {
         let ovs = read_overlay_settings(&self.settings.merged);
         let overlay_on = self.overlay_on(ovs.always_visible);
-        let mut force_topmost = false;
         if self.state_tracker.prev_overlay_on.update(overlay_on) {
             debug_ui::push_log(
                 &self.debug_state.log_lines,
                 self.max_log_lines(),
                 format!("[Overlay] ON={overlay_on} (Conf: {:.2})", self.confidence),
             );
-            force_topmost = overlay_on;
         }
 
         if overlay_on {
-            self.render_overlay_panel(ui, &ovs, &mut force_topmost);
+            self.render_overlay_panel(ui, &ovs);
         }
         // Windows 전용: 오버레이 창 가시성 및 최상위 권한 적용 (게임 미실행 시 숨김 처리하여 까만 뷰포트 노출 차단)
         let is_active = self.determine_active_state();
@@ -59,9 +57,9 @@ impl NativeApp {
                 format!("[Win32] 포커스 상태 변경: Active={is_active}"),
             );
         }
-        let found = self
-            .platform
-            .apply_overlay_visibility(overlay_on, is_active, force_topmost);
+        let found =
+            self.platform
+                .apply_overlay_visibility(overlay_on, is_active, self.window_snapshot);
         if !found && overlay_on && !self.platform.win_cache.logged_opacity_fail {
             debug_ui::push_log(
                 &self.debug_state.log_lines,
@@ -72,12 +70,7 @@ impl NativeApp {
         }
     }
 
-    fn render_overlay_panel(
-        &mut self,
-        ui: &mut egui::Ui,
-        ovs: &OverlaySettingsSnapshot,
-        force_topmost: &mut bool,
-    ) {
+    fn render_overlay_panel(&mut self, ui: &mut egui::Ui, ovs: &OverlaySettingsSnapshot) {
         let local_mouse = super::get_local_mouse_pos(ui.ctx(), self.platform.win_cache.cached_hwnd);
         // 하드웨어 커서가 나타나 가상 커서와 이중으로 보이는 현상을 예방하기 위해 하드웨어 커서를 숨김
         if local_mouse.is_some() {
@@ -153,9 +146,6 @@ impl NativeApp {
         if let Some(command) = actions.command {
             self.handle_ui_command(command);
             ui.ctx().request_repaint();
-        }
-        if actions.restore_game_focus || actions.start_drag {
-            *force_topmost = true;
         }
         if let Some(mouse_pos) = local_mouse {
             // 비활성 윈도우 마우스 커서 숨김 제약을 우회하기 위해 가상 커서를 마우스 위치에 직접 렌더링

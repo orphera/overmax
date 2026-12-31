@@ -421,6 +421,37 @@ fn find_window_by_title(window_title: &str) -> Option<windows_sys::Win32::Founda
     data.found_hwnd
 }
 
+unsafe fn is_topmost(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0
+}
+
+/// 게임이 앞에 없을 때 오버레이를 게임 바로 위에 두려면 `SetWindowPos`에 넘길 창.
+/// 게임이 보이는 만큼만 보이고, 게임보다 앞에 있는 다른 창은 가리지 않는다. 이미 그 자리면 `None`이다.
+unsafe fn place_above_game(
+    overlay: windows_sys::Win32::Foundation::HWND,
+    game: windows_sys::Win32::Foundation::HWND,
+) -> Option<windows_sys::Win32::Foundation::HWND> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    if is_topmost(game) {
+        return Some(HWND_TOPMOST);
+    }
+    // 보이지 않는 창은 건너뛴다. 창마다 숨은 IME 창이 딸려 있다.
+    let mut above = GetWindow(game, GW_HWNDPREV);
+    while !above.is_null() && IsWindowVisible(above) == 0 {
+        above = GetWindow(above, GW_HWNDPREV);
+    }
+    if above == overlay && !is_topmost(overlay) {
+        None
+    } else if above.is_null() || is_topmost(above) {
+        // 게임이 보통 창 중 맨 위다. NOTOPMOST는 보통 창들의 맨 위에 놓는다.
+        Some(HWND_NOTOPMOST)
+    } else {
+        Some(above)
+    }
+}
+
 impl PlatformState {
     pub fn new(
         ctx_holder: &Arc<Mutex<Option<egui::Context>>>,
@@ -456,7 +487,7 @@ impl PlatformState {
         &mut self,
         visible: bool,
         is_active: bool,
-        force_topmost: bool,
+        game: Option<overmax_frame::WindowSnapshot>,
     ) -> bool {
         use windows_sys::Win32::Foundation::HWND;
         use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -483,23 +514,41 @@ impl PlatformState {
         } else {
             SWP_HIDEWINDOW
         };
+        let insert_after = if is_active {
+            Some(HWND_TOPMOST)
+        } else {
+            game.and_then(|game| unsafe { place_above_game(hwnd, game.window as HWND) })
+        };
+        let order_flag = if insert_after.is_some() {
+            0
+        } else {
+            SWP_NOZORDER
+        };
 
         unsafe {
+            // 맨 위 창을 보통 창 뒤에 끼웠다가 다시 TOPMOST를 부르면, 성공했다고 하면서 아무것도 하지
+            // 않는 일이 있다. NOTOPMOST를 먼저 부르면 올라간다.
+            if insert_after == Some(HWND_TOPMOST) && !is_topmost(hwnd) {
+                SetWindowPos(
+                    hwnd,
+                    HWND_NOTOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
             SetWindowPos(
                 hwnd,
-                if is_active || force_topmost {
-                    HWND_TOPMOST
-                } else {
-                    HWND_NOTOPMOST
-                },
+                insert_after.unwrap_or(std::ptr::null_mut()),
                 0,
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | vis_flag,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | vis_flag | order_flag,
             );
         }
-
         true
     }
 

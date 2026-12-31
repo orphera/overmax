@@ -11,29 +11,6 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 
-#[cfg(windows)]
-fn redirect_stdout(path: &str) -> std::io::Result<()> {
-    use std::fs::OpenOptions;
-    use std::os::windows::io::IntoRawHandle;
-    use windows_sys::Win32::System::Console::{SetStdHandle, STD_OUTPUT_HANDLE};
-
-    let file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(path)?;
-    let raw_handle = file.into_raw_handle() as windows_sys::Win32::Foundation::HANDLE;
-    unsafe {
-        SetStdHandle(STD_OUTPUT_HANDLE, raw_handle);
-    }
-    Ok(())
-}
-
-#[cfg(not(windows))]
-fn redirect_stdout(_path: &str) -> std::io::Result<()> {
-    Ok(())
-}
-
 #[derive(PartialEq)]
 struct Verdict {
     scene: SceneType,
@@ -126,12 +103,7 @@ fn run_detection_with(
 }
 
 fn main() {
-    fs::create_dir_all("scratch").ok();
-    if let Err(e) = redirect_stdout("scratch/verify_console.log") {
-        eprintln!("Warning: Failed to redirect stdout to file: {:?}", e);
-    }
-
-    eprintln!("=== OVERMAX PIPELINE VERIFICATION SUITE ===");
+    println!("=== OVERMAX PIPELINE VERIFICATION SUITE ===");
 
     // 1. songs.json 로드하여 곡명 매핑 사전 생성
     let mut song_titles = HashMap::new();
@@ -149,7 +121,7 @@ fn main() {
             }
         }
     }
-    eprintln!("Loaded {} song titles from songs.json", song_titles.len());
+    println!("Loaded {} song titles from songs.json", song_titles.len());
 
     // 2. 이미지 DB 로드
     let db_path = "cache/image_index.db";
@@ -159,7 +131,7 @@ fn main() {
         eprintln!("Error: Failed to load image index DB.");
         return;
     }
-    eprintln!("Image DB loaded successfully.");
+    println!("Image DB loaded successfully.");
 
     // 3. DetectionPipeline 초기화
     let mut pipeline = DetectionPipeline::new(image_db);
@@ -203,14 +175,14 @@ fn main() {
     for (label, dir_path) in &scan_list {
         let path = Path::new(dir_path);
         if !path.exists() {
-            eprintln!("\nPath {} does not exist. Skipping.", dir_path);
+            println!("\nPath {} does not exist. Skipping.", dir_path);
             txt_log.push_str(&format!("\nPath {} does not exist. Skipping.\n", dir_path));
             continue;
         }
 
-        eprintln!("\n==================================================");
-        eprintln!("Scanning Category: {} ({})", label, dir_path);
-        eprintln!("==================================================");
+        println!("\n==================================================");
+        println!("Scanning Category: {} ({})", label, dir_path);
+        println!("==================================================");
 
         txt_log.push_str("\n==================================================\n");
         txt_log.push_str(&format!("Category: {} ({})\n", label, dir_path));
@@ -247,7 +219,7 @@ fn main() {
         for f in files {
             let fname = f.file_name().unwrap().to_string_lossy().to_string();
             let Some(frame) = load_frame(&f) else {
-                eprintln!("  File: {:<35} -> Error: Failed to load image", fname);
+                println!("  File: {:<35} -> Error: Failed to load image", fname);
                 txt_log.push_str(&format!(
                     "  File: {:<35} -> Error: Failed to load image\n",
                     fname
@@ -268,7 +240,7 @@ fn main() {
                 format!("MISMATCH {}", atlas.describe())
             };
 
-            eprintln!(
+            println!(
                 "  File: {:<35} -> Scene={:?}, SongID={:<5} ({}) | Atlas={}",
                 fname, full.scene, full.song_id, full.title, atlas_str
             );
@@ -307,7 +279,7 @@ fn main() {
                 .join("\n")
         )
     };
-    eprintln!("\n{}", atlas_summary);
+    println!("\n{}", atlas_summary);
     txt_log.push_str(&format!("\n{}\n", atlas_summary));
     md_summary.push_str(&format!(
         "## 🧩 Atlas Mode\n\n```\n{}\n```\n",
@@ -322,13 +294,12 @@ fn main() {
     txt_file
         .write_all(txt_log.as_bytes())
         .expect("Failed to write to verify_result.txt");
-    eprintln!("\n[Success] Detailed log saved to scratch/verify_result.txt");
+    println!("\n[Success] Detailed log saved to scratch/verify_result.txt");
 
     let mut md_file =
         File::create("scratch/verify_summary.md").expect("Failed to create verify_summary.md");
     md_file
         .write_all(md_summary.as_bytes())
         .expect("Failed to write to verify_summary.md");
-    eprintln!("[Success] Summary Markdown saved to scratch/verify_summary.md");
-    eprintln!("[Success] Full console output redirected to scratch/verify_console.log");
+    println!("[Success] Summary Markdown saved to scratch/verify_summary.md");
 }

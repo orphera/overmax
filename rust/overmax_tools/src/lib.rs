@@ -19,7 +19,7 @@ pub fn load_frame(path: &Path) -> Option<CapturedFrame> {
         }
     };
     let (w, h) = img.dimensions();
-    println!("      [Image Resolution] Original size: {}x{}", w, h);
+    eprintln!("      [Image Resolution] Original size: {}x{}", w, h);
     // 1920x1080 리사이즈 (hd_* 파일들의 해상도가 FHD가 아닐 경우 대비)
     let img_resized = if w != 1920 || h != 1080 {
         img.resize_exact(1920, 1080, image::imageops::FilterType::Lanczos3)

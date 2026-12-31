@@ -79,7 +79,8 @@ pub struct DetectionPipeline<J: JacketIndex> {
     rois: RoiManager,
     hysteresis: HysteresisBuffer,
     play_state: PlayStateDetector,
-    current_song_id: Option<i32>,
+    /// 지금 화면의 곡과, 그 곡으로 찾았을 때의 유사도.
+    current_jacket: Option<JacketHit>,
     last_scene_check_ts: f64,
     last_scene: SceneType,
     last_jacket_ts: f64,
@@ -88,7 +89,6 @@ pub struct DetectionPipeline<J: JacketIndex> {
     scene_streak: u32,
     pending_scene: SceneType,
     unknown_since: Option<f64>,
-    last_top_jacket_similarity: Option<f32>,
     recovering_from_suspension: bool,
     /// 아틀라스 캡처가 복사해야 할 오픈매치 결과창 패널 쪽 (고정 탐지 슬롯 기준).
     atlas_panel_side: PanelSide,
@@ -107,7 +107,7 @@ impl<J: JacketIndex> DetectionPipeline<J> {
             rois: RoiManager::new(1920, 1080),
             hysteresis: HysteresisBuffer::new(4, 0.5, 2, 0.25, 2),
             play_state: PlayStateDetector::new(STABLE_READS),
-            current_song_id: None,
+            current_jacket: None,
             last_scene_check_ts: 0.0,
             last_scene: SceneType::Unknown,
             last_jacket_ts: 0.0,
@@ -116,7 +116,6 @@ impl<J: JacketIndex> DetectionPipeline<J> {
             scene_streak: 0,
             pending_scene: SceneType::Unknown,
             unknown_since: None,
-            last_top_jacket_similarity: None,
             recovering_from_suspension: false,
             atlas_panel_side: PanelSide::Left,
         }
@@ -152,7 +151,7 @@ impl<J: JacketIndex> DetectionPipeline<J> {
 
     fn reset_tracking(&mut self) {
         self.stats.reset();
-        self.current_song_id = None;
+        self.current_jacket = None;
         self.last_scene_check_ts = 0.0;
         self.last_scene = SceneType::Unknown;
         self.last_jacket_ts = 0.0;
@@ -161,7 +160,6 @@ impl<J: JacketIndex> DetectionPipeline<J> {
         self.scene_streak = 0;
         self.pending_scene = SceneType::Unknown;
         self.unknown_since = None;
-        self.last_top_jacket_similarity = None;
         self.recovering_from_suspension = false;
         self.hysteresis.reset();
         self.rois.set_scene(SceneType::Unknown);
@@ -277,11 +275,15 @@ impl<J: JacketIndex> DetectionPipeline<J> {
         let play_state_start = Instant::now();
         let (state, event) = self
             .play_state
-            .detect(frame, &self.rois, self.current_song_id, now);
+            .detect(frame, &self.rois, self.current_song_id(), now);
         let play_state_elapsed = play_state_start.elapsed().as_micros() as u64;
         self.stats.play_state.update(play_state_elapsed);
 
         self.output(scene_detected, state, jacket_status, event, sleep_hint)
+    }
+
+    fn current_song_id(&self) -> Option<i32> {
+        self.current_jacket.map(|jacket| jacket.song_id)
     }
 
     /// 곡과 기록을 읽을 화면(선곡 또는 결과창)인지.
@@ -356,7 +358,7 @@ impl<J: JacketIndex> DetectionPipeline<J> {
                 Ok(FoundScene {
                     scene,
                     side,
-                    song_id,
+                    jacket,
                 }) => {
                     debug_println!(
                         "    [detect_scene_if_due] now={}, static_scene={:?}",
@@ -367,7 +369,7 @@ impl<J: JacketIndex> DetectionPipeline<J> {
                     if final_scene == scene {
                         // 화면을 찾으며 자켓도 찾았다. 새 자리의 썸네일을 떠 두어 다시 찾지 않게 한다
                         self.rois.set_scene_with_side(scene, side);
-                        self.current_song_id = Some(song_id);
+                        self.current_jacket = Some(jacket);
                         self.last_jacket_match_ts = now;
                         self.last_jacket_thumb =
                             self.rois.and_then_roi(frame, "jacket", make_thumbnail);
@@ -461,8 +463,7 @@ impl<J: JacketIndex> DetectionPipeline<J> {
     fn apply_jacket_match(&mut self, jacket: &overmax_frame::ImageRegion) -> JacketMatchStatus {
         self.stats.record_match_jacket();
         let hit = self.jacket_index.match_jacket(jacket);
-        self.current_song_id = hit.map(|h| h.song_id);
-        self.last_top_jacket_similarity = hit.map(|h| h.similarity);
+        self.current_jacket = hit;
         match hit {
             Some(JacketHit {
                 song_id,
@@ -476,8 +477,7 @@ impl<J: JacketIndex> DetectionPipeline<J> {
     }
 
     fn reset_on_screen_exit(&mut self) {
-        self.current_song_id = None;
-        self.last_top_jacket_similarity = None;
+        self.current_jacket = None;
         if self.recovering_from_suspension && self.last_scene == SceneType::Unknown {
             // Preserve only across explicit suspension recovery, including the
             // first result candidate before its second scene inspection.
@@ -492,7 +492,7 @@ impl<J: JacketIndex> DetectionPipeline<J> {
     }
 
     fn should_match_jacket(&self, image_changed: bool, now: f64) -> bool {
-        let limit = if self.current_song_id.is_some() {
+        let limit = if self.current_jacket.is_some() {
             JACKET_FORCE_RECHECK_LONG_SEC
         } else {
             JACKET_FORCE_RECHECK_SEC
@@ -517,12 +517,12 @@ impl<J: JacketIndex> DetectionPipeline<J> {
             state,
             event,
             suspended: self.is_suspended(),
-            current_song_id: self.current_song_id,
+            current_song_id: self.current_song_id(),
             image_db_ready: self.jacket_index.is_ready(),
             jacket_status,
             window_snapshot: None,
             capture_fatal: None,
-            top_jacket_similarity: self.last_top_jacket_similarity,
+            top_jacket_similarity: self.current_jacket.map(|jacket| jacket.similarity),
             roi_scale: self.rois.scale(),
             roi_offset_y: self.rois.offset_y(),
             stable_hits: self.play_state.stable_hits(),

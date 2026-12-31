@@ -13,7 +13,7 @@ use overmax_frame::CapturedFrame;
 pub(super) struct FoundScene {
     pub scene: SceneType,
     pub side: PanelSide,
-    pub song_id: i32,
+    pub jacket: JacketHit,
 }
 
 fn get_min_color_distance(mean: Bgr, colors: &[Bgr]) -> f32 {
@@ -49,11 +49,11 @@ fn detect_result_scene(
     };
 
     // 자켓까지 맞아야 결과창이다
-    let hit = matcher.match_jacket(&jacket_roi.crop(frame)?.to_image_region())?;
+    let jacket = matcher.match_jacket(&jacket_roi.crop(frame)?.to_image_region())?;
     Some(FoundScene {
         scene,
         side,
-        song_id: hit.song_id,
+        jacket,
     })
 }
 
@@ -97,7 +97,7 @@ pub(super) fn parse_static_scene(
     Ok(FoundScene {
         scene,
         side: PanelSide::Left,
-        song_id: hit.song_id,
+        jacket: hit,
     })
 }
 

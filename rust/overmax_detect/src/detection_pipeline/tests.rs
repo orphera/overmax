@@ -2,6 +2,13 @@ use super::{DetectionPipeline, JacketMatchStatus, SleepHint};
 use crate::jacket_index::{JacketHit, JacketIndex};
 use overmax_frame::CapturedFrame;
 
+fn jacket(song_id: i32) -> JacketHit {
+    JacketHit {
+        song_id,
+        similarity: 1.0,
+    }
+}
+
 /// 자켓이 하나도 없는 인덱스.
 struct StubJacketIndex;
 
@@ -44,7 +51,7 @@ fn replay_result_observations_with_frame(
                 is_max_combo,
             );
         }
-        pipeline.current_song_id = Some(7);
+        pipeline.current_jacket = Some(jacket(7));
         let out = pipeline.process_frame_with_scene(frame, scene, now + f64::from(tick));
         if let Some(event) = out.event {
             assert!(out.state.is_stable);
@@ -125,7 +132,7 @@ fn result_resume_revalidates_without_emitting_a_second_completion() {
     pipeline.suspend();
     assert_eq!(pipeline.play_state.stable_hits(), 0);
     assert!(pipeline.play_state.detected_cache_is_empty_for_test());
-    assert!(pipeline.current_song_id.is_none());
+    assert!(pipeline.current_jacket.is_none());
     let unknown = pipeline.detect(&blank_frame(), 160.0);
     assert!(unknown.suspended);
     assert!(!unknown.state.is_stable);
@@ -191,12 +198,12 @@ fn result_resume_still_emits_verified_rate_and_max_combo_improvements() {
 #[test]
 fn replace_image_db_keeps_recognition_history() {
     let mut pipeline = DetectionPipeline::with_jacket_index(StubJacketIndex);
-    pipeline.current_song_id = Some(42);
+    pipeline.current_jacket = Some(jacket(42));
     pipeline.last_scene = overmax_core::SceneType::Gameplay;
 
     pipeline.replace_jacket_index(StubJacketIndex);
 
-    assert_eq!(pipeline.current_song_id, Some(42));
+    assert_eq!(pipeline.current_song_id(), Some(42));
     assert_eq!(pipeline.last_scene, overmax_core::SceneType::Gameplay);
 }
 
@@ -235,10 +242,7 @@ impl JacketIndex for OneSongIndex {
     }
     fn match_jacket(&self, _: &overmax_frame::ImageRegion) -> Option<JacketHit> {
         self.searches.set(self.searches.get() + 1);
-        Some(JacketHit {
-            song_id: 7,
-            similarity: 1.0,
-        })
+        Some(jacket(7))
     }
 }
 
@@ -273,6 +277,9 @@ fn a_new_screen_does_not_search_its_jacket_again() {
     assert_eq!(out.jacket_status, JacketMatchStatus::Unchanged);
     assert_eq!(pipeline.jacket_index.searches.get(), searches);
     assert_eq!(searches, 2, "화면을 찾은 두 번뿐이어야 한다");
+    // 화면을 찾으며 얻은 유사도도 곡과 함께 남는다
+    assert_eq!(out.current_song_id, Some(7));
+    assert_eq!(out.top_jacket_similarity, Some(1.0));
 }
 
 /// 처음 들어간 결과창은 두 번 확인하지만, 잠깐 가려졌다 돌아온 결과창은 바로 이어 간다.
@@ -352,7 +359,7 @@ fn ingame_candidate_closes_record_path_before_scene_is_confirmed() {
     pipeline.rois.set_scene(SceneType::ResultFreestyle);
     pipeline.hysteresis.update(true);
     pipeline.hysteresis.update(true);
-    pipeline.current_song_id = Some(42);
+    pipeline.current_jacket = Some(jacket(42));
     let scene = pipeline.commit_scene(SceneType::Gameplay);
     let first = pipeline.process_frame_with_scene(&frame, scene, 10.0);
     assert_eq!(first.state.scene, SceneType::Unknown);
@@ -629,7 +636,7 @@ fn song_select_emits_verified_event_once_across_stable_frames() {
     let mut events = 0;
     for i in 0..30 {
         // 이미지 DB가 없으므로 곡 ID는 매 프레임 주입 (화면 이탈 시 초기화되기 때문)
-        pipeline.current_song_id = Some(7);
+        pipeline.current_jacket = Some(jacket(7));
         let out = pipeline.process_frame_with_scene(
             &frame,
             SceneType::Freestyle,

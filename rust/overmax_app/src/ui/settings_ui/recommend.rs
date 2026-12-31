@@ -1,9 +1,9 @@
 //! 설정 창의 추천 탭: 추천 기준과 추천 데이터 제공자.
 
 use crate::ui::dialog_theme::{
-    field_row, section_card, segmented_row, setting_row, text_input_full, DialogTheme,
+    choice_row, field_row, section_card, setting_row, text_input_full, DialogTheme,
 };
-use eframe::egui::{self, CornerRadius, RichText, Stroke};
+use eframe::egui::{self, RichText};
 
 use super::object_section_mut;
 use serde_json::{json, Value};
@@ -18,109 +18,53 @@ pub(super) fn recommend_tab(ui: &mut egui::Ui, draft: &mut Value) {
 }
 
 fn recommend_section(ui: &mut egui::Ui, draft: &mut Value) {
-    let smart_reco = draft
-        .get("recommend")
-        .and_then(|r| r.get("smart_recommend"))
-        .and_then(|v| v.as_bool())
+    let recommend = object_section_mut(draft, "recommend");
+    let smart = recommend
+        .get("smart_recommend")
+        .and_then(Value::as_bool)
         .unwrap_or(true);
-
-    segmented_row(
+    let modes = [
+        (crate::t!("settings-reco-mode-smart"), true),
+        (crate::t!("settings-reco-mode-classic"), false),
+    ];
+    if let Some(smart) = choice_row(
         ui,
         crate::t!("settings-smart-recommend"),
         crate::t!("settings-smart-recommend-hint"),
-        |ui| {
-            ui.horizontal(|ui| {
-                ui.style_mut().spacing.item_spacing.x = DialogTheme::GAP_XS;
-                ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
+        crate::t!("settings-smart-recommend-desc"),
+        84.0,
+        &modes,
+        smart,
+    ) {
+        recommend.insert("smart_recommend".into(), json!(smart));
+    }
 
-                // right_to_left 이므로 역순으로 추가하여 화면에는 [스마트 | 클래식] 순으로 배치
-                for (label, is_smart) in [
-                    (crate::t!("settings-reco-mode-classic"), false),
-                    (crate::t!("settings-reco-mode-smart"), true),
-                ] {
-                    let is_active = smart_reco == is_smart;
-                    let btn = egui::Button::new(
-                        RichText::new(label).size(DialogTheme::FONT_BODY).strong(),
-                    )
-                    .fill(if is_active {
-                        DialogTheme::BG_CONTROL_ACTIVE
-                    } else {
-                        DialogTheme::BG_CONTROL
-                    })
-                    .stroke(Stroke::new(1.0, DialogTheme::BG_CARD_STROKE))
-                    .corner_radius(CornerRadius::same(DialogTheme::R_SM))
-                    .wrap_mode(egui::TextWrapMode::Extend);
-
-                    if ui
-                        .add_sized(egui::vec2(84.0, DialogTheme::CONTROL_HEIGHT), btn)
-                        .on_hover_text(crate::t!("settings-smart-recommend-desc"))
-                        .clicked()
-                    {
-                        if !draft.get("recommend").is_some_and(|v| v.is_object()) {
-                            draft["recommend"] = serde_json::json!({});
-                        }
-                        draft["recommend"]["smart_recommend"] = serde_json::json!(is_smart);
-                    }
-                }
-            });
-        },
-    );
-
-    if smart_reco {
+    if smart {
         ui.add_space(DialogTheme::GAP_MD);
 
-        let current_target = draft
-            .get("recommend")
-            .and_then(|r| r.get("target_rate"))
-            .and_then(|v| v.as_f64())
+        let target = recommend
+            .get("target_rate")
+            .and_then(Value::as_f64)
             .unwrap_or(99.0);
-
-        segmented_row(
+        let rates = [
+            ("97%", 97.0),
+            ("99%", 99.0),
+            ("99.5%", 99.5),
+            ("100%", 100.0),
+        ];
+        if let Some(rate) = choice_row(
             ui,
             crate::t!("settings-target-rate"),
             crate::t!("settings-target-rate-hint"),
-            |ui| {
-                ui.horizontal(|ui| {
-                    ui.style_mut().spacing.item_spacing.x = DialogTheme::GAP_XS;
-                    ui.spacing_mut().button_padding = egui::vec2(6.0, 4.0);
-
-                    // right_to_left 이므로 역순으로 추가하여 화면에는 [97% | 99% | 99.5% | 100%] 순으로 배치
-                    for (label, val) in [
-                        ("100%", 100.0),
-                        ("99.5%", 99.5),
-                        ("99%", 99.0),
-                        ("97%", 97.0),
-                    ] {
-                        let is_active = (current_target - val).abs() < 0.001;
-                        let btn = egui::Button::new(
-                            RichText::new(label).size(DialogTheme::FONT_BODY).strong(),
-                        )
-                        .fill(if is_active {
-                            DialogTheme::BG_CONTROL_ACTIVE
-                        } else {
-                            DialogTheme::BG_CONTROL
-                        })
-                        .stroke(Stroke::new(1.0, DialogTheme::BG_CARD_STROKE))
-                        .corner_radius(CornerRadius::same(DialogTheme::R_SM))
-                        .wrap();
-
-                        if ui
-                            .add_sized(egui::vec2(60.0, DialogTheme::CONTROL_HEIGHT), btn)
-                            .on_hover_text(crate::t!("settings-target-rate-desc"))
-                            .clicked()
-                        {
-                            if !draft.get("recommend").is_some_and(|v| v.is_object()) {
-                                draft["recommend"] = serde_json::json!({});
-                            }
-                            draft["recommend"]["target_rate"] = serde_json::json!(val);
-                        }
-                    }
-                });
-            },
-        );
+            crate::t!("settings-target-rate-desc"),
+            60.0,
+            &rates,
+            target,
+        ) {
+            recommend.insert("target_rate".into(), json!(rate));
+        }
     }
 }
-
 fn recommend_provider_section(ui: &mut egui::Ui, draft: &mut Value) {
     let rec_provider = object_section_mut(draft, "recommend_provider");
 

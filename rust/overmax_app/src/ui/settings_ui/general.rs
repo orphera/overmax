@@ -1,7 +1,7 @@
 //! 설정 창의 일반 탭: 언어와 오버레이 표시 설정.
 
 use crate::ui::dialog_theme::{
-    field_row, rtl_slider, section_card, segmented_row, setting_row, DialogTheme,
+    choice_row, field_row, rtl_slider, section_card, setting_row, DialogTheme,
 };
 use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke};
 
@@ -30,34 +30,18 @@ fn overlay_section(ui: &mut egui::Ui, draft: &mut Value) {
     ui.add_space(DialogTheme::GAP_MD);
 
     let current_scale = overlay.get("scale").and_then(|v| v.as_f64()).unwrap_or(1.0);
-    segmented_row(ui, crate::t!("settings-size"), "", |ui| {
-        ui.horizontal(|ui| {
-            ui.style_mut().spacing.item_spacing.x = DialogTheme::GAP_XS;
-            ui.spacing_mut().button_padding = egui::vec2(6.0, 4.0);
-
-            // right_to_left 이므로 역순으로 추가하여 화면에는 [S | M | L | XL] 순으로 배치
-            for (label, val) in [("XL", 1.5), ("L", 1.25), ("M", 1.0), ("S", 0.75)] {
-                let is_active = (current_scale - val).abs() < 0.01;
-                let btn =
-                    egui::Button::new(RichText::new(label).size(DialogTheme::FONT_BODY).strong())
-                        .fill(if is_active {
-                            DialogTheme::BG_CONTROL_ACTIVE
-                        } else {
-                            DialogTheme::BG_CONTROL
-                        })
-                        .stroke(Stroke::new(1.0, DialogTheme::BG_CARD_STROKE))
-                        .corner_radius(CornerRadius::same(DialogTheme::R_SM))
-                        .wrap();
-
-                if ui
-                    .add_sized(egui::vec2(44.0, DialogTheme::CONTROL_HEIGHT), btn)
-                    .clicked()
-                {
-                    overlay.insert("scale".into(), serde_json::json!(val));
-                }
-            }
-        });
-    });
+    let sizes = [("S", 0.75), ("M", 1.0), ("L", 1.25), ("XL", 1.5)];
+    if let Some(scale) = choice_row(
+        ui,
+        crate::t!("settings-size"),
+        "",
+        "",
+        44.0,
+        &sizes,
+        current_scale,
+    ) {
+        overlay.insert("scale".into(), json!(scale));
+    }
 
     ui.add_space(DialogTheme::GAP_MD);
 
@@ -204,32 +188,16 @@ fn general_section(ui: &mut egui::Ui, draft: &mut Value) {
         _ => crate::ui::platform::detect_os_language(),
     };
 
-    segmented_row(ui, crate::t!("settings-language"), "", |ui| {
-        ui.horizontal(|ui| {
-            ui.style_mut().spacing.item_spacing.x = DialogTheme::GAP_XS;
-            ui.spacing_mut().button_padding = egui::vec2(6.0, 4.0);
-
-            // right_to_left 이므로 역순으로 추가하여 화면에는 [한국어 | English | 日本語] 순으로 배치
-            for (label, val) in [("日本語", "ja"), ("English", "en"), ("한국어", "ko")] {
-                let is_active = current_lang == val;
-                let btn =
-                    egui::Button::new(RichText::new(label).size(DialogTheme::FONT_BODY).strong())
-                        .fill(if is_active {
-                            DialogTheme::BG_CONTROL_ACTIVE
-                        } else {
-                            DialogTheme::BG_CONTROL
-                        })
-                        .stroke(Stroke::new(1.0, DialogTheme::BG_CARD_STROKE))
-                        .corner_radius(CornerRadius::same(DialogTheme::R_SM))
-                        .wrap();
-
-                if ui
-                    .add_sized(egui::vec2(84.0, DialogTheme::CONTROL_HEIGHT), btn)
-                    .clicked()
-                {
-                    root_map_mut(draft).insert("language".into(), json!(val));
-                }
-            }
-        });
-    });
+    let languages = [("한국어", "ko"), ("English", "en"), ("日本語", "ja")];
+    if let Some(language) = choice_row(
+        ui,
+        crate::t!("settings-language"),
+        "",
+        "",
+        84.0,
+        &languages,
+        current_lang,
+    ) {
+        root_map_mut(draft).insert("language".into(), json!(language));
+    }
 }

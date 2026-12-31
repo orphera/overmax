@@ -154,35 +154,59 @@ pub fn setting_row(
     });
 }
 
-/// Standard Layout Pattern 2: Segmented Option Row (Title & Hint on left, Buttons right-aligned).
-pub fn segmented_row(
+/// 여러 값 중 하나를 고르는 버튼 줄. `options`는 화면에 보이는 순서대로 넘긴다.
+/// 누른 값을 돌려준다. 버튼 폭은 `min_width`와 가장 긴 라벨 중 큰 쪽으로 통일한다.
+pub fn choice_row<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     title: &str,
     hint: &str,
-    add_buttons: impl FnOnce(&mut egui::Ui),
-) {
-    ui.horizontal(|ui| {
-        ui.set_min_width(ui.available_width());
-        ui.vertical(|ui| {
-            ui.label(
-                RichText::new(title)
-                    .color(DialogTheme::TEXT_PRIMARY)
-                    .size(DialogTheme::FONT_BODY)
-                    .strong(),
-            );
-            if !hint.is_empty() {
-                ui.label(
-                    RichText::new(hint)
-                        .color(DialogTheme::TEXT_MUTED)
-                        .size(DialogTheme::FONT_HINT),
-                );
+    hover: &str,
+    min_width: f32,
+    options: &[(&str, T)],
+    current: T,
+) -> Option<T> {
+    let mut selected = None;
+    setting_row(ui, title, hint, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = DialogTheme::GAP_XS;
+            ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
+
+            let font = egui::FontId::proportional(DialogTheme::FONT_BODY);
+            let text_width = |text: &str| {
+                let galley =
+                    ui.painter()
+                        .layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE);
+                galley.size().x + 2.0 * ui.spacing().button_padding.x + 4.0
+            };
+            let width = options
+                .iter()
+                .map(|(text, _)| text_width(text))
+                .fold(min_width, f32::max);
+
+            // 줄이 오른쪽부터 채워지므로 뒤에서부터 넣는다.
+            for (text, value) in options.iter().rev() {
+                let button =
+                    egui::Button::new(RichText::new(*text).size(DialogTheme::FONT_BODY).strong())
+                        .fill(if *value == current {
+                            DialogTheme::BG_CONTROL_ACTIVE
+                        } else {
+                            DialogTheme::BG_CONTROL
+                        })
+                        .stroke(Stroke::new(1.0, DialogTheme::BG_CARD_STROKE))
+                        .corner_radius(CornerRadius::same(DialogTheme::R_SM))
+                        .wrap_mode(egui::TextWrapMode::Extend);
+                let mut response =
+                    ui.add_sized(egui::vec2(width, DialogTheme::CONTROL_HEIGHT), button);
+                if !hover.is_empty() {
+                    response = response.on_hover_text(hover);
+                }
+                if response.clicked() {
+                    selected = Some(*value);
+                }
             }
         });
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            add_buttons(ui);
-        });
     });
+    selected
 }
 
 /// Renders an RTL-friendly slider where the formatted value text is placed at the right edge
@@ -224,7 +248,7 @@ pub fn rtl_slider(
     changed
 }
 
-/// Standard Layout Pattern 3: Vertical Field Row (Label & Hint on line 1, Full-width input on line 2).
+/// Standard Layout Pattern 2: Vertical Field Row (Label & Hint on line 1, Full-width input on line 2).
 pub fn field_row(
     ui: &mut egui::Ui,
     label: &str,

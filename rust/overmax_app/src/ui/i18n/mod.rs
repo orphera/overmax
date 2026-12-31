@@ -1030,28 +1030,28 @@ macro_rules! t {
     ("settings-capture-method-win") => {
         $crate::t_select!(
             Ko => "화면 캡처 설정 (Windows)",
-            En => "Screen Capture Method (Windows)",
+            En => "Screen Capture (Windows)",
             Ja => "画面キャプチャ方式 (Windows)"
         )
     };
     ("settings-capture-mode-auto") => {
         $crate::t_select!(
             Ko => "자동 (추천)",
-            En => "Auto (Recommended)",
+            En => "Auto",
             Ja => "自動 (推奨)"
         )
     };
     ("settings-capture-mode-dxgi") => {
         $crate::t_select!(
             Ko => "DXGI (고성능)",
-            En => "DXGI (High Perf)",
+            En => "DXGI",
             Ja => "DXGI (高性能)"
         )
     };
     ("settings-capture-mode-gdi") => {
         $crate::t_select!(
             Ko => "GDI (호환성)",
-            En => "GDI (Compatibility)",
+            En => "GDI",
             Ja => "GDI (互換性)"
         )
     };

@@ -1,13 +1,11 @@
 //! 설정 창의 고급 탭: 저장 위치·디버그·IPC·캡처·업데이트.
 
 #[cfg(target_os = "windows")]
-use crate::ui::dialog_theme::segmented_row;
+use crate::ui::dialog_theme::choice_row;
 use crate::ui::dialog_theme::{
     field_row, section_card, setting_row, text_input_with_button, DialogTheme,
 };
 use eframe::egui::{self, Color32, RichText};
-#[cfg(target_os = "windows")]
-use eframe::egui::{CornerRadius, Stroke};
 
 use super::{object_section_mut, SettingsUiContext};
 use serde_json::{json, Map, Value};
@@ -297,44 +295,22 @@ fn capture_section(ui: &mut egui::Ui, draft: &mut Value) {
             .unwrap_or("auto")
             .to_string();
 
-        segmented_row(
+        let engines = [
+            (crate::t!("settings-capture-mode-auto"), "auto"),
+            (crate::t!("settings-capture-mode-dxgi"), "dxgi"),
+            (crate::t!("settings-capture-mode-gdi"), "gdi"),
+        ];
+        if let Some(engine) = choice_row(
             ui,
             crate::t!("settings-capture-method-win"),
             crate::t!("settings-capture-engine-hint"),
-            |ui| {
-                ui.horizontal(|ui| {
-                    ui.style_mut().spacing.item_spacing.x = DialogTheme::GAP_XS;
-                    ui.spacing_mut().button_padding = egui::vec2(6.0, 4.0);
-
-                    // right_to_left 이므로 역순으로 추가하여 화면에는 [자동 | DXGI | GDI] 순으로 배치
-                    for (label, val) in [
-                        (crate::t!("settings-capture-mode-gdi"), "gdi"),
-                        (crate::t!("settings-capture-mode-dxgi"), "dxgi"),
-                        (crate::t!("settings-capture-mode-auto"), "auto"),
-                    ] {
-                        let is_active = engine == val;
-                        let btn = egui::Button::new(
-                            RichText::new(label).size(DialogTheme::FONT_BODY).strong(),
-                        )
-                        .fill(if is_active {
-                            DialogTheme::BG_CONTROL_ACTIVE
-                        } else {
-                            DialogTheme::BG_CONTROL
-                        })
-                        .stroke(Stroke::new(1.0, DialogTheme::BG_CARD_STROKE))
-                        .corner_radius(CornerRadius::same(DialogTheme::R_SM))
-                        .wrap_mode(egui::TextWrapMode::Extend);
-
-                        if ui
-                            .add_sized(egui::vec2(108.0, DialogTheme::CONTROL_HEIGHT), btn)
-                            .clicked()
-                        {
-                            screen_capture.insert("engine".into(), json!(val));
-                        }
-                    }
-                });
-            },
-        );
+            "",
+            108.0,
+            &engines,
+            engine.as_str(),
+        ) {
+            screen_capture.insert("engine".into(), json!(engine));
+        }
 
         ui.add_space(DialogTheme::GAP_MD);
     }

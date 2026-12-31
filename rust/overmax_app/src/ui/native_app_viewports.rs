@@ -87,14 +87,6 @@ impl NativeApp {
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(200));
 
-                #[cfg(debug_assertions)]
-                ui.ctx().all_styles_mut(|s| {
-                    s.debug.show_expand_width = false;
-                    s.debug.show_expand_height = false;
-                    s.debug.show_resize = false;
-                    s.debug.show_unaligned = false;
-                    s.debug.debug_on_hover = false;
-                });
                 debug_ui::render_debug(ui, class, &title, &lines, &paused, &filters, &app_state);
                 debug_ui::close_if_requested(ui.ctx(), &open);
             },
@@ -192,14 +184,6 @@ impl NativeApp {
             vp_settings(),
             Self::auxiliary_viewport(crate::t!("app-settings-window"), [580.0, 600.0]),
             move |ui, class| {
-                #[cfg(debug_assertions)]
-                ui.ctx().all_styles_mut(|s| {
-                    s.debug.show_expand_width = false;
-                    s.debug.show_expand_height = false;
-                    s.debug.show_resize = false;
-                    s.debug.show_unaligned = false;
-                    s.debug.debug_on_hover = false;
-                });
                 let mut local_draft = overmax_core::lock_or_recover(&draft).clone();
                 egui::Panel::bottom("sett_actions")
                     .frame(
@@ -351,14 +335,6 @@ impl NativeApp {
             vp_sync(),
             Self::auxiliary_viewport(crate::t!("sync-varchive-sync"), [600.0, 720.0]),
             move |ui, class| {
-                #[cfg(debug_assertions)]
-                ui.ctx().all_styles_mut(|s| {
-                    s.debug.show_expand_width = false;
-                    s.debug.show_expand_height = false;
-                    s.debug.show_resize = false;
-                    s.debug.show_unaligned = false;
-                    s.debug.debug_on_hover = false;
-                });
                 let list = overmax_core::lock_or_recover(&sync_state.candidates).clone();
                 let results = overmax_core::lock_or_recover(&sync_state.upload_results).clone();
                 let users = overmax_core::lock_or_recover(&sync_state.steam_users);
@@ -405,27 +381,6 @@ impl eframe::App for NativeApp {
                 *holder = Some(ctx.clone());
             }
         }
-        // 모든 레이아웃 디버그 시각화(노란 선 및 텍스트) 강제 비활성화
-        #[cfg(debug_assertions)]
-        {
-            thread_local! {
-                static STYLE_INIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-            }
-            STYLE_INIT.with(|init| {
-                if !init.get() {
-                    ctx.all_styles_mut(|s| {
-                        s.debug.show_expand_width = false;
-                        s.debug.show_expand_height = false;
-                        s.debug.show_resize = false;
-                        s.debug.show_unaligned = false;
-                        s.debug.debug_on_hover = false;
-                    });
-                    ctx.set_debug_on_hover(false);
-                    init.set(true);
-                }
-            });
-        }
-
         #[cfg(target_os = "linux")]
         if let Some(error) = self.platform.linux_overlay.take_runtime_failure() {
             let error = format!("Linux overlay stopped: {error}");

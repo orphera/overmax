@@ -77,6 +77,7 @@ pub fn run_native_app() -> eframe::Result<()> {
             visuals.window_shadow = eframe::egui::Shadow::NONE;
             visuals.widgets.noninteractive.bg_stroke = eframe::egui::Stroke::NONE;
             cc.egui_ctx.set_visuals(visuals);
+            crate::ui::overlay_theme::hide_layout_guides(&cc.egui_ctx);
             let _ = overlay_ui::install_cjk_fonts(&cc.egui_ctx);
             NativeApp::new(
                 cc.egui_ctx.clone(),

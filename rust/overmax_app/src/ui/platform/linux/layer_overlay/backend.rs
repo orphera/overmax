@@ -147,6 +147,7 @@ impl Backend {
         visuals.window_stroke = egui::Stroke::NONE;
         visuals.window_shadow = egui::Shadow::NONE;
         egui_ctx.set_visuals(visuals);
+        crate::ui::overlay_theme::hide_layout_guides(&egui_ctx);
         if !overlay_ui::install_cjk_fonts(&egui_ctx) {
             return Err("No Korean font was found through fontconfig".to_string());
         }

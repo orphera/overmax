@@ -92,16 +92,6 @@ pub struct OverlayProps<'a> {
 }
 
 pub fn draw_overlay_panel(ui: &mut egui::Ui, props: &OverlayProps) -> OverlayActions {
-    // 레이아웃 경고(노란 선) 강제 비활성화
-    #[cfg(debug_assertions)]
-    {
-        ui.ctx().all_styles_mut(|s| {
-            s.debug.show_expand_width = false;
-            s.debug.show_expand_height = false;
-        });
-        ui.ctx().set_debug_on_hover(false);
-    }
-
     ui.set_opacity(props.opacity);
 
     if props.lite_mode {

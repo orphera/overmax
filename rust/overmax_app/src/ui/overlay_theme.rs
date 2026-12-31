@@ -92,3 +92,15 @@ pub fn apply_secondary_window_style(ctx: &egui::Context) {
         s.spacing.scroll.bar_inner_margin = 2.0;
     });
 }
+
+/// egui가 디버그 빌드에서 그리는 레이아웃 표시(노란 선과 글자)를 끈다. 컨텍스트마다 한 번이면 된다.
+pub fn hide_layout_guides(_ctx: &egui::Context) {
+    #[cfg(debug_assertions)]
+    _ctx.all_styles_mut(|s| {
+        s.debug.show_expand_width = false;
+        s.debug.show_expand_height = false;
+        s.debug.show_resize = false;
+        s.debug.show_unaligned = false;
+        s.debug.debug_on_hover = false;
+    });
+}

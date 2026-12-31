@@ -65,6 +65,7 @@ fn recommend_section(ui: &mut egui::Ui, draft: &mut Value) {
         }
     }
 }
+
 fn recommend_provider_section(ui: &mut egui::Ui, draft: &mut Value) {
     let rec_provider = object_section_mut(draft, "recommend_provider");
 
@@ -101,7 +102,7 @@ fn recommend_provider_section(ui: &mut egui::Ui, draft: &mut Value) {
             .to_string();
         field_row(ui, "Provider URL", "", |ui| {
             if text_input_full(ui, &mut url, "http://127.0.0.1:8080") {
-                rec_provider.insert("url".into(), json!(url.trim()));
+                rec_provider.insert("url".into(), json!(url));
             }
         });
 
@@ -118,7 +119,7 @@ fn recommend_provider_section(ui: &mut egui::Ui, draft: &mut Value) {
                 &mut name,
                 &crate::t!("settings-eg-hint", domain = "djmax.gg"),
             ) {
-                rec_provider.insert("name".into(), json!(name.trim()));
+                rec_provider.insert("name".into(), json!(name));
             }
         });
     }

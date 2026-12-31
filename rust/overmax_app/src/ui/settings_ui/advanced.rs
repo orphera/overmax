@@ -8,7 +8,7 @@ use crate::ui::dialog_theme::{
 use eframe::egui::{self, Color32, RichText};
 
 use super::{object_section_mut, SettingsUiContext};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 
 pub(super) fn advanced_tab(ui: &mut egui::Ui, draft: &mut Value, ctx: &SettingsUiContext) {
@@ -246,42 +246,41 @@ fn ipc_section(ui: &mut egui::Ui, draft: &mut Value, ctx: &SettingsUiContext) {
         });
 
         // ── 포트 설정 ──
-        let current_port = ipc_obj.get("port").and_then(Value::as_u64).unwrap_or(30110);
-        let mut port_text = port_draft_text(ipc_obj, current_port);
+        // 치는 동안에는 글자 그대로 두고, 저장할 때 `finish_typing`이 숫자로 바꾼다.
+        let mut port_text = match ipc_obj.get("port") {
+            Some(Value::String(text)) => text.clone(),
+            Some(port) => port.to_string(),
+            None => String::new(),
+        };
         ui.add_space(DialogTheme::GAP_SM);
         setting_row(
             ui,
             crate::t!("settings-ipc-port"),
             crate::t!("settings-ipc-port-hint"),
             |ui| {
+                let text_color = parse_port(&port_text)
+                    .is_none()
+                    .then_some(DialogTheme::TEXT_WARN);
                 let text_edit = egui::TextEdit::singleline(&mut port_text)
                     .font(egui::FontId::new(
                         DialogTheme::FONT_BODY,
                         egui::FontFamily::Monospace,
                     ))
+                    .text_color_opt(text_color)
                     .vertical_align(egui::Align::Center);
                 let response =
                     ui.add_sized(egui::vec2(90.0, DialogTheme::CONTROL_HEIGHT), text_edit);
                 if response.changed() {
-                    let cleaned: String =
-                        port_text.chars().filter(|c| c.is_ascii_digit()).collect();
-                    if let Ok(port) = cleaned.parse::<u16>() {
-                        if (1024..=65535).contains(&port) {
-                            ipc_obj.insert("port".to_string(), json!(port));
-                        }
-                    }
+                    ipc_obj.insert("port".to_string(), json!(port_text));
                 }
             },
         );
     }
 }
 
-/// 포트 임시 편집 문자열. 확정된 값과 다른 미완성 입력을 유지하기 위한 최소 장치.
-fn port_draft_text(ipc_obj: &Map<String, Value>, fallback: u64) -> String {
-    match ipc_obj.get("port").and_then(Value::as_u64) {
-        Some(p) => p.to_string(),
-        None => fallback.to_string(),
-    }
+/// 쓸 수 있는 포트 번호(1024 이상)로 읽는다.
+pub(super) fn parse_port(text: &str) -> Option<u16> {
+    text.trim().parse().ok().filter(|port| *port >= 1024)
 }
 
 fn capture_section(ui: &mut egui::Ui, draft: &mut Value) {

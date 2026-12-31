@@ -243,6 +243,10 @@ impl NativeApp {
                                             )
                                         };
                                         let prev_v_id = v_id();
+                                        settings_ui::finish_typing(
+                                            &mut local_draft,
+                                            &overmax_core::lock_or_recover(&settings.merged),
+                                        );
                                         if let Err(error) = settings.save(&mut local_draft) {
                                             send_debug_log(format!(
                                                 "[Settings] save failed: {error}"

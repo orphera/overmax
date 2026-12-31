@@ -150,3 +150,59 @@ fn user_entry_mut<'a>(draft: &'a mut Value, steam_id: &str) -> &'a mut Map<Strin
         .as_object_mut()
         .expect("entry must be verified as a JSON Object")
 }
+
+/// 입력칸에 친 글을 저장할 값으로 바꾼다. 앞뒤 공백을 떼고, 쓸 수 없는 포트는 `saved`의 값으로 되돌린다.
+pub fn finish_typing(draft: &mut Value, saved: &Value) {
+    let trim = |value: Option<&mut Value>| {
+        if let Some(Value::String(text)) = value {
+            *text = text.trim().to_string();
+        }
+    };
+    trim(draft.pointer_mut("/recommend_provider/url"));
+    trim(draft.pointer_mut("/recommend_provider/name"));
+    if let Some(Value::Object(accounts)) = draft.pointer_mut("/varchive/user_map") {
+        for account in accounts.values_mut() {
+            trim(account.get_mut("v_id"));
+            trim(account.get_mut("account_path"));
+        }
+    }
+    if let Some(port) = draft.pointer_mut("/ipc/port") {
+        if let Value::String(text) = port {
+            *port = match advanced::parse_port(text) {
+                Some(number) => json!(number),
+                None => saved["ipc"]["port"].clone(),
+            };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_text_is_trimmed_and_checked_only_when_saved() {
+        let saved = json!({"ipc": {"port": 30110}});
+        let typed = |port: &str| {
+            let mut draft = json!({
+                "ipc": {"port": port},
+                "recommend_provider": {"url": " http://a ", "name": "My Server "},
+                "varchive": {"user_map": {"1": {"v_id": " me", "account_path": "C:/My Docs/a.txt "}}},
+            });
+            finish_typing(&mut draft, &saved);
+            draft
+        };
+
+        assert_eq!(
+            typed(" 8080"),
+            json!({
+                "ipc": {"port": 8080},
+                "recommend_provider": {"url": "http://a", "name": "My Server"},
+                "varchive": {"user_map": {"1": {"v_id": "me", "account_path": "C:/My Docs/a.txt"}}},
+            })
+        );
+        for wrong in ["80", "70000", "", "port"] {
+            assert_eq!(typed(wrong)["ipc"]["port"], json!(30110), "{wrong}");
+        }
+    }
+}

@@ -172,7 +172,7 @@ fn v_archive_id_row(ui: &mut egui::Ui, draft: &mut Value, ctx: &SettingsUiContex
             send_command(&ctx.commands, ui.ctx(), UiCommand::FetchRecords { v_id });
         }
         if changed {
-            entry.insert("v_id".into(), json!(text.trim()));
+            entry.insert("v_id".into(), json!(text));
         }
     });
 }
@@ -197,7 +197,7 @@ fn account_path_row(ui: &mut egui::Ui, draft: &mut Value, ctx: &SettingsUiContex
                 entry.insert("account_path".into(), json!(new_path));
             }
         } else if changed {
-            entry.insert("account_path".into(), json!(path_str.trim()));
+            entry.insert("account_path".into(), json!(path_str));
         }
     });
 }

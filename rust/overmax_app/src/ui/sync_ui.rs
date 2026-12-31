@@ -7,7 +7,7 @@ use overmax_data::{matches_filter, RecordKey, SyncCandidate, SyncFilterSettings,
 use std::sync::mpsc::Sender;
 
 pub struct SyncProps<'a, F: Fn(SyncFilterSettings) + Copy> {
-    pub steam_id: &'a mut String,
+    pub steam_id: &'a str,
     pub status: &'a str,
     pub candidates: &'a [SyncCandidate],
     pub upload_results: &'a std::collections::HashMap<RecordKey, String>,
@@ -22,7 +22,7 @@ pub fn render_sync<F: Fn(SyncFilterSettings) + Copy>(
     class: ViewportClass,
     props: SyncProps<F>,
 ) {
-    let mut body = |ui: &mut egui::Ui| {
+    let body = |ui: &mut egui::Ui| {
         apply_secondary_window_style(ui.ctx());
 
         ui.add_space(8.0);
@@ -96,10 +96,10 @@ pub fn render_sync<F: Fn(SyncFilterSettings) + Copy>(
     }
 }
 
-/// 상단 Steam 계정 카드: ID 표시/입력, 스캔 버튼, 상태 메시지.
+/// 상단 Steam 계정 카드: ID 표시, 스캔 버튼, 상태 메시지.
 fn steam_account_card(
     ui: &mut egui::Ui,
-    steam_id: &mut String,
+    steam_id: &str,
     steam_users: &std::collections::HashMap<String, crate::system::steam_session::SteamUser>,
     status: &str,
     commands: &Sender<UiCommand>,
@@ -113,7 +113,7 @@ fn steam_account_card(
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 let mut label_text = "Steam ID".to_string();
-                if let Some(user) = steam_users.get(steam_id.as_str()) {
+                if let Some(user) = steam_users.get(steam_id) {
                     if !user.persona_name.is_empty() {
                         label_text = format!("{} ({})", user.persona_name, user.account_name);
                     }
@@ -148,14 +148,13 @@ fn steam_account_card(
 
                     ui.add_space(8.0);
 
-                    let text_edit = egui::TextEdit::singleline(steam_id)
-                        .font(egui::FontId::proportional(Theme::FONT_BODY))
-                        .vertical_align(egui::Align::Center)
-                        .margin(egui::Margin::symmetric(8, 6));
-
-                    ui.add_sized(
-                        egui::vec2(ui.available_width(), Theme::CONTROL_HEIGHT),
-                        text_edit,
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(steam_id)
+                                .color(Theme::TEXT_SECONDARY)
+                                .size(Theme::FONT_BODY),
+                        )
+                        .truncate(),
                     );
                 });
             });

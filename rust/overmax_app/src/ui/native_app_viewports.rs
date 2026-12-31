@@ -358,13 +358,13 @@ impl NativeApp {
                 let list = overmax_core::lock_or_recover(&sync_state.candidates).clone();
                 let results = overmax_core::lock_or_recover(&sync_state.upload_results).clone();
                 let users = overmax_core::lock_or_recover(&sync_state.steam_users);
-                let mut steam_g = overmax_core::lock_or_recover(&sync_state.steam_id);
+                let steam_id = overmax_core::lock_or_recover(&sync_state.steam_id).clone();
                 let status_s = overmax_core::lock_or_recover(&sync_state.status).clone();
                 sync_ui::render_sync(
                     ui,
                     class,
                     sync_ui::SyncProps {
-                        steam_id: &mut steam_g,
+                        steam_id: &steam_id,
                         status: &status_s,
                         candidates: &list,
                         upload_results: &results,

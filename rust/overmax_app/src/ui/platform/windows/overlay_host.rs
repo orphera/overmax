@@ -124,7 +124,7 @@ impl NativeApp {
         let stop_drag = actions.restore_game_focus || ui.ctx().input(|i| !i.pointer.any_down());
         let dpi = ui.ctx().pixels_per_point();
         if let Some(cmd) = self.platform.handle_screen_drag(is_drag, stop_drag, dpi) {
-            self.handle_ui_command(cmd);
+            self.handle_ui_command(ui.ctx(), cmd);
         }
         if self.platform.is_dragging {
             ui.ctx().request_repaint();
@@ -146,7 +146,7 @@ impl NativeApp {
             }
         }
         if let Some(command) = actions.command {
-            self.handle_ui_command(command);
+            self.handle_ui_command(ui.ctx(), command);
             ui.ctx().request_repaint();
         }
         if let Some(mouse_pos) = local_mouse {

@@ -65,12 +65,6 @@ pub fn push_log(lines: &LogLines, max_lines: usize, line: impl AsRef<str>) {
     g.push_back(Arc::from(line.as_ref()));
 }
 
-pub fn close_if_requested(ctx: &egui::Context, open: &Arc<AtomicBool>) {
-    if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
-        open.store(false, Ordering::Relaxed);
-    }
-}
-
 pub fn render_debug(
     ui: &mut egui::Ui,
     class: ViewportClass,

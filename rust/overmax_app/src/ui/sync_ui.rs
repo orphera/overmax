@@ -3,8 +3,6 @@
 use crate::ui::overlay_theme::{apply_secondary_window_style, Theme};
 use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, RichText, Stroke, ViewportClass};
 use overmax_data::{matches_filter, RecordKey, SyncCandidate, SyncFilterSettings, LEVEL_LABELS};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 
 pub struct SyncProps<'a, F1, F2, F3, F4>
 where
@@ -778,13 +776,6 @@ fn badge(ui: &mut egui::Ui, text: &str, bg: Color32, text_color: Color32) {
                     .strong(),
             );
         });
-}
-
-pub fn close_if_requested(ctx: &egui::Context, open: &Arc<AtomicBool>) {
-    if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
-        open.store(false, Ordering::Relaxed);
-        ctx.request_repaint_of(ctx.parent_viewport_id());
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]

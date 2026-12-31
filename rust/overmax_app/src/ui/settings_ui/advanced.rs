@@ -132,7 +132,7 @@ fn debug_section(ui: &mut egui::Ui, draft: &mut Value, ctx: &SettingsUiContext) 
                 let debug_obj = object_section_mut(draft, "debug");
                 debug_obj.insert("enabled".to_string(), Value::Bool(is_open));
                 ctx.debug_open.store(is_open, Ordering::Relaxed);
-                ui.ctx().request_repaint();
+                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
             }
         },
     );

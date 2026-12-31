@@ -3,7 +3,7 @@
 use crate::ui::dialog_theme::{apply_dialog_style, render_dialog_tabs, DialogTheme};
 use eframe::egui::{self, Frame, Margin, RichText, ViewportClass};
 use serde_json::{json, Map, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
@@ -96,13 +96,6 @@ pub fn render_settings_deferred(
                     .inner_margin(Margin::same(DialogTheme::PANEL_PADDING as i8)),
             )
             .show(ui, |ui| render_settings_form(ui, draft, settings_ctx));
-    }
-}
-
-pub fn close_if_requested(ctx: &egui::Context, open: &Arc<AtomicBool>) {
-    if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
-        open.store(false, Ordering::Relaxed);
-        ctx.request_repaint_of(ctx.parent_viewport_id());
     }
 }
 

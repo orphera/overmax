@@ -1,14 +1,16 @@
-use std::sync::atomic::Ordering;
+use eframe::egui;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::ui::debug_ui;
 use crate::ui::native_app::NativeApp;
+use crate::ui::native_app_viewports::{vp_debug, vp_settings, vp_sync, vp_upload_history};
 use crate::ui::ui_command::UiCommand;
 
 impl NativeApp {
-    pub(crate) fn drain_ui_commands(&mut self) -> bool {
+    pub(crate) fn drain_ui_commands(&mut self, ctx: &egui::Context) -> bool {
         let mut handled = false;
         while let Ok(command) = self.ui_cmd_rx.try_recv() {
-            self.handle_ui_command(command);
+            self.handle_ui_command(ctx, command);
             handled = true;
         }
         handled
@@ -36,20 +38,26 @@ impl NativeApp {
         }
     }
 
-    pub(crate) fn handle_ui_command(&self, command: UiCommand) {
+    pub(crate) fn handle_ui_command(&self, ctx: &egui::Context, command: UiCommand) {
+        let windows = &self.ui_state;
         match command {
-            UiCommand::OpenSettings => self.open_settings(),
-            UiCommand::OpenDebug => self.open_debug(),
-            UiCommand::OpenSync => self.open_sync(),
-            UiCommand::OpenUploadHistory => self.open_upload_history(),
-            UiCommand::Exit => self.exit_requested.store(true, Ordering::Relaxed),
-            UiCommand::UploadCurrentPattern => {
-                if let Ok(holder) = self.ctx_holder.lock() {
-                    if let Some(ctx) = holder.as_ref() {
-                        self.upload_current_pattern(ctx.clone());
-                    }
-                }
+            UiCommand::OpenSettings => {
+                self.open_window(ctx, &windows.settings_open, vp_settings(), "settings");
             }
+            UiCommand::OpenDebug => {
+                self.open_window(ctx, &windows.debug_open, vp_debug(), "debug");
+            }
+            UiCommand::OpenSync => {
+                self.open_window(ctx, &windows.sync_open, vp_sync(), "sync");
+            }
+            UiCommand::OpenUploadHistory => self.open_window(
+                ctx,
+                &windows.upload_history_open,
+                vp_upload_history(),
+                "upload history",
+            ),
+            UiCommand::Exit => self.exit_requested.store(true, Ordering::Relaxed),
+            UiCommand::UploadCurrentPattern => self.upload_current_pattern(ctx.clone()),
             UiCommand::SetOverlayPosition { x, y } => {
                 self.save_overlay_position(x, y, None);
             }
@@ -70,80 +78,22 @@ impl NativeApp {
         debug_ui::push_log(&self.debug_state.log_lines, self.max_log_lines(), message);
     }
 
-    fn open_settings(&self) {
-        if self.ui_state.settings_open.load(Ordering::Relaxed) {
-            if let Ok(guard) = self.ctx_holder.lock() {
-                if let Some(ctx) = guard.as_ref() {
-                    ctx.send_viewport_cmd_to(
-                        crate::ui::native_app_viewports::vp_settings(),
-                        eframe::egui::ViewportCommand::Focus,
-                    );
-                }
-            }
+    /// 창을 연다. 이미 열려 있으면 앞으로 가져온다.
+    fn open_window(
+        &self,
+        ctx: &egui::Context,
+        open: &AtomicBool,
+        id: egui::ViewportId,
+        name: &str,
+    ) {
+        if open.swap(true, Ordering::Relaxed) {
+            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
             return;
         }
-        self.ui_state.settings_open.store(true, Ordering::Relaxed);
         debug_ui::push_log(
             &self.debug_state.log_lines,
             self.max_log_lines(),
-            "[UI] open settings",
-        );
-    }
-
-    fn open_debug(&self) {
-        if self.ui_state.debug_open.load(Ordering::Relaxed) {
-            if let Ok(guard) = self.ctx_holder.lock() {
-                if let Some(ctx) = guard.as_ref() {
-                    ctx.send_viewport_cmd_to(
-                        crate::ui::native_app_viewports::vp_debug(),
-                        eframe::egui::ViewportCommand::Focus,
-                    );
-                }
-            }
-            return;
-        }
-        self.ui_state.debug_open.store(true, Ordering::Relaxed);
-        debug_ui::push_log(
-            &self.debug_state.log_lines,
-            self.max_log_lines(),
-            "[UI] open debug",
-        );
-    }
-
-    fn open_upload_history(&self) {
-        if self.ui_state.upload_history_open.load(Ordering::Relaxed) {
-            if let Ok(guard) = self.ctx_holder.lock() {
-                if let Some(ctx) = guard.as_ref() {
-                    ctx.send_viewport_cmd_to(
-                        crate::ui::native_app_viewports::vp_upload_history(),
-                        eframe::egui::ViewportCommand::Focus,
-                    );
-                }
-            }
-            return;
-        }
-        self.ui_state
-            .upload_history_open
-            .store(true, Ordering::Relaxed);
-    }
-
-    fn open_sync(&self) {
-        if self.ui_state.sync_open.load(Ordering::Relaxed) {
-            if let Ok(guard) = self.ctx_holder.lock() {
-                if let Some(ctx) = guard.as_ref() {
-                    ctx.send_viewport_cmd_to(
-                        crate::ui::native_app_viewports::vp_sync(),
-                        eframe::egui::ViewportCommand::Focus,
-                    );
-                }
-            }
-            return;
-        }
-        self.ui_state.sync_open.store(true, Ordering::Relaxed);
-        debug_ui::push_log(
-            &self.debug_state.log_lines,
-            self.max_log_lines(),
-            "[UI] open sync",
+            format!("[UI] open {name}"),
         );
     }
 }

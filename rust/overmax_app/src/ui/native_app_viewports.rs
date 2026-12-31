@@ -1,9 +1,9 @@
 //! Deferred viewports + `eframe::App` (split from `native_app.rs` for file-size limits).
 
 use eframe::egui::{self, RichText, ViewportBuilder, ViewportCommand, ViewportId};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "windows")]
-use std::sync::{atomic::AtomicBool, Arc};
+use std::sync::Arc;
 
 use crate::ui::debug_ui;
 use crate::ui::dialog_theme::DialogTheme;
@@ -33,6 +33,19 @@ pub(crate) fn vp_sync() -> ViewportId {
 
 pub(crate) fn vp_upload_history() -> ViewportId {
     ViewportId::from_hash_of("overmax_upload_history_vp")
+}
+
+/// 보조 창을 닫는다. 창을 없애는 일은 메인 창이 다시 그려질 때 일어나므로 메인 창을 깨운다.
+pub(crate) fn close_window(ctx: &egui::Context, open: &AtomicBool) {
+    open.store(false, Ordering::Relaxed);
+    ctx.request_repaint_of(ViewportId::ROOT);
+}
+
+/// Esc나 OS의 닫기 요청이 있으면 보조 창을 닫는다.
+fn close_if_requested(ctx: &egui::Context, open: &AtomicBool) {
+    if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
+        close_window(ctx, open);
+    }
 }
 
 static GLOBAL_LOG_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<String>>> =
@@ -88,7 +101,7 @@ impl NativeApp {
                     .request_repaint_after(std::time::Duration::from_millis(200));
 
                 debug_ui::render_debug(ui, class, &title, &lines, &paused, &filters, &app_state);
-                debug_ui::close_if_requested(ui.ctx(), &open);
+                close_if_requested(ui.ctx(), &open);
             },
         );
     }
@@ -207,8 +220,7 @@ impl NativeApp {
                                     .fill(DialogTheme::SECONDARY)
                                     .corner_radius(egui::CornerRadius::same(DialogTheme::R_SM));
                                     if ui.add(close_btn).clicked() {
-                                        open.store(false, Ordering::Relaxed);
-                                        ui.ctx().request_repaint_of(ui.ctx().parent_viewport_id());
+                                        close_window(ui.ctx(), &open);
                                     }
 
                                     ui.add_space(DialogTheme::GAP_SM);
@@ -261,7 +273,7 @@ impl NativeApp {
                 if let Ok(mut d) = draft.lock() {
                     *d = local_draft;
                 }
-                settings_ui::close_if_requested(ui.ctx(), &open);
+                close_if_requested(ui.ctx(), &open);
             },
         );
     }
@@ -312,7 +324,7 @@ impl NativeApp {
                 }
                 #[cfg(not(target_os = "windows"))]
                 let _ = dragging;
-                upload_history_ui::close_if_requested(ui.ctx(), &open);
+                close_if_requested(ui.ctx(), &open);
             },
         );
     }
@@ -366,7 +378,7 @@ impl NativeApp {
                         },
                     },
                 );
-                sync_ui::close_if_requested(ui.ctx(), &open);
+                close_if_requested(ui.ctx(), &open);
             },
         );
     }
@@ -392,6 +404,9 @@ impl eframe::App for NativeApp {
             self.ui_state.settings_open.store(false, Ordering::Relaxed);
             self.ui_state.sync_open.store(false, Ordering::Relaxed);
             self.ui_state.debug_open.store(false, Ordering::Relaxed);
+            self.ui_state
+                .upload_history_open
+                .store(false, Ordering::Relaxed);
             self.ipc_handle.shutdown();
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
@@ -453,7 +468,7 @@ impl NativeApp {
         self.start_log_pump(ctx);
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
         self.drain_detection_results(ctx);
-        if self.drain_ui_commands() {
+        if self.drain_ui_commands(ctx) {
             ctx.request_repaint();
         }
         if self.drain_ipc_commands() {

@@ -7,7 +7,7 @@ use crate::templates::result_panel::detect_own_result_panel;
 use crate::templates::FREESTYLE_RESULT_MODE_COLORS;
 use overmax_core::{PanelSide, SceneType};
 use overmax_cv::Bgr;
-use overmax_frame::CapturedFrame;
+use overmax_frame::{CapturedFrame, RoiRect};
 
 /// 알아본 화면과 그 화면의 곡.
 pub(super) struct FoundScene {
@@ -36,8 +36,6 @@ fn detect_result_scene(
     rois: &RoiManager,
     matcher: &impl JacketIndex,
 ) -> Option<FoundScene> {
-    // ResultFreestyle, ResultOpen3, ResultOpen2 재킷 ROI는 같은 위치를 공유함
-    let jacket_roi = rois.get_roi_for_scene("jacket", SceneType::ResultFreestyle)?;
     let colorbar_roi = rois.get_roi_for_scene("mode_colorbar", SceneType::ResultFreestyle)?;
     let mean = overmax_frame::region_mean_bgr(frame, colorbar_roi);
 
@@ -49,7 +47,7 @@ fn detect_result_scene(
     };
 
     // 자켓까지 맞아야 결과창이다
-    let jacket = matcher.match_jacket(&jacket_roi.crop(frame)?.to_image_region())?;
+    let jacket = matcher.match_jacket(&rois.read_at_table_size(frame, "jacket", scene)?)?;
     Some(FoundScene {
         scene,
         side,
@@ -64,13 +62,11 @@ fn find_song_select(
     matcher: &impl JacketIndex,
     scene: SceneType,
 ) -> Result<JacketHit, SceneMiss> {
-    let jacket_roi = rois
-        .get_roi_for_scene("jacket", scene)
-        .filter(|roi| check_category_band_solid(frame, *roi, rois.scale()))
-        .ok_or(SceneMiss::Band)?;
-    jacket_roi
-        .crop(frame)
-        .and_then(|jacket| matcher.match_jacket(&jacket.to_image_region()))
+    if !check_category_band_solid(frame, rois, scene) {
+        return Err(SceneMiss::Band);
+    }
+    rois.read_at_table_size(frame, "jacket", scene)
+        .and_then(|jacket| matcher.match_jacket(&jacket))
         .ok_or(SceneMiss::Jacket)
 }
 
@@ -109,19 +105,24 @@ pub fn detect_static_scene(
     parse_static_scene(frame, rois, matcher).map_or(SceneType::Unknown, |found| found.scene)
 }
 
-fn check_category_band_solid(
-    frame: &CapturedFrame,
-    jacket_roi: overmax_frame::RoiRect,
-    scale: f32,
-) -> bool {
-    let width = ((4.0 * scale).round() as i32).max(4);
-    let band_roi = overmax_frame::RoiRect {
-        x1: jacket_roi.x2,
-        y1: jacket_roi.y1,
-        x2: jacket_roi.x2 + width,
-        y2: jacket_roi.y2,
-    };
+/// 카테고리 띠에서 온전히 띠의 색인 열만 고른다. 띠는 1080p에서도 4px뿐이고 바로 바깥은 다른
+/// 색이라, 작은 창에서 한 열만 넘어가도 단색으로 보이지 않는다. 화소의 한가운데가 띠의 첫 열과
+/// 마지막 열의 한가운데 사이에 들어야 한다. 1080p와 아틀라스에서는 네 열 그대로다.
+fn category_band_roi(rois: &RoiManager, scene: SceneType) -> Option<RoiRect> {
+    let band = crate::regions::find("jacket_band", scene)?.screen_rect(PanelSide::Left);
+    let (left, _) = rois.exact_origin("jacket_band", scene, PanelSide::Left)?;
+    let center = |column: i32| left + (column as f32 + 0.5) * rois.scale() - 0.5;
+    Some(RoiRect {
+        x1: center(0).ceil() as i32,
+        x2: center(band.width - 1).floor() as i32 + 1,
+        ..rois.get_roi_for_scene("jacket_band", scene)?
+    })
+}
 
+fn check_category_band_solid(frame: &CapturedFrame, rois: &RoiManager, scene: SceneType) -> bool {
+    let Some(band_roi) = category_band_roi(rois, scene) else {
+        return false;
+    };
     // 띠 경계선 엣지 검사 우회 (자켓과 띠의 색상이 유사해 엣지가 뭉개지는 케이스 방지)
     // 3단계 통계 기준(최소 밝기 >= 60, 수직 편차 <= 20, 채도/무채색 정합성)으로 띠를 판별
 
@@ -189,4 +190,64 @@ fn check_category_band_solid(
             Some(true)
         })
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 띠는 창 크기와 관계없이 찾고, 1080p에서는 표의 네 열을 그대로 읽는다.
+    #[test]
+    fn finds_the_category_band_in_windows_of_any_size() {
+        let scenes = [SceneType::Freestyle, SceneType::OpenMatch];
+        for scene in scenes {
+            for (width, height) in [(1920, 1080), (512, 512)] {
+                let rois = RoiManager::new(width, height);
+                let table = rois.get_roi_for_scene("jacket_band", scene);
+                assert_eq!(category_band_roi(&rois, scene), table);
+            }
+        }
+
+        // 마지막은 16:10 창이라 위아래에 검은 띠가 있다.
+        for (width, height, bar) in [
+            (1024, 576, 0),
+            (1280, 720, 0),
+            (1366, 768, 0),
+            (1600, 900, 0),
+            (1760, 990, 0),
+            (1920, 1080, 0),
+            (2560, 1440, 0),
+            (1440, 810, 45),
+        ] {
+            let scale = width as f32 / 1920.0;
+            let blank = CapturedFrame {
+                width,
+                height: height + bar * 2,
+                bgra: vec![0; (width * (height + bar * 2) * 4) as usize],
+            };
+            let rois = RoiManager::new(blank.width, blank.height);
+            for scene in scenes {
+                let band = crate::regions::find("jacket_band", scene).unwrap();
+                let band = band.screen_rect(PanelSide::Left);
+                let (left, right) = (band.x as f32, (band.x + band.width) as f32);
+                let mut frame = blank.clone();
+                for y in 0..height {
+                    // 왼쪽은 검은 자켓, 오른쪽은 줄무늬 배경. 화소는 걸친 넓이만큼 띠의 색을 띤다
+                    let beside = if y / 4 % 2 == 0 { 255.0 } else { 0.0 };
+                    for x in (left * scale) as i32 - 2..(right * scale) as i32 + 8 {
+                        let (from, to) = (x as f32 / scale, (x + 1) as f32 / scale);
+                        let share = |a: f32, b: f32| (to.min(b) - from.max(a)).max(0.0) * scale;
+                        let value = 150.0 * share(left, right) + beside * share(right, f32::MAX);
+                        let i = (((y + bar) * width + x) * 4) as usize;
+                        frame.bgra[i..i + 3].fill(value.round() as u8);
+                    }
+                }
+                assert!(!check_category_band_solid(&blank, &rois, scene));
+                assert!(
+                    check_category_band_solid(&frame, &rois, scene),
+                    "{width}x{height} {scene:?}"
+                );
+            }
+        }
+    }
 }

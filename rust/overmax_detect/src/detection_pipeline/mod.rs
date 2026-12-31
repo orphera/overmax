@@ -454,10 +454,13 @@ impl<J: JacketIndex> DetectionPipeline<J> {
             return JacketMatchStatus::Unchanged;
         }
 
+        let scene = self.rois.current_scene();
+        let Some(jacket) = self.rois.read_at_table_size(frame, "jacket", scene) else {
+            return JacketMatchStatus::CropMissing;
+        };
         self.last_jacket_thumb = Some(thumb);
         self.last_jacket_match_ts = now;
-        let jacket_region = jacket.to_image_region();
-        self.apply_jacket_match(&jacket_region)
+        self.apply_jacket_match(&jacket)
     }
 
     fn apply_jacket_match(&mut self, jacket: &overmax_frame::ImageRegion) -> JacketMatchStatus {

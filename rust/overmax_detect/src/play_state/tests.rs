@@ -1,6 +1,6 @@
 use super::{
-    detect_button_mode, paint_song_select_rate_zero, read_rate, PlayStateDetector,
-    RateInputChecksums,
+    detect_button_mode, detect_button_mode_from_roi, paint_song_select_rate_zero, read_rate,
+    PlayStateDetector, RateInputChecksums,
 };
 use crate::roi::RoiManager;
 use crate::templates::digit::{FontTemplate, DIGIT_TEMPLATES_RATE, DIGIT_TEMPLATES_SCORE};
@@ -18,6 +18,35 @@ fn detects_button_mode_from_reference_color() {
     let mut rois = RoiManager::new(1920, 1080);
     rois.set_scene(SceneType::Freestyle);
     assert_eq!(detect_button_mode(&frame, &rois), Some(super::Mode::B4));
+}
+
+/// 모드 칸에는 밝은 테두리가 있고 그 바깥은 곡마다 다른 배경이다. 창이 커지거나 작아져 자리가
+/// 1px 어긋나도 테두리와 배경을 읽으면 안 된다.
+#[test]
+fn reads_the_open_match_mode_inside_its_border() {
+    let colors = crate::templates::OPENMATCH_MODE_COLORS;
+    for (width, height) in [(1280, 720), (1600, 900), (1920, 1080), (2560, 1440)] {
+        let at = |v: i32| (v * height + 1079) / 1080;
+        for (mode, color) in super::Mode::ALL.into_iter().zip(colors) {
+            for background in [0x000000, 0xFFFFFF] {
+                let mut frame = CapturedFrame {
+                    width,
+                    height,
+                    bgra: vec![0; (width * height * 4) as usize],
+                };
+                let mut fill = |left, top, color| {
+                    paint_rect(&mut frame, at(left), at(top), at(500), at(900), color);
+                };
+                fill(150, 800, Bgr::from_rgb_hex(background));
+                fill(212, 830, Bgr::from_rgb_hex(0x90B0B8));
+                fill(213, 831, color);
+                let mut rois = RoiManager::new(width, height);
+                rois.set_scene(SceneType::ResultOpen3);
+                let read = detect_button_mode_from_roi(&frame, &rois, "openmatch_mode");
+                assert_eq!(read, Some(mode), "{width}x{height}");
+            }
+        }
+    }
 }
 
 #[test]

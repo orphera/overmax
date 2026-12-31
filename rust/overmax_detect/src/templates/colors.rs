@@ -19,9 +19,10 @@ pub const FREESTYLE_MODE_COLORS: [Bgr; 4] = [
 ];
 
 /// Representative OpenMatch Button Mode Reference Colors [4B, 5B, 6B, 8B]
+/// 결과창 모드 칸의 왼쪽 위, 테두리에서 4px 안쪽의 색 (샘플 33장 평균).
 pub const OPENMATCH_MODE_COLORS: [Bgr; 4] = [
-    Bgr::from_rgb_hex(0x2E7666), // 4B #2E7666
-    Bgr::from_rgb_hex(0x5F8893), // 5B #5F8893
-    Bgr::from_rgb_hex(0xC0893D), // 6B #C0893D
-    Bgr::from_rgb_hex(0x585A99), // 8B #585A99
+    Bgr::from_rgb_hex(0x066450), // 4B #066450
+    Bgr::from_rgb_hex(0x3A7782), // 5B #3A7782
+    Bgr::from_rgb_hex(0xC07413), // 6B #C07413
+    Bgr::from_rgb_hex(0x3F3D91), // 8B #3F3D91
 ];

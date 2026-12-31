@@ -123,7 +123,7 @@ const REGIONS: [Region; 50] = [
         (301, 398),
     )
     .right(RESULT_OPEN3_DX),
-    at(RESULT_OPEN3, "openmatch_mode", (212, 830, 5, 5), (5, 506)).right(RESULT_OPEN3_DX),
+    at(RESULT_OPEN3, "openmatch_mode", (216, 834, 5, 5), (5, 506)).right(RESULT_OPEN3_DX),
     at(RESULT_OPEN3, "dj_power", (216, 952, 76, 16), (329, 240)).right(RESULT_OPEN3_DX),
     at(
         RESULT_OPEN3,
@@ -153,7 +153,7 @@ const REGIONS: [Region; 50] = [
         (207, 271),
     )
     .right(RESULT_OPEN2_DX),
-    at(RESULT_OPEN2, "openmatch_mode", (312, 830, 5, 5), (10, 506)).right(RESULT_OPEN2_DX),
+    at(RESULT_OPEN2, "openmatch_mode", (316, 834, 5, 5), (10, 506)).right(RESULT_OPEN2_DX),
     at(RESULT_OPEN2, "dj_power", (316, 952, 76, 16), (403, 268)).right(RESULT_OPEN2_DX),
     at(
         RESULT_OPEN2,

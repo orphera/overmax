@@ -93,6 +93,25 @@ impl RoiManager {
         })
     }
 
+    /// ROI의 왼쪽 위를 소수점까지 구한다. 다른 ROI 함수는 소수점을 버려 최대 1px 어긋난다.
+    pub(crate) fn exact_origin(
+        &self,
+        name: &str,
+        scene: SceneType,
+        side: PanelSide,
+    ) -> Option<(f32, f32)> {
+        let region = regions::find(name, scene)?;
+        let rect = if self.is_atlas_mode() {
+            region.atlas_rect()
+        } else {
+            region.screen_rect(side)
+        };
+        Some((
+            self.fit.offset_x + rect.x as f32 * self.fit.scale,
+            self.fit.offset_y + rect.y as f32 * self.fit.scale,
+        ))
+    }
+
     /// 어느 화면인지 알아내는 데 쓰는, 씬에 속하지 않는 ROI.
     pub fn get_global_roi(&self, name: &str) -> Option<RoiRect> {
         self.get_roi_for_scene(name, SceneType::Unknown)

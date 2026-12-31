@@ -66,7 +66,7 @@ const DEGRADED_WIDTH: f32 = 320.0;
 const DEGRADED_HEIGHT: f32 = 116.0;
 const CONTROLS_HEIGHT: f32 = 26.0;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct LinuxOverlaySnapshot {
     pub state: GameSessionState,
     pub song_label: String,
@@ -109,7 +109,8 @@ pub struct LinuxLayerOverlayHandle {
 #[derive(Default)]
 struct PublishedSnapshots {
     latest: Option<Arc<LinuxOverlaySnapshot>>,
-    last: Option<Arc<LinuxOverlaySnapshot>>,
+    /// 마지막으로 보낸 화면. 전달 계측은 화면이 아니므로 비워 둔다.
+    last: Option<LinuxOverlaySnapshot>,
     #[cfg(any(debug_assertions, feature = "telemetry"))]
     last_delivery_generation: u64,
 }
@@ -120,46 +121,28 @@ impl LinuxLayerOverlayHandle {
         let Ok(mut published) = self.published.lock() else {
             return;
         };
-        let display_unchanged = published
-            .last
-            .as_ref()
-            .is_some_and(|last| same_display_snapshot(last, &snapshot));
         #[cfg(any(debug_assertions, feature = "telemetry"))]
-        let new_delivery = snapshot
+        let mut delivery = snapshot
             .delivery_telemetry
-            .is_some_and(|delivery| delivery.generation != published.last_delivery_generation);
+            .take()
+            .filter(|delivery| delivery.generation != published.last_delivery_generation);
+        let changed = published.last.as_ref() != Some(&snapshot);
         #[cfg(any(debug_assertions, feature = "telemetry"))]
-        if new_delivery {
-            published.last_delivery_generation = snapshot
-                .delivery_telemetry
-                .map_or(0, |delivery| delivery.generation);
-        }
-        if display_unchanged {
-            #[cfg(any(debug_assertions, feature = "telemetry"))]
-            if new_delivery {
-                if let (Some(telemetry), Some(delivery)) =
-                    (&self.runtime_telemetry, &mut snapshot.delivery_telemetry)
-                {
-                    telemetry.record_publish(delivery, false);
-                }
+        if let Some(delivery) = &mut delivery {
+            published.last_delivery_generation = delivery.generation;
+            if let Some(telemetry) = &self.runtime_telemetry {
+                telemetry.record_publish(delivery, changed);
             }
+        }
+        if !changed {
             return;
         }
+        published.last = Some(snapshot.clone());
         #[cfg(any(debug_assertions, feature = "telemetry"))]
-        if !new_delivery {
-            snapshot.delivery_telemetry = None;
+        {
+            snapshot.delivery_telemetry = delivery;
         }
-        #[cfg(any(debug_assertions, feature = "telemetry"))]
-        if new_delivery {
-            if let (Some(telemetry), Some(delivery)) =
-                (&self.runtime_telemetry, &mut snapshot.delivery_telemetry)
-            {
-                telemetry.record_publish(delivery, true);
-            }
-        }
-        let snapshot = Arc::new(snapshot);
-        published.latest = Some(snapshot.clone());
-        published.last = Some(snapshot);
+        published.latest = Some(Arc::new(snapshot));
         drop(published);
 
         // A full socket buffer means a wake-up is already pending, so a failed
@@ -177,29 +160,6 @@ impl LinuxLayerOverlayHandle {
     pub fn presentation_observation(&self) -> SharedPresentationObservation {
         self.presentation_observation.clone()
     }
-}
-
-fn same_display_snapshot(previous: &LinuxOverlaySnapshot, next: &LinuxOverlaySnapshot) -> bool {
-    previous.state == next.state
-        && previous.song_label == next.song_label
-        && previous.pattern_tabs == next.pattern_tabs
-        && previous.recommendations == next.recommendations
-        && previous.scale == next.scale
-        && previous.opacity == next.opacity
-        && previous.varchive_upload_needed == next.varchive_upload_needed
-        && previous.varchive_upload_progress == next.varchive_upload_progress
-        && previous.varchive_account_configured == next.varchive_account_configured
-        && previous.lite_mode == next.lite_mode
-        && previous.always_visible == next.always_visible
-        && previous.snap == next.snap
-        && previous.position == next.position
-        && previous.session_initial_record == next.session_initial_record
-        && previous.toast == next.toast
-        && previous.window_snapshot == next.window_snapshot
-        && previous.portal_presentation == next.portal_presentation
-        && previous.game_geometry == next.game_geometry
-        && previous.capture_fatal == next.capture_fatal
-        && previous.overlay_visible_override == next.overlay_visible_override
 }
 
 pub type AppRepaintCallback = Arc<dyn Fn() + Send + Sync>;

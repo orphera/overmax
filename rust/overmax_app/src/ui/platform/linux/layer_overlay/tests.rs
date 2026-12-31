@@ -353,7 +353,15 @@ fn publish_skips_equal_display_state() {
             .expect("first snapshot wakes backend")
             > 0
     );
-    handle.publish(snapshot.clone());
+    // 새 감지 결과가 왔어도 화면이 같으면 깨우지 않는다.
+    let mut delivered = snapshot.clone();
+    delivered.delivery_telemetry = Some(overmax_detect::DetectionDeliveryTelemetry {
+        generation: 1,
+        generated_at: Instant::now(),
+        drained_at: None,
+        published_at: None,
+    });
+    handle.publish(delivered);
     assert_eq!(
         reader
             .read(&mut wake)

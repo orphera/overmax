@@ -1,3 +1,10 @@
+//! 스크린샷을 감지 파이프라인에 넣어 앱이 무엇으로 읽는지 본다.
+//!
+//! 사용법: `verify_pipeline [이미지 폴더 또는 파일]... (기본: scratch의 폴더 다섯)`
+//!
+//! 결과는 표준 출력으로 적는다. 저장하려면 파일로 돌린다. 디버그 빌드에서는 판독기의
+//! 확인용 글이 표준 오류로 함께 나온다.
+
 use overmax_core::SceneType;
 use overmax_data::{ImageIndexDb, Settings};
 use overmax_detect::{build_virtual_atlas_for_side, STABLE_READS};
@@ -6,13 +13,18 @@ use overmax_frame::CapturedFrame;
 use overmax_tools::{image_files, load_frame};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::fs;
-use std::fs::File;
-use std::io::Write;
 use std::path::Path;
 
 /// 화면 확인과 rate 판독의 최소 간격보다 길다.
 const READ_INTERVAL_SEC: f64 = 0.5;
+
+const DEFAULT_TARGETS: [&str; 5] = [
+    "scratch/freestyle_songselect",
+    "scratch/openmatch_songselect",
+    "scratch/freestyle_results",
+    "scratch/openmatch3_results",
+    "scratch/other_screenshots",
+];
 
 #[derive(PartialEq)]
 struct Verdict {
@@ -85,110 +97,49 @@ fn run_detection(
     }
 }
 
+fn load_song_titles(path: &str) -> HashMap<i32, String> {
+    let songs: Vec<Value> = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    songs
+        .iter()
+        .filter_map(|song| {
+            let id = song.get("title")?.as_i64()? as i32;
+            Some((id, song.get("name")?.as_str()?.to_string()))
+        })
+        .collect()
+}
+
 fn main() {
-    println!("=== OVERMAX PIPELINE VERIFICATION SUITE ===");
-
-    // 1. songs.json 로드하여 곡명 매핑 사전 생성
-    let mut song_titles = HashMap::new();
-    if let Ok(content) = fs::read_to_string("cache/songs.json") {
-        if let Ok(Value::Array(songs)) = serde_json::from_str(&content) {
-            for song in songs {
-                if let (Some(id_val), Some(name_val)) = (song.get("title"), song.get("name")) {
-                    let song_id = match id_val {
-                        Value::Number(n) => n.as_i64().unwrap_or(0) as i32,
-                        _ => 0,
-                    };
-                    let name = name_val.as_str().unwrap_or("UNKNOWN").to_string();
-                    song_titles.insert(song_id, name);
-                }
-            }
-        }
-    }
-    println!("Loaded {} song titles from songs.json", song_titles.len());
-
-    // 2. 이미지 DB 로드
-    let db_path = "cache/image_index.db";
+    let song_titles = load_song_titles("cache/songs.json");
     let threshold = Settings::default().jacket_matcher.similarity_threshold;
-    let mut image_db = ImageIndexDb::new(db_path, threshold as f32);
-
+    let mut image_db = ImageIndexDb::new("cache/image_index.db", threshold as f32);
     if image_db.load().is_err() {
-        eprintln!("Error: Failed to load image index DB.");
+        eprintln!("cannot load cache/image_index.db");
         return;
     }
-    println!("Image DB loaded successfully.");
-
-    // 3. DetectionPipeline 초기화
     let mut pipeline = DetectionPipeline::new(image_db);
 
-    // 4. 대상 폴더/파일 구성
-    let args: Vec<String> = std::env::args().collect();
-    let default_dirs = [
-        ("freestyle_songselect", "scratch/freestyle_songselect"),
-        ("openmatch_songselect", "scratch/openmatch_songselect"),
-        ("freestyle_results", "scratch/freestyle_results"),
-        ("openmatch_results", "scratch/openmatch3_results"),
-        ("other_screenshots", "scratch/other_screenshots"),
-    ];
+    let mut targets: Vec<String> = std::env::args().skip(1).collect();
+    if targets.is_empty() {
+        targets = DEFAULT_TARGETS.map(String::from).to_vec();
+    }
 
-    let scan_list: Vec<(String, String)> = if args.len() > 1 {
-        args[1..]
-            .iter()
-            .enumerate()
-            .map(|(i, arg)| (format!("custom_target_{}", i + 1), arg.clone()))
-            .collect()
-    } else {
-        default_dirs
-            .iter()
-            .map(|(l, d)| (l.to_string(), d.to_string()))
-            .collect()
-    };
-
-    let mut txt_log = String::new();
-    let mut md_summary = String::new();
-
-    txt_log.push_str("=== OVERMAX PIPELINE DETAILED VERIFICATION LOG ===\n\n");
-
-    md_summary.push_str("# 📊 DJMAX RESPECT V Pipeline Verification Summary\n\n");
-    md_summary.push_str(
-        "이 정리본은 `verify_pipeline` 도구를 기동하여 스캔한 실시간 분석 요약 보고서입니다.\n\n",
-    );
-
-    let mut global_file_idx = 0;
-    let mut atlas_mismatches: Vec<String> = Vec::new();
-
-    for (label, dir_path) in &scan_list {
-        let path = Path::new(dir_path);
+    let mut now = 0.0;
+    let mut atlas_mismatches = 0;
+    for target in &targets {
+        let path = Path::new(target);
         if !path.exists() {
-            println!("\nPath {} does not exist. Skipping.", dir_path);
-            txt_log.push_str(&format!("\nPath {} does not exist. Skipping.\n", dir_path));
+            eprintln!("{target}: not found");
             continue;
         }
-
-        println!("\n==================================================");
-        println!("Scanning Category: {} ({})", label, dir_path);
-        println!("==================================================");
-
-        txt_log.push_str("\n==================================================\n");
-        txt_log.push_str(&format!("Category: {} ({})\n", label, dir_path));
-        txt_log.push_str("==================================================\n");
-
-        md_summary.push_str(&format!("## 📂 Category: {}\n\n", label));
-        md_summary.push_str("| 파일명 | 판독 씬 (Scene) | 곡 ID | 대조 곡명 (`songs.json`) | 모드 | 난이도 | 판독 정확도 / 특이사항 | 아틀라스 모드 |\n");
-        md_summary.push_str("| :--- | :---: | :---: | :--- | :---: | :---: | :--- | :---: |\n");
-
-        for f in image_files(path) {
-            let fname = f.file_name().unwrap().to_string_lossy().to_string();
-            let Some(frame) = load_frame(&f) else {
-                println!("  File: {:<35} -> Error: Failed to load image", fname);
-                txt_log.push_str(&format!(
-                    "  File: {:<35} -> Error: Failed to load image\n",
-                    fname
-                ));
+        println!("== {target}");
+        for file in image_files(path) {
+            let Some(frame) = load_frame(&file) else {
                 continue;
             };
-
-            global_file_idx += 1;
-            let now = global_file_idx as f64 * 10.0;
+            now += 10.0;
 
             // 실 캡처는 GPU 아틀라스(512x512) 경로를 타므로, 같은 프레임을 가상 아틀라스로도 판독해 비교한다.
             let full = run_detection(&mut pipeline, |_| frame.clone(), now, &song_titles);
@@ -199,73 +150,13 @@ fn main() {
                 now + 5.0,
                 &song_titles,
             );
-            let atlas_str = if atlas == full {
-                "OK".to_string()
-            } else {
-                atlas_mismatches.push(format!("{} / {}", label, fname));
-                format!("MISMATCH {}", atlas.describe())
-            };
-
-            println!(
-                "  File: {:<35} -> Scene={:?}, SongID={:<5} ({}) | Atlas={}",
-                fname, full.scene, full.song_id, full.title, atlas_str
-            );
-            txt_log.push_str(&format!(
-                "  File: {:<35} -> {} | Atlas={}\n",
-                fname,
-                full.describe(),
-                atlas_str
-            ));
-
-            md_summary.push_str(&format!(
-                "| {} | {:?} | {} | {} | {} | {} | {} | {} |\n",
-                fname,
-                full.scene,
-                full.song_id,
-                full.title,
-                full.mode,
-                full.diff,
-                full.info,
-                atlas_str
-            ));
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            println!("{name}: {}", full.describe());
+            if atlas != full {
+                atlas_mismatches += 1;
+                println!("  atlas differs: {}", atlas.describe());
+            }
         }
-        md_summary.push('\n');
     }
-
-    let atlas_summary = if atlas_mismatches.is_empty() {
-        "Atlas mode: all files match full-frame results".to_string()
-    } else {
-        format!(
-            "Atlas mode: {} file(s) differ from full-frame results\n{}",
-            atlas_mismatches.len(),
-            atlas_mismatches
-                .iter()
-                .map(|m| format!("  - {}", m))
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
-    };
-    println!("\n{}", atlas_summary);
-    txt_log.push_str(&format!("\n{}\n", atlas_summary));
-    md_summary.push_str(&format!(
-        "## 🧩 Atlas Mode\n\n```\n{}\n```\n",
-        atlas_summary
-    ));
-
-    // 결과 파일 저장
-    fs::create_dir_all("scratch").ok();
-
-    let mut txt_file =
-        File::create("scratch/verify_result.txt").expect("Failed to create verify_result.txt");
-    txt_file
-        .write_all(txt_log.as_bytes())
-        .expect("Failed to write to verify_result.txt");
-    println!("\n[Success] Detailed log saved to scratch/verify_result.txt");
-
-    let mut md_file =
-        File::create("scratch/verify_summary.md").expect("Failed to create verify_summary.md");
-    md_file
-        .write_all(md_summary.as_bytes())
-        .expect("Failed to write to verify_summary.md");
-    println!("[Success] Summary Markdown saved to scratch/verify_summary.md");
+    println!("\natlas mismatches: {atlas_mismatches}");
 }

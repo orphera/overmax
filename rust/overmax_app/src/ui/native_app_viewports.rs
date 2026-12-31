@@ -253,6 +253,11 @@ impl NativeApp {
                                             ));
                                         }
                                         crate::ui::i18n::set_locale_from_settings(&local_draft);
+                                        send_command(
+                                            &settings_ctx.commands,
+                                            ui.ctx(),
+                                            UiCommand::SettingsSaved,
+                                        );
                                         let new_v_id = v_id();
                                         if new_v_id != prev_v_id {
                                             if let Some(v_id) = new_v_id {

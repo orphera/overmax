@@ -18,6 +18,8 @@ pub enum UiCommand {
         x: i32,
         y: i32,
     },
+    /// 설정 창에서 저장했다. 추천을 새 설정으로 다시 계산한다.
+    SettingsSaved,
     /// 올릴 기록을 찾는다.
     ScanRecords,
     /// 찾은 기록 하나를 올린다.

@@ -74,9 +74,6 @@ impl NativeApp {
 
         if changed {
             self.refresh_overlay_data();
-            if let Ok(recs) = serde_json::to_value(&self.recommendations) {
-                self.ipc_publisher.update_recommendations(recs);
-            }
             self.log_overlay_state();
             ctx.request_repaint();
         }
@@ -99,6 +96,9 @@ impl NativeApp {
         // 경로(감지 결과, 업로드 결과, V-Archive 조회, Steam 세션 전환 등)가 이 함수를
         // 거치므로 여기서 1회 계산해 캐시한다. 렌더 경로는 필드만 참조한다.
         self.overlay_upload_needed = self.current_pattern_needs_upload();
+        if let Ok(recs) = serde_json::to_value(&self.recommendations) {
+            self.ipc_publisher.update_recommendations(recs);
+        }
     }
 
     fn recommend_for_state(&self, state: &GameSessionState) -> RecommendResult {

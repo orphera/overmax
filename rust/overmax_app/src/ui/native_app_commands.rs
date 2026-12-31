@@ -57,6 +57,7 @@ impl NativeApp {
             ),
             UiCommand::Exit => self.exit_requested.store(true, Ordering::Relaxed),
             UiCommand::UploadCurrentPattern => self.upload_current_pattern(ctx.clone()),
+            UiCommand::SettingsSaved => self.refresh_overlay_data(),
             UiCommand::ScanRecords => {
                 *overmax_core::lock_or_recover(&self.sync_state.status) =
                     crate::t!("status-scanning").to_string();

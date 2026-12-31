@@ -4,13 +4,11 @@ use eframe::egui::{self, FontData, FontDefinitions, FontFamily, ViewportBuilder}
 use serde_json::Value;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-};
 
 mod overlay_host;
 mod tray_icon;
 
+use crate::ui::overlay_ui;
 use crate::ui::ui_command::UiCommand;
 use tray_icon::{force_cleanup_tray, TrayIcon};
 
@@ -117,21 +115,24 @@ fn get_platform_font_dirs() -> Vec<std::path::PathBuf> {
     dirs
 }
 
-pub fn is_position_on_screen(x: f32, y: f32) -> bool {
-    unsafe {
-        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        let vwidth = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-        let vheight = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+/// 저장한 자리(논리 좌표)에 둔 오버레이가 어느 모니터에든 걸치는가.
+/// winit은 창을 만들 때의 배율로 물리 좌표를 정하므로 같은 배율(기본 모니터)을 쓴다. 배율이 다른
+/// 모니터를 섞어 쓰면 어긋날 수 있다.
+fn is_overlay_on_screen(x: f32, y: f32, overlay_scale: f32) -> bool {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
+    use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 
-        if vwidth > 0 && vheight > 0 {
-            let px = x as i32;
-            let py = y as i32;
-            px >= vx && px < (vx + vwidth) && py >= vy && py < (vy + vheight)
-        } else {
-            x >= 0.0 && y >= 0.0
-        }
-    }
+    let dpi = unsafe { GetDpiForSystem() } as f32 / 96.0;
+    let width = overlay_ui::BASE_WIDTH * overlay_scale;
+    let height = overlay_ui::LITE_BASE_HEIGHT * overlay_scale;
+    let rect = RECT {
+        left: (x * dpi) as i32,
+        top: (y * dpi) as i32,
+        right: ((x + width) * dpi) as i32,
+        bottom: ((y + height) * dpi) as i32,
+    };
+    unsafe { !MonitorFromRect(&rect, MONITOR_DEFAULTTONULL).is_null() }
 }
 
 pub fn init_overlay_window_immediate() -> Option<isize> {
@@ -168,7 +169,7 @@ pub fn native_options(settings: &overmax_data::Settings) -> eframe::NativeOption
     if let (Some(x), Some(y)) = (pos.x, pos.y) {
         let px = x as f32;
         let py = y as f32;
-        if is_position_on_screen(px, py) {
+        if is_overlay_on_screen(px, py, overlay.scale as f32) {
             vp = vp.with_position([px, py]);
         }
     }

@@ -81,17 +81,11 @@ fn dj_power_score(
         .map(f32::from)
         .collect();
 
-    // 칸의 한가운데가 놓이는 화소와, 그다음 화소 쪽으로 치우친 정도
-    let place = |start: f32, index: usize, len: usize| {
-        let at = (start + (index as f32 + 0.5) * scale - 0.5).max(0.0);
-        let pixel = (at as usize).min(len - 2);
-        (pixel, (at - pixel as f32).min(1.0))
-    };
     let columns: [(usize, f32); DJ_POWER_WIDTH] =
-        std::array::from_fn(|x| place(left - area.x1 as f32, x, view.width));
+        std::array::from_fn(|x| rois.place(left - area.x1 as f32, x, view.width));
     let mut cells = [0.0_f64; DJ_POWER_WIDTH * DJ_POWER_HEIGHT];
     for (y, line) in cells.chunks_exact_mut(DJ_POWER_WIDTH).enumerate() {
-        let (y, dy) = place(top - area.y1 as f32, y, view.height);
+        let (y, dy) = rois.place(top - area.y1 as f32, y, view.height);
         let (upper, lower) = luma[y * view.width..].split_at(view.width);
         for (cell, (x, dx)) in line.iter_mut().zip(columns) {
             let mix = |row: &[f32]| row[x] * (1.0 - dx) + row[x + 1] * dx;

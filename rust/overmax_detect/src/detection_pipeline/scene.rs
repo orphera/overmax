@@ -36,8 +36,6 @@ fn detect_result_scene(
     rois: &RoiManager,
     matcher: &impl JacketIndex,
 ) -> Option<FoundScene> {
-    // ResultFreestyle, ResultOpen3, ResultOpen2 재킷 ROI는 같은 위치를 공유함
-    let jacket_roi = rois.get_roi_for_scene("jacket", SceneType::ResultFreestyle)?;
     let colorbar_roi = rois.get_roi_for_scene("mode_colorbar", SceneType::ResultFreestyle)?;
     let mean = overmax_frame::region_mean_bgr(frame, colorbar_roi);
 
@@ -49,7 +47,7 @@ fn detect_result_scene(
     };
 
     // 자켓까지 맞아야 결과창이다
-    let jacket = matcher.match_jacket(&jacket_roi.crop(frame)?.to_image_region())?;
+    let jacket = matcher.match_jacket(&rois.read_at_table_size(frame, "jacket", scene)?)?;
     Some(FoundScene {
         scene,
         side,
@@ -67,9 +65,8 @@ fn find_song_select(
     if !check_category_band_solid(frame, rois, scene) {
         return Err(SceneMiss::Band);
     }
-    rois.get_roi_for_scene("jacket", scene)
-        .and_then(|roi| roi.crop(frame))
-        .and_then(|jacket| matcher.match_jacket(&jacket.to_image_region()))
+    rois.read_at_table_size(frame, "jacket", scene)
+        .and_then(|jacket| matcher.match_jacket(&jacket))
         .ok_or(SceneMiss::Jacket)
 }
 

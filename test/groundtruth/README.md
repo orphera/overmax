@@ -41,3 +41,11 @@ cargo run -p overmax-tools --bin verify_groundtruth -- test/groundtruth/auto_fai
 ```
 cargo run -p overmax-groundtruth --example measure_luma -- test/groundtruth/auto_failures.jsonl scratch
 ```
+
+검사하지 못한 이미지가 있으면 종료 코드가 1이다. 틀린 판독은 종료 코드에 넣지 않는다.
+
+스크린샷을 감지 파이프라인 전체에 넣어 보기 (라벨 없이, 앱이 무엇으로 읽는지 확인):
+
+```
+cargo run --release -p overmax-tools --bin verify_pipeline -- scratch/freestyle_songselect > scratch/result.txt
+```

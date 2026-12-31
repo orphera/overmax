@@ -49,7 +49,7 @@ overmax_tools      개발 도구 (DJMAX 판독기·ROI로 스크린샷 크롭, �
 | `overmax_data::RecordManager` | `try_handle_verified_play`, `try_upsert`, `try_delete` | 저장 실패(`Err`)와 변경 없음(`Ok(false)`)을 구분하는 기록 API |
 | `overmax_frame` | `CapturedFrame`, `ImageView`, `ImageRegion`, `RoiRect`, `RawRoiRect`, `WindowRect`, `WindowSnapshot`, `crop_roi`, `region_mean_bgr`, `compute_pixel_checksum`, `make_thumbnail`, `thumbnail_changed`, `mean_abs_diff`, `AtlasLayout`, `AtlasCopy`, `build_atlas`, `fit_centered`, `Fit` | 캡처와 감지가 공유하는 프레임·사각형·창 기하 타입, 범용 아틀라스 레이아웃 |
 | `overmax_groundtruth` | `parse_line`, `parse_jsonl`, `resolve`, `Label`, `LabelKind`, `RoiLabel`, `FrameLabel`, `Reading`, `Observed`, `expected_observation`, `is_correct`, `sha256_hex` | 정답 라벨(JSONL) 파싱, SHA-256으로 로컬 이미지 연결, 판독 결과 비교 |
-| `overmax_tools` | `load_frame` | 스크린샷을 1920x1080 BGRA 프레임으로 읽는 개발 도구용 로더 |
+| `overmax_tools` | `load_frame`, `decode_frame`, `image_files`, `swap_red_blue` | 개발 도구용: 스크린샷을 1920x1080 BGRA 프레임으로 읽기, 크롭을 그 크기로 읽기, 폴더의 그림 찾기 |
 | `overmax_detect` | `DetectionPipeline<J>`, `DetectionOutput`, `SleepHint`, `JacketMatchStatus`, `JacketIndex`, `JacketHit` | 감지 파이프라인과 자켓 인덱스 경계 (§3.3) |
 | `overmax_detect` | `RoiManager` | 씬과 이름으로 읽을 자리(ROI)를 찾는다. 전체 화면과 아틀라스를 크기로 구별한다 |
 | `overmax_detect` | `ATLAS_WIDTH`/`ATLAS_HEIGHT`, `atlas_layout_for_side`, `build_virtual_atlas`, `build_virtual_atlas_for_side` | 같은 표에서 캡처·가상 아틀라스에 넘길 `AtlasLayout`을 만든다 |

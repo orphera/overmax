@@ -14,7 +14,6 @@ pub struct OverlayHeader<'a> {
     state: &'a GameSessionState,
     song_label: &'a str,
     pattern_tabs: &'a [PatternTabInfo],
-    upload_history_button: bool,
     px: &'a Px,
     varchive_upload_needed: bool,
     varchive_upload_progress: Option<f32>,
@@ -35,7 +34,6 @@ impl<'a> OverlayHeader<'a> {
             state,
             song_label,
             pattern_tabs,
-            upload_history_button: false,
             px,
             varchive_upload_needed: false,
             varchive_upload_progress: None,
@@ -44,12 +42,6 @@ impl<'a> OverlayHeader<'a> {
             session_initial_record: None,
             toast: None,
         }
-    }
-
-    /// 업로드 기록 창 여는 버튼 표시 여부 (메인 오버레이 헤더에서만 켠다).
-    pub(crate) fn upload_history_button(mut self) -> Self {
-        self.upload_history_button = true;
-        self
     }
 
     pub(crate) fn varchive_upload_needed(mut self, needed: bool) -> Self {
@@ -84,7 +76,7 @@ impl<'a> OverlayHeader<'a> {
     }
 
     pub(crate) fn show(self, ui: &mut egui::Ui, actions: &mut OverlayActions) {
-        let mut buttons_left_x = None;
+        let mut buttons_left_x = f32::INFINITY;
         let header = Frame::new()
             .fill(Theme::HEADER_BG)
             .corner_radius(CornerRadius::same(self.px.header_radius() as u8))
@@ -102,7 +94,6 @@ impl<'a> OverlayHeader<'a> {
                     );
 
                     let buttons = HeaderButtons {
-                        upload_history: self.upload_history_button,
                         upload_needed: self.varchive_upload_needed,
                         upload_progress: self.varchive_upload_progress,
                         account_configured: self.varchive_account_configured,
@@ -162,7 +153,6 @@ impl<'a> OverlayHeader<'a> {
 /// 헤더 오른쪽 버튼 묶음 (⚙ 설정, 🔄 동기화, 📋 업로드 기록, ⬆ 업로드).
 /// 일반 헤더와 라이트 헤더가 같은 크기·간격·모양으로 그리도록 공유한다.
 pub(crate) struct HeaderButtons {
-    pub upload_history: bool,
     pub upload_needed: bool,
     pub upload_progress: Option<f32>,
     pub account_configured: bool,
@@ -179,7 +169,7 @@ impl HeaderButtons {
     }
 
     fn count(&self) -> usize {
-        2 + usize::from(self.upload_history) + usize::from(self.upload_needed)
+        3 + usize::from(self.upload_needed)
     }
 
     /// 버튼 묶음 전체 폭
@@ -190,114 +180,99 @@ impl HeaderButtons {
 
     /// 오른쪽부터 버튼을 그리고, 그려진 버튼 묶음의 왼쪽 끝 x를 돌려준다.
     /// `right_to_left` 레이아웃 안에서 호출해야 한다.
-    pub(crate) fn show(&self, ui: &mut egui::Ui, actions: &mut OverlayActions) -> Option<f32> {
+    pub(crate) fn show(&self, ui: &mut egui::Ui, actions: &mut OverlayActions) -> f32 {
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.x = self.btn_gap();
             ui.spacing_mut().button_padding = Vec2::ZERO;
-            let btn_size = Vec2::splat(self.btn_size());
-            let btn_radius = CornerRadius::same((3.5 * self.scale) as u8);
-            let text = RichText::new("⚙")
-                .color(Theme::TEXT_PRIMARY)
-                .font(FontId::proportional(11.0 * self.scale));
-            let btn = Button::new(text)
-                .fill(Theme::SECTION_BG)
-                .corner_radius(btn_radius)
-                .wrap();
-            let response = ui
-                .add_sized(btn_size, btn.sense(Sense::click()))
-                .on_hover_text(crate::t!("settings-title"));
-            if response.clicked() {
-                actions.command = Some(UiCommand::OpenSettings);
-            }
 
-            let sync_text = RichText::new("🔄")
-                .color(Theme::TEXT_PRIMARY)
-                .font(FontId::proportional(10.0 * self.scale));
-            let sync_btn = Button::new(sync_text)
-                .fill(Theme::SECTION_BG)
-                .corner_radius(btn_radius)
-                .wrap();
-            let response = ui
-                .add_sized(btn_size, sync_btn.sense(Sense::click()))
-                .on_hover_text(crate::t!("sync-title"));
-            let mut buttons_left_x = Some(response.rect.min.x);
-            if response.clicked() {
-                actions.command = Some(UiCommand::OpenSync);
-            }
-
-            if self.upload_history {
-                let history_text = RichText::new("📋")
-                    .color(Theme::TEXT_PRIMARY)
-                    .font(FontId::proportional(10.0 * self.scale));
-                let history_btn = Button::new(history_text)
-                    .fill(Theme::SECTION_BG)
-                    .corner_radius(btn_radius)
-                    .wrap();
-                let response = ui
-                    .add_sized(btn_size, history_btn.sense(Sense::click()))
-                    .on_hover_text(crate::t!("upload-history-title"));
-                buttons_left_x = Some(
-                    buttons_left_x
-                        .map(|x| x.min(response.rect.min.x))
-                        .unwrap_or(response.rect.min.x),
-                );
-                if response.clicked() {
-                    actions.command = Some(UiCommand::OpenUploadHistory);
+            let mut left_x = f32::INFINITY;
+            for (icon, font_size, hover, command) in [
+                (
+                    "⚙",
+                    11.0,
+                    crate::t!("settings-title"),
+                    UiCommand::OpenSettings,
+                ),
+                ("🔄", 10.0, crate::t!("sync-title"), UiCommand::OpenSync),
+                (
+                    "📋",
+                    10.0,
+                    crate::t!("upload-history-title"),
+                    UiCommand::OpenUploadHistory,
+                ),
+            ] {
+                let button = self
+                    .button(ui, icon, font_size, Theme::TEXT_PRIMARY, Theme::SECTION_BG)
+                    .on_hover_text(hover);
+                left_x = button.rect.min.x;
+                if button.clicked() {
+                    actions.command = Some(command);
                 }
             }
 
             if self.upload_needed {
-                let upload_text = RichText::new("⬆")
-                    .color(if self.account_configured {
-                        Theme::TEXT_PRIMARY
-                    } else {
-                        Theme::TEXT_MUTED
-                    })
-                    .font(FontId::proportional(10.5 * self.scale));
-
-                let progress = self.upload_progress;
-                let fill_slots = progress.map(|_| UploadFillSlots::reserve(ui));
-                let upload_btn = Button::new(upload_text)
-                    .fill(if fill_slots.is_some() {
-                        egui::Color32::TRANSPARENT
-                    } else if self.account_configured {
-                        Theme::PRIMARY
-                    } else {
-                        Theme::SECTION_BG
-                    })
-                    .corner_radius(btn_radius)
-                    .wrap();
-
-                let response = ui.add_sized(btn_size, upload_btn.sense(Sense::click()));
-                if let (Some(slots), Some(p)) = (fill_slots, progress) {
-                    slots.paint(ui, response.rect, btn_radius, p);
-                }
-                let response = if self.account_configured {
-                    response.on_hover_text(crate::t!("overlay-varchive-upload-needed"))
+                let (text_color, fill, hover) = if self.account_configured {
+                    (
+                        Theme::TEXT_PRIMARY,
+                        Theme::PRIMARY,
+                        crate::t!("overlay-varchive-upload-needed"),
+                    )
                 } else {
-                    response.on_hover_text(crate::t!("overlay-varchive-link-needed"))
+                    (
+                        Theme::TEXT_MUTED,
+                        Theme::SECTION_BG,
+                        crate::t!("overlay-varchive-link-needed"),
+                    )
                 };
-                buttons_left_x = Some(
-                    buttons_left_x
-                        .map(|x| x.min(response.rect.min.x))
-                        .unwrap_or(response.rect.min.x),
-                );
-
-                if response.clicked() && self.account_configured {
+                let filling = self
+                    .upload_progress
+                    .map(|progress| (UploadFillSlots::reserve(ui), progress));
+                let fill = if filling.is_some() {
+                    egui::Color32::TRANSPARENT
+                } else {
+                    fill
+                };
+                let button = self.button(ui, "⬆", 10.5, text_color, fill);
+                if let Some((slots, progress)) = filling {
+                    slots.paint(ui, button.rect, self.btn_radius(), progress);
+                }
+                let button = button.on_hover_text(hover);
+                left_x = button.rect.min.x;
+                if button.clicked() && self.account_configured {
                     actions.command = Some(UiCommand::UploadCurrentPattern);
                 }
             }
-            buttons_left_x
+            left_x
         })
         .inner
     }
+
+    fn btn_radius(&self) -> CornerRadius {
+        CornerRadius::same((3.5 * self.scale) as u8)
+    }
+
+    fn button(
+        &self,
+        ui: &mut egui::Ui,
+        icon: &str,
+        font_size: f32,
+        text_color: egui::Color32,
+        fill: egui::Color32,
+    ) -> egui::Response {
+        let text = RichText::new(icon)
+            .color(text_color)
+            .font(FontId::proportional(font_size * self.scale));
+        let button = Button::new(text)
+            .fill(fill)
+            .corner_radius(self.btn_radius())
+            .wrap()
+            .sense(Sense::click());
+        ui.add_sized(Vec2::splat(self.btn_size()), button)
+    }
 }
 
-pub(crate) fn drag_rect_excluding_buttons(header: Rect, buttons_left_x: Option<f32>) -> Rect {
-    let Some(left_x) = buttons_left_x else {
-        return header;
-    };
+pub(crate) fn drag_rect_excluding_buttons(header: Rect, buttons_left_x: f32) -> Rect {
     let mut rect = header;
-    rect.max.x = (left_x - 4.0).max(rect.min.x);
+    rect.max.x = (buttons_left_x - 4.0).max(rect.min.x);
     rect
 }

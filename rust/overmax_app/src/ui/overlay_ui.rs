@@ -118,7 +118,6 @@ pub fn draw_overlay_panel(ui: &mut egui::Ui, props: &OverlayProps) -> OverlayAct
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             OverlayHeader::new(props.state, props.song_label, props.pattern_tabs, &px)
-                .upload_history_button()
                 .varchive_upload_needed(props.varchive_upload_needed)
                 .varchive_upload_progress(props.varchive_upload_progress)
                 .varchive_account_configured(props.varchive_account_configured)

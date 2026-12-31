@@ -3,7 +3,7 @@ use overmax_data::ImageIndexDb;
 use overmax_detect::build_virtual_atlas_for_side;
 use overmax_engine::DetectionPipeline;
 use overmax_frame::CapturedFrame;
-use overmax_tools::load_frame;
+use overmax_tools::{image_files, load_frame};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
@@ -31,30 +31,6 @@ impl Verdict {
 }
 
 fn run_detection(
-    pipeline: &mut DetectionPipeline,
-    frame: &CapturedFrame,
-    now: f64,
-    song_titles: &HashMap<i32, String>,
-) -> Verdict {
-    run_detection_with(pipeline, |_| frame.clone(), now, song_titles)
-}
-
-/// 실 캡처처럼 매 프레임 직전에 파이프라인이 요청한 결과창 패널 쪽으로 가상 아틀라스를 만든다.
-fn run_atlas_detection(
-    pipeline: &mut DetectionPipeline,
-    frame: &CapturedFrame,
-    now: f64,
-    song_titles: &HashMap<i32, String>,
-) -> Verdict {
-    run_detection_with(
-        pipeline,
-        |p| build_virtual_atlas_for_side(frame, p.atlas_panel_side()),
-        now,
-        song_titles,
-    )
-}
-
-fn run_detection_with(
     pipeline: &mut DetectionPipeline,
     mut next_frame: impl FnMut(&DetectionPipeline) -> CapturedFrame,
     now: f64,
@@ -192,31 +168,7 @@ fn main() {
         md_summary.push_str("| 파일명 | 판독 씬 (Scene) | 곡 ID | 대조 곡명 (`songs.json`) | 모드 | 난이도 | 판독 정확도 / 특이사항 | 아틀라스 모드 |\n");
         md_summary.push_str("| :--- | :---: | :---: | :--- | :---: | :---: | :--- | :---: |\n");
 
-        let mut files = Vec::new();
-        if path.is_file() {
-            files.push(path.to_path_buf());
-        } else if let Ok(entries) = fs::read_dir(path) {
-            for entry in entries.filter_map(|e| e.ok()) {
-                let p = entry.path();
-                let ext = p
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_lowercase();
-                if ext == "png" || ext == "jpg" || ext == "jpeg" {
-                    let fname = p.file_name().unwrap().to_string_lossy().to_lowercase();
-                    if !fname.contains("_mcbadge_")
-                        && !fname.contains("cropped_")
-                        && !fname.contains("debug_")
-                    {
-                        files.push(p);
-                    }
-                }
-            }
-        }
-        files.sort();
-
-        for f in files {
+        for f in image_files(path) {
             let fname = f.file_name().unwrap().to_string_lossy().to_string();
             let Some(frame) = load_frame(&f) else {
                 println!("  File: {:<35} -> Error: Failed to load image", fname);
@@ -231,8 +183,14 @@ fn main() {
             let now = global_file_idx as f64 * 10.0;
 
             // 실 캡처는 GPU 아틀라스(512x512) 경로를 타므로, 같은 프레임을 가상 아틀라스로도 판독해 비교한다.
-            let full = run_detection(&mut pipeline, &frame, now, &song_titles);
-            let atlas = run_atlas_detection(&mut pipeline, &frame, now + 5.0, &song_titles);
+            let full = run_detection(&mut pipeline, |_| frame.clone(), now, &song_titles);
+            // 실 캡처처럼 매 프레임 직전에 파이프라인이 요청한 결과창 패널 쪽으로 만든다.
+            let atlas = run_detection(
+                &mut pipeline,
+                |p| build_virtual_atlas_for_side(&frame, p.atlas_panel_side()),
+                now + 5.0,
+                &song_titles,
+            );
             let atlas_str = if atlas == full {
                 "OK".to_string()
             } else {

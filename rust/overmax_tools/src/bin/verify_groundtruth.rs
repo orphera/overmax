@@ -14,6 +14,7 @@ use overmax_frame::ImageView;
 use overmax_groundtruth::{
     expected_observation, is_correct, parse_jsonl, resolve, sha256_hex, LabelKind, Observed,
 };
+use overmax_tools::decode_frame;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -33,16 +34,6 @@ fn reader_for(roi: &str) -> Option<Reader> {
     } else {
         None
     }
-}
-
-fn decode_bgra(bytes: &[u8]) -> Result<(Vec<u8>, usize, usize), String> {
-    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
-    let mut rgba = img.to_rgba8();
-    let (w, h) = rgba.dimensions();
-    for px in rgba.chunks_exact_mut(4) {
-        px.swap(0, 2);
-    }
-    Ok((rgba.into_raw(), w as usize, h as usize))
 }
 
 fn observe(reader: &Reader, view: &ImageView) -> Observed {
@@ -101,17 +92,11 @@ fn draft(dir: &Path, image_root: &Path) {
         let Ok(bytes) = std::fs::read(&path) else {
             continue;
         };
-        let Ok((bgra, w, h)) = decode_bgra(&bytes) else {
+        let Ok(frame) = decode_frame(&bytes) else {
             eprintln!("{}: decode failed", path.display());
             continue;
         };
-        let view = ImageView {
-            data: &bgra,
-            width: w,
-            height: h,
-            stride: w * 4,
-            offset: 0,
-        };
+        let view = ImageView::from_frame(&frame);
         let (reading, note) = match (observe(&reader, &view), reader) {
             (Observed::Number(v), Reader::Rate) => (
                 serde_json::json!({"state": "value", "text": format!("{v:.2}")}),
@@ -195,7 +180,7 @@ fn main() {
                 continue;
             }
         };
-        let (bgra, w, h) = match decode_bgra(&sample.bytes) {
+        let frame = match decode_frame(&sample.bytes) {
             Ok(d) => d,
             Err(e) => {
                 eprintln!("{}: decode failed: {e}", sample.label.file);
@@ -203,13 +188,7 @@ fn main() {
                 continue;
             }
         };
-        let view = ImageView {
-            data: &bgra,
-            width: w,
-            height: h,
-            stride: w * 4,
-            offset: 0,
-        };
+        let view = ImageView::from_frame(&frame);
         let got = observe(&reader, &view);
         let ok = is_correct(expected, got, RATE_TOLERANCE);
 

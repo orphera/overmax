@@ -198,8 +198,8 @@ fn main() {
 
     // ROI → 방식별 맞은 수, 전체 수
     let mut per_roi: BTreeMap<String, ([usize; METHODS.len()], usize)> = BTreeMap::new();
-    // 기준(현재 방식) 대비 바뀐 샘플
-    let mut changes: Vec<String> = Vec::new();
+    // (방식, 고침/깨짐) → 기준(현재 방식)과 달라진 파일
+    let mut changes: BTreeMap<(&str, &str), Vec<String>> = BTreeMap::new();
     let baseline = 1;
     let mut csv_rows: Vec<String> = Vec::new();
     let mut selector: Vec<SelectorSample> = Vec::new();
@@ -241,7 +241,10 @@ fn main() {
         for (i, &(name, _)) in METHODS.iter().enumerate() {
             if i != baseline && hits[i] != hits[baseline] {
                 let verb = if hits[i] { "fixes" } else { "breaks" };
-                changes.push(format!("{name} {verb} {}", sample.label.file));
+                changes
+                    .entry((name, verb))
+                    .or_default()
+                    .push(sample.label.file.clone());
             }
         }
     }
@@ -273,15 +276,10 @@ fn main() {
     println!();
     // 방식·방향별로 묶어, 많으면 개수만 보인다.
     const LIST_LIMIT: usize = 10;
-    changes.sort();
-    let mut groups: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-    for c in &changes {
-        let (key, file) = c.trim().rsplit_once(' ').unwrap_or((c, ""));
-        groups.entry(key.to_string()).or_default().push(file);
-    }
     println!("differences from {}:", METHODS[baseline].0);
-    for (key, files) in &groups {
-        println!("  {key}: {}", files.len());
+    for ((name, verb), files) in &mut changes {
+        files.sort();
+        println!("  {name} {verb}: {}", files.len());
         if files.len() <= LIST_LIMIT {
             for f in files {
                 println!("    {f}");

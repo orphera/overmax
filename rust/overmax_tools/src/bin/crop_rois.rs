@@ -12,33 +12,10 @@
 
 use overmax_core::SceneType;
 use overmax_detect::RoiManager;
-use overmax_tools::load_frame;
+use overmax_tools::{image_files, load_frame, swap_red_blue};
 use std::path::{Path, PathBuf};
 
 const ROIS: [&str; 2] = ["rate", "score"];
-
-fn collect_inputs(args: &[String]) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    for arg in args {
-        let path = PathBuf::from(arg);
-        if path.is_dir() {
-            if let Ok(entries) = std::fs::read_dir(&path) {
-                let mut inner: Vec<PathBuf> =
-                    entries.filter_map(|e| Some(e.ok()?.path())).collect();
-                inner.sort();
-                files.extend(inner);
-            }
-        } else {
-            files.push(path);
-        }
-    }
-    files.retain(|p| {
-        p.extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg"))
-    });
-    files
-}
 
 fn crop_and_save(path: &Path, scene: SceneType, scene_tag: &str, out_dir: &Path) -> usize {
     let digits: String = path
@@ -66,9 +43,7 @@ fn crop_and_save(path: &Path, scene: SceneType, scene_tag: &str, out_dir: &Path)
         };
         let region = view.to_image_region();
         let mut rgba = region.bgra;
-        for px in rgba.chunks_exact_mut(4) {
-            px.swap(0, 2);
-        }
+        swap_red_blue(&mut rgba);
         let out = out_dir.join(format!("{digits}_{scene_tag}_{name}.png"));
         match image::save_buffer(
             &out,
@@ -103,7 +78,10 @@ fn main() {
         eprintln!("cannot create {}: {e}", out_dir.display());
         std::process::exit(2);
     }
-    let inputs = collect_inputs(&args[3..]);
+    let inputs: Vec<PathBuf> = args[3..]
+        .iter()
+        .flat_map(|arg| image_files(Path::new(arg)))
+        .collect();
     let saved: usize = inputs
         .iter()
         .map(|p| crop_and_save(p, scene, scene_tag, &out_dir))

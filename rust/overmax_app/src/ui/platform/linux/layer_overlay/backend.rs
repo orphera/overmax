@@ -283,8 +283,7 @@ impl Backend {
             && self.layer.is_none()
             && self.output_state.outputs().next().is_some()
         {
-            self.recreate_on_output = false;
-            self.create_surface(qh)?;
+            self.recreate_surface(qh);
         }
         if self.configured && self.needs_redraw {
             self.render(qh)?;
@@ -373,12 +372,18 @@ impl Backend {
         if !self.select_target_output() {
             return false;
         }
+        self.recreate_surface(qh);
+        true
+    }
+
+    /// 실패하면 화면 없이 기다린다. 출력 구성이 바뀌면 다시 시도한다.
+    fn recreate_surface(&mut self, qh: &QueueHandle<Self>) {
+        self.recreate_on_output = false;
         self.drop_surface();
         if let Err(error) = self.create_surface(qh) {
-            self.recreate_on_output = true;
-            eprintln!("[LinuxOverlay] output switch failed: {error}");
+            self.drop_surface();
+            eprintln!("[LinuxOverlay] surface recreation failed: {error}");
         }
-        true
     }
 
     pub(super) fn select_target_output(&mut self) -> bool {
@@ -538,7 +543,6 @@ impl Backend {
         self.logical_size = self.requested_size;
         self.configured = false;
         self.needs_redraw = true;
-        self.recreate_on_output = false;
         self.input_passthrough = input_passthrough;
         Ok(())
     }

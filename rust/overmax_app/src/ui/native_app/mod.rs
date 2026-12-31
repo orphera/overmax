@@ -30,7 +30,6 @@ pub use settings::SharedSettings;
 
 pub fn run_native_app() -> eframe::Result<()> {
     if let Err(error) = platform::init_platform_on_startup() {
-        platform::show_startup_error(&error);
         return Err(eframe::Error::AppCreation(Box::new(std::io::Error::other(
             error,
         ))));
@@ -87,8 +86,6 @@ pub fn run_native_app() -> eframe::Result<()> {
             )
             .map(|app| Box::new(app) as Box<dyn eframe::App>)
             .map_err(|e| {
-                eprintln!("native app init: {e}");
-                platform::show_startup_error(&e);
                 Box::new(std::io::Error::other(e)) as Box<dyn std::error::Error + Send + Sync>
             })
         }),

@@ -520,7 +520,7 @@ impl eframe::App for NativeApp {
         #[cfg(target_os = "linux")]
         if let Some(error) = self.platform.linux_overlay.take_runtime_failure() {
             let error = format!("Linux overlay stopped: {error}");
-            crate::ui::platform::show_startup_error(&error);
+            crate::system::alert::show(&error);
             self.exit_requested.store(true, Ordering::Relaxed);
         }
 

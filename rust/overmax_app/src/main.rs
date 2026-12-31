@@ -6,7 +6,7 @@ fn main() {
         return;
     }
     if let Err(err) = overmax_app::ui::native_app::run_native_app() {
-        eprintln!("overmax-rs failed: {err}");
+        overmax_app::system::alert::show(&overmax_app::t!("sys-cannot-start", error = err));
         std::process::exit(1);
     }
 }

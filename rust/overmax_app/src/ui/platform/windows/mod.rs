@@ -47,10 +47,6 @@ pub fn init_platform_on_startup() -> Result<(), String> {
     Ok(())
 }
 
-pub fn show_startup_error(message: &str) {
-    eprintln!("[Startup Error] {message}");
-}
-
 pub fn install_cjk_fonts(ctx: &egui::Context) -> bool {
     let mut fonts = FontDefinitions::default();
 

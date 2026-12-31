@@ -233,7 +233,6 @@ impl NativeApp {
             vp_settings(),
             Self::auxiliary_viewport(crate::t!("app-settings-window"), [580.0, 600.0]),
             move |ui, class| {
-                ui.ctx().set_pixels_per_point(1.0);
                 #[cfg(debug_assertions)]
                 ui.ctx().all_styles_mut(|s| {
                     s.debug.show_expand_width = false;
@@ -389,7 +388,6 @@ impl NativeApp {
             vp_sync(),
             Self::auxiliary_viewport(crate::t!("sync-varchive-sync"), [600.0, 720.0]),
             move |ui, class| {
-                ui.ctx().set_pixels_per_point(1.0);
                 #[cfg(debug_assertions)]
                 ui.ctx().all_styles_mut(|s| {
                     s.debug.show_expand_width = false;

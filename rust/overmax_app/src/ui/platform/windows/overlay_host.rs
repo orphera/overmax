@@ -23,14 +23,8 @@ impl NativeApp {
             overlay_ui::BASE_HEIGHT
         };
 
-        // game_rect 락 단 1회 획득으로 통합하여 경합 방지
-        let game_rect_val = *overmax_core::lock_or_recover(&self.game_rect);
-        let game_found = game_rect_val.is_some();
-        let overlay_on = game_found
-            && (ovs.always_visible
-                || (self.session.scene != overmax_core::SceneType::Unknown
-                    && !self.session.scene.is_ingame()))
-            && self.overlay_visible_override.unwrap_or(true);
+        let game_rect_val = self.window_snapshot.map(|window| window.rect);
+        let overlay_on = self.overlay_on(ovs.always_visible);
 
         let overlay_on_changed = self.state_tracker.prev_overlay_on.update(overlay_on);
 
@@ -55,8 +49,7 @@ impl NativeApp {
         );
 
         // Windows 전용: 오버레이 창 가시성 및 최상위 권한 적용 (게임 미실행 시 숨김 처리하여 까만 뷰포트 노출 차단)
-        let game_hwnd = self.game_hwnd_cached();
-        let is_active = self.determine_active_state(game_hwnd);
+        let is_active = self.determine_active_state();
         if self.state_tracker.prev_active.update(Some(is_active)) {
             debug_ui::push_log(
                 &self.debug_state.log_lines,
@@ -144,7 +137,7 @@ impl NativeApp {
         if overlay_on && snap_position != "manual" {
             if let (Some(overlay_hwnd), Some(game_hwnd)) = (
                 self.platform.win_cache.cached_hwnd,
-                self.platform.win_cache.cached_game_hwnd,
+                self.window_snapshot.map(|window| window.window),
             ) {
                 unsafe {
                     let fg = windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
@@ -334,11 +327,11 @@ impl NativeApp {
         }
     }
 
-    pub(crate) fn determine_active_state(&self, game_hwnd: Option<HWND>) -> bool {
+    pub(crate) fn determine_active_state(&self) -> bool {
         use windows_sys::Win32::System::Threading::GetCurrentProcessId;
         use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-        let Some(g_hwnd) = game_hwnd else {
+        let Some(game) = self.window_snapshot else {
             return false;
         };
 
@@ -347,7 +340,7 @@ impl NativeApp {
             return false;
         }
 
-        if fg == g_hwnd {
+        if fg == game.window as HWND {
             true
         } else {
             unsafe {
@@ -357,29 +350,5 @@ impl NativeApp {
                 fg_pid == my_pid
             }
         }
-    }
-
-    fn game_hwnd_cached(&mut self) -> Option<HWND> {
-        use windows_sys::Win32::UI::WindowsAndMessaging::*;
-        let mut g_hwnd = self.platform.win_cache.cached_game_hwnd.map(|h| h as HWND);
-        let is_valid = g_hwnd.map(|h| unsafe { IsWindow(h) } != 0).unwrap_or(false);
-        if !is_valid {
-            let settings = self.settings.get_merged();
-            let game_title = game_window_title(&settings).to_string();
-            let title_wide = overmax_capture::encode_wide(&game_title);
-            g_hwnd = overmax_capture::find_hwnd_by_title(&title_wide);
-            self.platform.win_cache.cached_game_hwnd = g_hwnd.map(|h| h as isize);
-            if let Some(h) = g_hwnd {
-                debug_ui::push_log(
-                    &self.debug_state.log_lines,
-                    self.max_log_lines(),
-                    format!(
-                        "[Win32] 게임 창 HWND 새로 감지됨: {:?} ('{}')",
-                        h, game_title
-                    ),
-                );
-            }
-        }
-        g_hwnd
     }
 }

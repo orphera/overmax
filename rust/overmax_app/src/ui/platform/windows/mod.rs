@@ -186,7 +186,6 @@ pub fn native_options(settings: &overmax_data::Settings) -> eframe::NativeOption
 #[derive(Default)]
 pub struct WindowsWindowCache {
     pub cached_hwnd: Option<isize>,
-    pub cached_game_hwnd: Option<isize>,
     pub logged_opacity_fail: bool,
     pub prev_snap_geometry: Option<(i32, i32, i32, i32)>,
 }

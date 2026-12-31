@@ -23,9 +23,6 @@ impl NativeApp {
                 self.last_telemetry_snapshot = Some(snap);
             }
             self.last_detection_output = Some(output.clone());
-            if let Ok(mut r) = self.game_rect.lock() {
-                *r = output.game_rect;
-            }
             self.window_snapshot = output.window_snapshot;
             self.capture_fatal = output.capture_fatal.clone();
 

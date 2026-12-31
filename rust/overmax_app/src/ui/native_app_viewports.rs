@@ -99,26 +99,29 @@ impl NativeApp {
         );
     }
 
+    /// 게임 창이 있고, 그 화면에서 오버레이를 보이기로 했는가.
+    pub(crate) fn overlay_on(&self, always_visible: bool) -> bool {
+        self.window_snapshot.is_some()
+            && (always_visible
+                || (self.session.scene != overmax_core::SceneType::Unknown
+                    && !self.session.scene.is_ingame()))
+            && self.overlay_visible_override.unwrap_or(true)
+    }
+
     fn build_debug_app_state_snapshot(&self) -> debug_ui::DebugAppStateSnapshot {
-        let game_rect_val = *overmax_core::lock_or_recover(&self.game_rect);
-        let game_found = game_rect_val.is_some();
         let ovs = read_overlay_settings(&self.settings.merged);
         let settings_merged = self.settings.get_merged();
         let cap_settings = settings_merged.screen_capture;
 
-        let overlay_on = game_found
-            && (ovs.always_visible
-                || (self.session.scene != overmax_core::SceneType::Unknown
-                    && !self.session.scene.is_ingame()))
-            && self.overlay_visible_override.unwrap_or(true);
+        let overlay_on = self.overlay_on(ovs.always_visible);
 
         #[cfg(target_os = "windows")]
-        let game_hwnd = self.platform.win_cache.cached_game_hwnd;
+        let game_hwnd = self.window_snapshot.map(|window| window.window as isize);
         #[cfg(not(target_os = "windows"))]
         let game_hwnd = None;
 
         #[cfg(target_os = "windows")]
-        let is_active = self.determine_active_state(game_hwnd.map(|h| h as _));
+        let is_active = self.determine_active_state();
         #[cfg(not(target_os = "windows"))]
         let is_active = true;
 
@@ -144,7 +147,7 @@ impl NativeApp {
         } else {
             "No Match".to_string()
         };
-        let capture_res_info = if let Some(r) = game_rect_val {
+        let capture_res_info = if let Some(r) = self.window_snapshot.map(|window| window.rect) {
             let aspect = r.width as f32 / r.height.max(1) as f32;
             format!(
                 "({},{}) {}x{} ({:.2})",
@@ -177,7 +180,7 @@ impl NativeApp {
         debug_ui::DebugAppStateSnapshot {
             scene_label: format!("{:?}", self.session.scene),
             confidence: self.confidence,
-            game_found,
+            game_found: self.window_snapshot.is_some(),
             is_active,
             overlay_on,
             always_visible: ovs.always_visible,

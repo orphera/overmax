@@ -10,7 +10,7 @@ use overmax_data::{AppPaths, ImageIndexDb, Settings};
 use overmax_detect::RuntimeTelemetry;
 use overmax_detect::{DetectionOutput, JacketMatchStatus, SleepHint};
 use overmax_frame::CapturedFrame;
-use overmax_frame::{WindowRect, WindowSnapshot};
+use overmax_frame::WindowSnapshot;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -86,7 +86,6 @@ pub fn spawn(
 #[derive(Clone, PartialEq)]
 struct RepaintFingerprint {
     state: GameSessionState,
-    game_rect: Option<WindowRect>,
     window_snapshot: Option<WindowSnapshot>,
     current_song_id: Option<i32>,
     is_song_select: bool,
@@ -98,7 +97,6 @@ impl From<&DetectionOutput> for RepaintFingerprint {
     fn from(output: &DetectionOutput) -> Self {
         Self {
             state: output.state.clone(),
-            game_rect: output.game_rect,
             window_snapshot: output.window_snapshot,
             current_song_id: output.current_song_id,
             is_song_select: output.is_song_select,
@@ -261,7 +259,6 @@ impl DetectionWorker {
             current_song_id: None,
             image_db_ready: false,
             jacket_status: JacketMatchStatus::NotSongSelect,
-            game_rect: self.window.map(|window| window.rect),
             window_snapshot: self.window,
             capture_fatal,
             top_jacket_similarity: None,
@@ -396,7 +393,6 @@ impl DetectionWorker {
         if let Some(ref snap) = out.telemetry_snapshot {
             self.log_telemetry_snapshot(snap);
         }
-        out.game_rect = window.map(|window| window.rect);
         out.window_snapshot = window;
         out.state.is_fullscreen = fullscreen;
         self.log_detection_summary(&out);
@@ -671,7 +667,6 @@ mod tests {
                 is_stable: false,
                 is_fullscreen: false,
             },
-            game_rect: None,
             window_snapshot: None,
             current_song_id: Some(1),
             is_song_select: true,
@@ -715,7 +710,6 @@ mod tests {
         assert!(!out.scene_detected);
         assert!(!out.is_song_select);
         assert!(out.state.context.is_none());
-        assert_eq!(out.game_rect, Some(RECT));
         assert_eq!(out.window_snapshot, Some(window));
         assert_eq!(out.capture_fatal.as_deref(), Some("device removed"));
     }
@@ -777,9 +771,9 @@ mod tests {
 
         let sent: Vec<_> = detection_rx
             .try_iter()
-            .map(|out| (out.game_rect, out.suspended))
+            .map(|out| (out.window_snapshot, out.suspended))
             .collect();
-        assert_eq!(sent, [(Some(RECT), true), (None, true)]);
+        assert_eq!(sent, [(Some(background), true), (None, true)]);
         assert!(!worker.was_found);
 
         // 다른 창은 잠시 못 본 화면이 아니다.

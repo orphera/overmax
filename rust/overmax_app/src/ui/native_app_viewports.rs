@@ -233,6 +233,7 @@ impl NativeApp {
 
                                     ui.add_space(DialogTheme::GAP_SM);
 
+                                    let save_error_id = egui::Id::new("settings_save_error");
                                     let save_btn = egui::Button::new(
                                         egui::RichText::new(crate::t!("app-save"))
                                             .color(egui::Color32::WHITE)
@@ -254,11 +255,18 @@ impl NativeApp {
                                             &mut local_draft,
                                             &overmax_core::lock_or_recover(&settings.merged),
                                         );
-                                        if let Err(error) = settings.save(&mut local_draft) {
+                                        let error = settings.save(&mut local_draft).err();
+                                        if let Some(error) = &error {
                                             send_debug_log(format!(
                                                 "[Settings] save failed: {error}"
                                             ));
                                         }
+                                        ui.data_mut(|d| {
+                                            d.insert_temp(
+                                                save_error_id,
+                                                error.map(|e| e.to_string()),
+                                            );
+                                        });
                                         crate::ui::i18n::set_locale_from_settings(&local_draft);
                                         send_command(
                                             &settings_ctx.commands,
@@ -275,6 +283,20 @@ impl NativeApp {
                                                 );
                                             }
                                         }
+                                    }
+
+                                    let save_error: Option<String> =
+                                        ui.data(|d| d.get_temp(save_error_id)).flatten();
+                                    if let Some(error) = save_error {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(crate::t!("app-save-failed"))
+                                                    .color(DialogTheme::TEXT_WARN)
+                                                    .size(DialogTheme::FONT_HINT),
+                                            )
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(error);
                                     }
                                 },
                             );

@@ -709,9 +709,9 @@ macro_rules! t {
     };
     ("settings-overlay-hint") => {
         $crate::t_select!(
-            Ko => "오버레이 크기와 투명도, 위치는 변경 즉시 화면에 실시간 반영됩니다.",
-            En => "Overlay size, opacity, and position changes are previewed immediately.",
-            Ja => "オーバーレイのサイズ・不透明度・位置の変更はすぐにプレビューされます。"
+            Ko => "오버레이 크기와 투명도, 위치는 저장하면 반영됩니다.",
+            En => "Overlay size, opacity, and position change when you save.",
+            Ja => "オーバーレイのサイズ・不透明度・位置は保存すると反映されます。"
         )
     };
     ("settings-smart-recommend-hint") => {
@@ -1181,6 +1181,13 @@ macro_rules! t {
             Ko => "저장",
             En => "Save",
             Ja => "保存"
+        )
+    };
+    ("app-save-failed") => {
+        $crate::t_select!(
+            Ko => "파일에 저장하지 못했습니다. 앱을 끄면 되돌아갑니다.",
+            En => "Could not save the file. Changes are lost on exit.",
+            Ja => "ファイルに保存できませんでした。終了すると元に戻ります。"
         )
     };
     ("Linux 앱 실행") => {

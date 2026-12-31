@@ -1,4 +1,6 @@
 use crate::store::image_index::{ImageEntry, ImageMatch};
+use overmax_cv::Bgr;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 pub struct JacketMatcher {
@@ -34,6 +36,7 @@ impl JacketMatcher {
         if self.entries.is_empty() {
             return None;
         }
+        let data = &*without_favorite_mark(data, width, height, channels);
         let hashes = overmax_cv::compute_image_hashes(data, width, height, channels).ok()?;
         let grid_hist = overmax_cv::compute_grid_histogram(data, width, height, channels).ok()?;
 
@@ -82,6 +85,59 @@ impl JacketMatcher {
     }
 }
 
+/// 즐겨찾기 표시(왼쪽 위의 노란 삼각형)가 있으면 바로 바깥의 평균색으로 메운다.
+///
+/// phash는 비트마다 그림 전체를 보므로 [`JacketMatcher::HASH_MASK`]처럼 비트를 빼서는 표시를
+/// 지울 수 없다. 표시의 두 변은 자켓 폭의 1/4이고, 흐린 가장자리까지 덮으려고 조금 넓게 메운다.
+/// 그 자리가 원래 노란 자켓도 메우지만, 해시가 달라지는 정도는 작다.
+fn without_favorite_mark(
+    data: &[u8],
+    width: usize,
+    height: usize,
+    channels: usize,
+) -> Cow<'_, [u8]> {
+    // 1080p의 자켓(60px)에서 잰 길이
+    let scaled = |px: usize| px * width / 60;
+    let (inside, filled, around) = (scaled(12), scaled(16), scaled(19));
+    if channels < 3 || inside == 0 || height < around || data.len() != width * height * channels {
+        return Cow::Borrowed(data);
+    }
+    // x + y가 `from` 이상 `to` 미만인 픽셀의 자리
+    let diagonal = |from: usize, to: usize| {
+        (0..to).flat_map(move |y| {
+            (from.saturating_sub(y)..to - y).map(move |x| (y * width + x) * channels)
+        })
+    };
+
+    let (mut yellow, mut total) = (0, 0);
+    for at in diagonal(0, inside) {
+        let color = Bgr::from_bgra_slice(&data[at..]);
+        total += 1;
+        yellow += usize::from(is_mark_yellow(color));
+    }
+    if yellow * 10 < total * 6 {
+        return Cow::Borrowed(data);
+    }
+
+    let (mut sum, mut count) = ([0u32; 3], 0);
+    for at in diagonal(filled, around) {
+        for (sum, &value) in sum.iter_mut().zip(&data[at..at + 3]) {
+            *sum += u32::from(value);
+        }
+        count += 1;
+    }
+    let color = sum.map(|sum| (sum / count) as u8);
+    let mut jacket = data.to_vec();
+    for at in diagonal(0, filled) {
+        jacket[at..at + 3].copy_from_slice(&color);
+    }
+    Cow::Owned(jacket)
+}
+
+fn is_mark_yellow(color: Bgr) -> bool {
+    color.r > 170 && color.g > 120 && u16::from(color.b) + 50 < u16::from(color.g)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,6 +179,71 @@ mod tests {
             let (_, _, ahash) = overmax_cv::compute_image_hashes(&image, 8, 8, 4).unwrap();
             let covered = y == 0 || x == 7 || (x, y) == (0, 1);
             assert_eq!(ahash & JacketMatcher::HASH_MASK == 0, covered, "({x}, {y})");
+        }
+    }
+
+    /// 어두운 바탕에 가는 세로줄이 있는 60x60 자켓. 어두울수록 표시가 해시를 많이 바꾼다.
+    fn dark_jacket() -> Vec<u8> {
+        (0..60 * 60)
+            .flat_map(|i| {
+                let (x, y) = (i % 60, i / 60);
+                let v = if x % 9 == 4 && (8..50).contains(&y) {
+                    150
+                } else {
+                    (y / 4) as u8
+                };
+                [v, v, v, 255]
+            })
+            .collect()
+    }
+
+    fn draw_corner(jacket: &mut [u8], bgr: [u8; 3]) {
+        for y in 0..15 {
+            for x in 0..15 - y {
+                jacket[(y * 60 + x) * 4..][..3].copy_from_slice(&bgr);
+            }
+        }
+    }
+
+    #[test]
+    fn a_favorite_mark_does_not_hide_the_song() {
+        let plain = dark_jacket();
+        let (phash, dhash, ahash) = overmax_cv::compute_image_hashes(&plain, 60, 60, 4).unwrap();
+        let song = ImageEntry {
+            image_id: "song".to_string(),
+            phash,
+            dhash,
+            ahash,
+            grid_hist: overmax_cv::compute_grid_histogram(&plain, 60, 60, 4).unwrap(),
+        };
+        let similarity = |jacket: &[u8]| {
+            JacketMatcher::new(Arc::new(vec![song.clone()]), 0.0)
+                .match_jacket(jacket, 60, 60, 4)
+                .map_or(0.0, |found| found.similarity)
+        };
+        let mut marked = plain.clone();
+        draw_corner(&mut marked, [30, 200, 250]);
+        let mut white = plain.clone();
+        draw_corner(&mut white, [250, 250, 250]);
+
+        assert!(similarity(&marked) > 0.9, "{}", similarity(&marked));
+        assert!(similarity(&marked) > similarity(&white) + 0.05);
+    }
+
+    #[test]
+    fn only_the_favorite_mark_is_filled() {
+        let plain = dark_jacket();
+        assert_eq!(*without_favorite_mark(&plain, 60, 60, 4), *plain);
+
+        let mut marked = plain.clone();
+        draw_corner(&mut marked, [30, 200, 250]);
+        let filled = without_favorite_mark(&marked, 60, 60, 4);
+        for (i, (a, b)) in filled.chunks(4).zip(plain.chunks(4)).enumerate() {
+            if i % 60 + i / 60 >= 16 {
+                assert_eq!(a, b);
+            } else {
+                assert!(!is_mark_yellow(Bgr::from_bgra_slice(a)));
+            }
         }
     }
 }

@@ -113,25 +113,6 @@ impl NativeApp {
             }
         }
 
-        // 마우스가 오버레이 영역 위에 있을 때만 상호작용 가능하게 함 (보조창 조작을 위해)
-        let local_mouse = super::get_local_mouse_pos(ctx, self.platform.win_cache.cached_hwnd);
-
-        let is_over = local_mouse.is_some() || self.platform.is_dragging;
-        let passthrough = !overlay_on || !is_over;
-        if self
-            .state_tracker
-            .prev_passthrough
-            .update(Some(passthrough))
-        {
-            ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(passthrough));
-        }
-
-        // 비활성 윈도우(WS_EX_NOACTIVATE) 상태에서 마우스가 위에 있고, 마우스가 실제로 움직였거나 드래그 중일 때만 렌더링 강제
-        let mouse_moved = self.state_tracker.prev_mouse_pos.update(local_mouse);
-        if overlay_on && is_over && (mouse_moved || self.platform.is_dragging) {
-            ctx.request_repaint();
-        }
-
         let mut force_topmost = false;
         if overlay_on && overlay_on_changed {
             force_topmost = true;
@@ -266,6 +247,9 @@ impl NativeApp {
         let dpi = ui.ctx().pixels_per_point();
         if let Some(cmd) = self.platform.handle_screen_drag(is_drag, stop_drag, dpi) {
             self.handle_ui_command(cmd);
+        }
+        if self.platform.is_dragging {
+            ui.ctx().request_repaint();
         }
 
         if let Some(rect) = actions.response_rect {

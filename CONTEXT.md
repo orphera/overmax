@@ -134,7 +134,7 @@ Overmax는 DJMAX RESPECT V의 화면을 실시간으로 분석하여, 현재 선
 
 ## 3. 씬 감지 및 동적 ROI (Scene-Aware ROI)
 
-- **재킷 유사도 기반 씬 우선 판독**: 선곡 화면(OpenMatch, Freestyle)은 재킷 오른쪽의 곡 카테고리 띠(4x60)가 단색일 때만(check_category_band_solid) 재킷 이미지 매칭을 시도합니다. 띠는 창 크기에 맞춰 띠 안쪽 열만 읽고, 재킷은 자리를 소수점까지 맞춰 1080p 크기(60x60)로 읽어 찾습니다. ROI의 소수점을 버리면 작은 창에서 다른 곡으로 읽습니다. 이때 사용되는 재킷 매칭 임계값은 설정 파일의 `similarity_threshold` 값을 모든 씬에서 오프셋 없이 100% 동일하게 연동하여 사용합니다. 매칭에 성공하면 즉시 해당 씬과 곡 ID를 확정하여 씬 감지 반응성을 대폭 개선하고 CPU 부하를 경감합니다.
+- **재킷 유사도 기반 씬 우선 판독**: 선곡 화면(OpenMatch, Freestyle)은 재킷 오른쪽의 곡 카테고리 띠(4x60)가 단색일 때만(check_category_band_solid) 재킷 이미지 매칭을 시도합니다. 띠는 창 크기에 맞춰 띠 안쪽 열만 읽고, 재킷은 자리를 소수점까지 맞춰 1080p 크기(60x60)로 읽어 찾습니다. ROI의 소수점을 버리면 작은 창에서 다른 곡으로 읽습니다. 재킷 왼쪽 위에 노란 즐겨찾기 표시가 있으면 해시와 히스토그램을 만들기 전에 바로 바깥의 평균색으로 메웁니다. pHash는 비트를 빼는 방법으로는 표시를 지울 수 없습니다. 이때 사용되는 재킷 매칭 임계값은 설정 파일의 `similarity_threshold` 값을 모든 씬에서 오프셋 없이 100% 동일하게 연동하여 사용합니다. 매칭에 성공하면 즉시 해당 씬과 곡 ID를 확정하여 씬 감지 반응성을 대폭 개선하고 CPU 부하를 경감합니다.
 - **100% Pure Rust CV 템플릿 매칭 (Windows OCR 완전 제거)**: Windows OCR 및 WinRT COM 의존성을 전면 삭제하고 Pure Rust Native 템플릿 매칭(`detector::templates`)으로 로고 및 씬 판별을 단일화하여 무의미한 OS 의존성과 오버헤드를 완전히 차단했습니다.
 - **동적 ROI 전환**: `RoiManager`가 감지된 씬(`SceneType`)에 따라 ROI 세트를 동적으로 전환.
 - **씬 독립(Global) ROI**: 특정 씬에 속하지 않는 ROI(`gp_*`, `pause_title`)는 표에서 `SceneType::Unknown`에 속하고 `RoiManager::get_global_roi()`로 읽습니다.

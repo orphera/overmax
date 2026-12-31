@@ -30,7 +30,7 @@ cargo run -p overmax-tools --bin crop_rois -- Freestyle scratch/gt_crops scratch
 cargo run -p overmax-tools --bin verify_groundtruth -- --draft scratch/gt_crops scratch > draft.jsonl
 ```
 
-판독기와 라벨 대조 (ROI 라벨 중 `*_rate` / `*_score`만 검사):
+판독기와 라벨 대조 (ROI 라벨 중 `*_rate` / `*_score`만 검사). 점수 판독기는 `0`을 읽지 않으므로, 점수의 `zero` 라벨은 "읽지 못함"이 정답이다:
 
 ```
 cargo run -p overmax-tools --bin verify_groundtruth -- test/groundtruth/auto_failures.jsonl scratch
@@ -40,4 +40,12 @@ cargo run -p overmax-tools --bin verify_groundtruth -- test/groundtruth/auto_fai
 
 ```
 cargo run -p overmax-groundtruth --example measure_luma -- test/groundtruth/auto_failures.jsonl scratch
+```
+
+검사하지 못한 이미지가 있으면 종료 코드가 1이다. 틀린 판독은 종료 코드에 넣지 않는다.
+
+스크린샷을 감지 파이프라인 전체에 넣어 보기 (라벨 없이, 앱이 무엇으로 읽는지 확인):
+
+```
+cargo run --release -p overmax-tools --bin verify_pipeline -- scratch/freestyle_songselect > scratch/result.txt
 ```

@@ -8,14 +8,19 @@
 //!
 //! 현재는 ROI 라벨 중 rate/score 영역만 검사한다. 프레임 라벨과 그 밖의 ROI는
 //! 건너뛴 수로 보고한다. 이미지가 없거나 해시가 다른 샘플도 따로 센다.
+//!
+//! 검사하지 못한 샘플이 있거나 검사한 것이 하나도 없으면 1로 끝난다. 틀린 판독은 아직 고치지
+//! 못한 것이 있어 종료 코드에 넣지 않는다.
 
 use overmax_detect::templates::{detect_score, read_rate, RateReading};
 use overmax_frame::ImageView;
 use overmax_groundtruth::{
     expected_observation, is_correct, parse_jsonl, resolve, sha256_hex, LabelKind, Observed,
 };
+use overmax_tools::decode_frame;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 /// rate는 소수 둘째 자리까지 표시되므로 반올림 오차만 허용한다.
 const RATE_TOLERANCE: f64 = 0.005;
@@ -33,16 +38,6 @@ fn reader_for(roi: &str) -> Option<Reader> {
     } else {
         None
     }
-}
-
-fn decode_bgra(bytes: &[u8]) -> Result<(Vec<u8>, usize, usize), String> {
-    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
-    let mut rgba = img.to_rgba8();
-    let (w, h) = rgba.dimensions();
-    for px in rgba.chunks_exact_mut(4) {
-        px.swap(0, 2);
-    }
-    Ok((rgba.into_raw(), w as usize, h as usize))
 }
 
 fn observe(reader: &Reader, view: &ImageView) -> Observed {
@@ -101,17 +96,11 @@ fn draft(dir: &Path, image_root: &Path) {
         let Ok(bytes) = std::fs::read(&path) else {
             continue;
         };
-        let Ok((bgra, w, h)) = decode_bgra(&bytes) else {
+        let Ok(frame) = decode_frame(&bytes) else {
             eprintln!("{}: decode failed", path.display());
             continue;
         };
-        let view = ImageView {
-            data: &bgra,
-            width: w,
-            height: h,
-            stride: w * 4,
-            offset: 0,
-        };
+        let view = ImageView::from_frame(&frame);
         let (reading, note) = match (observe(&reader, &view), reader) {
             (Observed::Number(v), Reader::Rate) => (
                 serde_json::json!({"state": "value", "text": format!("{v:.2}")}),
@@ -147,7 +136,7 @@ fn draft(dir: &Path, image_root: &Path) {
     }
 }
 
-fn main() {
+fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--draft") {
         let Some(dir) = args.get(2) else {
@@ -156,7 +145,7 @@ fn main() {
         };
         let root = PathBuf::from(args.get(3).map(String::as_str).unwrap_or("scratch"));
         draft(Path::new(dir), &root);
-        return;
+        return ExitCode::SUCCESS;
     }
     let Some(labels_path) = args.get(1) else {
         eprintln!("usage: verify_groundtruth <labels.jsonl> [image_root]");
@@ -188,6 +177,8 @@ fn main() {
             continue;
         };
         let expected = match expected_observation(&roi.reading) {
+            // 점수 판독기는 0을 읽지 않는다. 기록이 없는 것은 rate의 0.00%로 정한다.
+            Ok(Observed::Zero) if matches!(reader, Reader::Score) => Observed::Unreadable,
             Ok(e) => e,
             Err(e) => {
                 eprintln!("{}: {e}", sample.label.file);
@@ -195,7 +186,7 @@ fn main() {
                 continue;
             }
         };
-        let (bgra, w, h) = match decode_bgra(&sample.bytes) {
+        let frame = match decode_frame(&sample.bytes) {
             Ok(d) => d,
             Err(e) => {
                 eprintln!("{}: decode failed: {e}", sample.label.file);
@@ -203,13 +194,7 @@ fn main() {
                 continue;
             }
         };
-        let view = ImageView {
-            data: &bgra,
-            width: w,
-            height: h,
-            stride: w * 4,
-            offset: 0,
-        };
+        let view = ImageView::from_frame(&frame);
         let got = observe(&reader, &view);
         let ok = is_correct(expected, got, RATE_TOLERANCE);
 
@@ -256,4 +241,11 @@ fn main() {
         resolution.hash_mismatch.len(),
         skipped
     );
+
+    let all_checked = resolution.missing.is_empty() && resolution.hash_mismatch.is_empty();
+    if all_checked && !tallies.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }

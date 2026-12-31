@@ -1,18 +1,11 @@
 //! 회색조 변환 방식별로 "글자가 제대로 분리되는가"를 정답 라벨에 대해 측정한다.
 //!
-//! 사용법: `cargo run -p overmax-groundtruth --example measure_luma -- [--csv] <labels.jsonl> [이미지 루트 (기본: scratch)]`
+//! 사용법: `cargo run -p overmax-groundtruth --example measure_luma -- <labels.jsonl> [이미지 루트 (기본: scratch)]`
 //!
 //! Overmax 판독기(템플릿, 임계값 규칙)는 쓰지 않는다. 각 방식으로 회색조를 만든 뒤
 //! 같은 전역 대비 이진화와 열 투영 분할을 거쳐, 분할된 글자 수가 라벨 글자 수와
 //! 같은지만 본다. 글자 수가 맞는다고 판독이 맞는 것은 아니지만, 글자 수가 틀리면
 //! 어떤 템플릿으로도 읽을 수 없으므로 "배경과 글자가 분리되었는가"의 하한 지표가 된다.
-//!
-//! `--csv`를 주면 요약 대신 샘플별 결과(파일, ROI, 기대 글자 수, 방식별 일치 여부)를
-//! CSV로 출력한다. 다른 도구로 특징값과 맞대어 볼 때 쓴다.
-//!
-//! 마지막에 "크롭마다 회색조를 고르는 규칙"의 근거도 측정한다. 이진화 전에 값싸게
-//! 계산할 수 있는 특징(채도 높은 픽셀 비율)이 "채도 방식이 필요한 크롭"과 "채도 방식이
-//! 깨뜨리는 크롭"을 가르는지, 두 집단의 분포와 그 사이 간격을 보인다.
 //!
 //! 라벨이 `value`/`zero`인 ROI 라벨만 측정한다. `zero`는 rate ROI면 `0.00%`(5자),
 //! score ROI면 `0`(1자)로 본다.
@@ -76,98 +69,6 @@ fn segment_count(bgra: &[u8], w: usize, h: usize, method: Luma) -> usize {
     overmax_cv::segment_characters(&bin.binary, w, h).len()
 }
 
-/// 채도(max - min)가 이 값 이상인 픽셀을 "채도 높은 픽셀"로 센다.
-const SATURATED_CHROMA: u8 = 80;
-
-/// 이진화 전에 계산하는 특징: 채도 높은 픽셀의 비율.
-fn saturated_fraction(bgra: &[u8]) -> f32 {
-    let px = bgra.len() / 4;
-    if px == 0 {
-        return 0.0;
-    }
-    let n = bgra
-        .chunks_exact(4)
-        .filter(|p| luma(Luma::Chroma, p[0], p[1], p[2]) >= SATURATED_CHROMA)
-        .count();
-    n as f32 / px as f32
-}
-
-struct SelectorSample {
-    feature: f32,
-    max_rgb_ok: bool,
-    chroma_ok: bool,
-}
-
-fn range(values: impl Iterator<Item = f32>) -> String {
-    let v: Vec<f32> = values.collect();
-    match (
-        v.iter().copied().reduce(f32::min),
-        v.iter().copied().reduce(f32::max),
-    ) {
-        (Some(lo), Some(hi)) => format!("n={} [{lo:.3}, {hi:.3}]", v.len()),
-        _ => "n=0".to_string(),
-    }
-}
-
-fn report_selector(samples: &[SelectorSample]) {
-    println!(
-        "selector feature: fraction of pixels with chroma >= {SATURATED_CHROMA} (computed before binarization)"
-    );
-    let need = samples.iter().filter(|s| s.chroma_ok && !s.max_rgb_ok);
-    let breaks = samples.iter().filter(|s| s.max_rgb_ok && !s.chroma_ok);
-    let both = samples.iter().filter(|s| s.max_rgb_ok && s.chroma_ok);
-    println!(
-        "  needs chroma (chroma ok, max_rgb fails): {}",
-        range(need.map(|s| s.feature))
-    );
-    println!(
-        "  chroma breaks (max_rgb ok, chroma fails): {}",
-        range(breaks.map(|s| s.feature))
-    );
-    println!(
-        "  both ok:                                  {}",
-        range(both.map(|s| s.feature))
-    );
-
-    let base = samples.iter().filter(|s| s.max_rgb_ok).count();
-    let oracle = samples
-        .iter()
-        .filter(|s| s.max_rgb_ok || s.chroma_ok)
-        .count();
-    let mut thresholds: Vec<f32> = samples.iter().map(|s| s.feature).collect();
-    thresholds.sort_by(f32::total_cmp);
-    thresholds.dedup();
-    let scored: Vec<(usize, f32)> = thresholds
-        .iter()
-        .map(|&t| {
-            let ok = samples
-                .iter()
-                .filter(|s| {
-                    if s.feature > t {
-                        s.chroma_ok
-                    } else {
-                        s.max_rgb_ok
-                    }
-                })
-                .count();
-            (ok, t)
-        })
-        .collect();
-    println!("  max_rgb only: {base}, best possible per-crop choice: {oracle}");
-    if let Some(best) = scored.iter().map(|&(ok, _)| ok).max() {
-        let ts: Vec<f32> = scored
-            .iter()
-            .filter(|&&(ok, _)| ok == best)
-            .map(|&(_, t)| t)
-            .collect();
-        println!(
-            "  best rule \"chroma if feature > T\": {best}, for T in [{:.3}, {:.3}]",
-            ts[0],
-            ts[ts.len() - 1]
-        );
-    }
-}
-
 fn decode_bgra(bytes: &[u8]) -> Option<(Vec<u8>, usize, usize)> {
     let mut img = image::load_from_memory(bytes).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
@@ -178,11 +79,9 @@ fn decode_bgra(bytes: &[u8]) -> Option<(Vec<u8>, usize, usize)> {
 }
 
 fn main() {
-    let all_args: Vec<String> = std::env::args().collect();
-    let csv = all_args.iter().any(|a| a == "--csv");
-    let args: Vec<&String> = all_args.iter().filter(|a| *a != "--csv").collect();
+    let args: Vec<String> = std::env::args().collect();
     let Some(labels_path) = args.get(1) else {
-        eprintln!("usage: measure_luma [--csv] <labels.jsonl> [image_root]");
+        eprintln!("usage: measure_luma <labels.jsonl> [image_root]");
         std::process::exit(2);
     };
     let image_root = PathBuf::from(args.get(2).map(|s| s.as_str()).unwrap_or("scratch"));
@@ -198,11 +97,9 @@ fn main() {
 
     // ROI → 방식별 맞은 수, 전체 수
     let mut per_roi: BTreeMap<String, ([usize; METHODS.len()], usize)> = BTreeMap::new();
-    // 기준(현재 방식) 대비 바뀐 샘플
-    let mut changes: Vec<String> = Vec::new();
+    // (방식, 고침/깨짐) → 기준(현재 방식)과 달라진 파일
+    let mut changes: BTreeMap<(&str, &str), Vec<String>> = BTreeMap::new();
     let baseline = 1;
-    let mut csv_rows: Vec<String> = Vec::new();
-    let mut selector: Vec<SelectorSample> = Vec::new();
 
     for sample in &resolution.found {
         let LabelKind::Roi(roi) = &sample.label.kind else {
@@ -219,20 +116,6 @@ fn main() {
             .map(|&(_, m)| segment_count(&bgra, w, h, m) == expected)
             .collect();
 
-        selector.push(SelectorSample {
-            feature: saturated_fraction(&bgra),
-            max_rgb_ok: hits[baseline],
-            chroma_ok: hits[2],
-        });
-        let flags: Vec<&str> = hits.iter().map(|&h| if h { "1" } else { "0" }).collect();
-        csv_rows.push(format!(
-            "{},{},{},{}",
-            sample.label.file,
-            roi.roi,
-            expected,
-            flags.join(",")
-        ));
-
         let entry = per_roi.entry(roi.roi.clone()).or_default();
         entry.1 += 1;
         for (i, hit) in hits.iter().enumerate() {
@@ -241,19 +124,15 @@ fn main() {
         for (i, &(name, _)) in METHODS.iter().enumerate() {
             if i != baseline && hits[i] != hits[baseline] {
                 let verb = if hits[i] { "fixes" } else { "breaks" };
-                changes.push(format!("{name} {verb} {}", sample.label.file));
+                changes
+                    .entry((name, verb))
+                    .or_default()
+                    .push(sample.label.file.clone());
             }
         }
     }
 
     let header: Vec<&str> = METHODS.iter().map(|(n, _)| *n).collect();
-    if csv {
-        println!("file,roi,expected_chars,{}", header.join(","));
-        for row in &csv_rows {
-            println!("{row}");
-        }
-        return;
-    }
     println!("segment count matches label (per ROI):");
     println!("| ROI | total | {} |", header.join(" | "));
     println!("|---|---|{}", "---|".repeat(METHODS.len()));
@@ -273,23 +152,16 @@ fn main() {
     println!();
     // 방식·방향별로 묶어, 많으면 개수만 보인다.
     const LIST_LIMIT: usize = 10;
-    changes.sort();
-    let mut groups: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-    for c in &changes {
-        let (key, file) = c.trim().rsplit_once(' ').unwrap_or((c, ""));
-        groups.entry(key.to_string()).or_default().push(file);
-    }
     println!("differences from {}:", METHODS[baseline].0);
-    for (key, files) in &groups {
-        println!("  {key}: {}", files.len());
+    for ((name, verb), files) in &mut changes {
+        files.sort();
+        println!("  {name} {verb}: {}", files.len());
         if files.len() <= LIST_LIMIT {
             for f in files {
                 println!("    {f}");
             }
         }
     }
-    println!();
-    report_selector(&selector);
     println!();
     println!(
         "missing image: {}, hash mismatch: {}",

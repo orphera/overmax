@@ -106,7 +106,7 @@ assert!(!is_correct(expected, Observed::Unreadable, 0.005));
 ## 예제: `measure_luma`
 
 ```text
-cargo run -p overmax-groundtruth --example measure_luma -- [--csv] <labels.jsonl> [이미지 루트]
+cargo run -p overmax-groundtruth --example measure_luma -- <labels.jsonl> [이미지 루트]
 ```
 
-판독기 없이, 회색조 변환 방식(평균, `max(R,G,B)`, 채도, `max − min/2`)별로 전역 대비 이진화 → 열 투영 분할을 거친 글자 수가 라벨 글자 수와 맞는지 센다. "글자가 배경에서 분리되는가"의 하한 지표이며, 크롭마다 방식을 고르는 규칙의 근거(채도 높은 픽셀 비율의 집단별 분포)도 보고한다. 파일 이름은 `<숫자>_<roi>.png`가 아니어도 되며 라벨의 `value`/`zero` ROI 라벨만 측정한다.
+판독기 없이, 회색조 변환 방식(평균, `max(R,G,B)`, 채도, `max − min/2`)별로 전역 대비 이진화 → 열 투영 분할을 거친 글자 수가 라벨 글자 수와 맞는지 센다. "글자가 배경에서 분리되는가"의 하한 지표다. 파일 이름은 `<숫자>_<roi>.png`가 아니어도 되며 라벨의 `value`/`zero` ROI 라벨만 측정한다.

@@ -64,7 +64,11 @@ pub fn draw_recommendations(
 }
 
 pub fn avg_rate_text(result: &RecommendResult) -> String {
-    format!("{:.2}%", f64::max(result.avg_rate, 0.0))
+    // 기록이 하나도 없으면 평균은 음수로 온다.
+    if result.avg_rate < 0.0 {
+        return "——".to_string();
+    }
+    format!("{:.2}%", result.avg_rate)
 }
 
 pub fn pattern_count_text(result: &RecommendResult) -> String {
@@ -286,7 +290,8 @@ fn draw_rate(ui: &mut egui::Ui, entry: &RecommendEntry, scale: f32) {
             .selectable(false),
         );
         if entry.is_max_combo {
-            draw_status_badge(ui, "M", Color32::from_rgb(48, 200, 255), scale);
+            let mark = if rate >= 100.0 { "P" } else { "M" };
+            draw_status_badge(ui, mark, Color32::from_rgb(48, 200, 255), scale);
         }
     });
 }

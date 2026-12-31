@@ -98,7 +98,6 @@ pub struct SharedUiState {
     pub settings_open: Arc<AtomicBool>,
     pub sync_open: Arc<AtomicBool>,
     pub upload_history_open: Arc<AtomicBool>,
-    pub scan_pending: Arc<AtomicBool>,
 }
 
 pub struct SharedDebugState {
@@ -130,40 +129,25 @@ pub(crate) type UploadResultMsg = (
 pub(crate) struct SyncWorkerChannels {
     pub(crate) sync_rx: Receiver<Result<Vec<SyncCandidate>, String>>,
     pub(crate) sync_tx: Sender<Result<Vec<SyncCandidate>, String>>,
-    pub(crate) upload_req_rx: Receiver<overmax_data::RecordKey>,
-    pub(crate) upload_req_tx: Sender<overmax_data::RecordKey>,
     pub(crate) upload_res_rx: Receiver<UploadResultMsg>,
     pub(crate) upload_res_tx: Sender<UploadResultMsg>,
-    pub(crate) fetch_req_rx: Receiver<(String, String, i32)>,
-    pub(crate) fetch_req_tx: Sender<(String, String, i32)>,
     pub(crate) fetch_res_rx: Receiver<(i32, Result<(), String>)>,
     pub(crate) fetch_res_tx: Sender<(i32, Result<(), String>)>,
-    pub(crate) delete_req_rx: Receiver<overmax_data::RecordKey>,
-    pub(crate) delete_req_tx: Sender<overmax_data::RecordKey>,
 }
 
 impl SyncWorkerChannels {
     /// 동기화 워커와 UI 간의 모든 mpsc 채널 쌍을 생성해 번들로 반환한다.
     fn new() -> Self {
         let (sync_tx, sync_rx) = mpsc::channel();
-        let (upload_req_tx, upload_req_rx) = mpsc::channel();
         let (upload_res_tx, upload_res_rx) = mpsc::channel();
-        let (delete_req_tx, delete_req_rx) = mpsc::channel::<overmax_data::RecordKey>();
-        let (fetch_req_tx, fetch_req_rx) = mpsc::channel();
         let (fetch_res_tx, fetch_res_rx) = mpsc::channel();
         Self {
             sync_rx,
             sync_tx,
-            upload_req_rx,
-            upload_req_tx,
             upload_res_rx,
             upload_res_tx,
-            fetch_req_rx,
-            fetch_req_tx,
             fetch_res_rx,
             fetch_res_tx,
-            delete_req_rx,
-            delete_req_tx,
         }
     }
 }
@@ -214,6 +198,7 @@ pub struct NativeApp {
     pub(crate) sync_channels: SyncWorkerChannels,
     pub(crate) detection_rx: Receiver<DetectionOutput>,
     pub(crate) ui_cmd_rx: Receiver<UiCommand>,
+    pub(crate) ui_cmd_tx: Sender<UiCommand>,
     pub(crate) varchive_db: Arc<VArchiveDB>,
     /// IPC 서버가 보는 곡 목록. `varchive_db`가 바뀌면 함께 바꾼다.
     ipc_songs: Arc<Mutex<Arc<VArchiveDB>>>,
@@ -394,7 +379,6 @@ impl NativeApp {
             settings_open: settings_open.clone(),
             sync_open: sync_open.clone(),
             upload_history_open: upload_history_open.clone(),
-            scan_pending: Arc::new(AtomicBool::new(false)),
         };
 
         let debug_state = SharedDebugState {
@@ -434,6 +418,7 @@ impl NativeApp {
             sync_channels,
             detection_rx,
             ui_cmd_rx,
+            ui_cmd_tx,
             varchive_db,
             sheet_meta,
             startup_cache_manager,

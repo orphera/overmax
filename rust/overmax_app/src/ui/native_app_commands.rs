@@ -38,26 +38,41 @@ impl NativeApp {
         }
     }
 
-    pub(crate) fn handle_ui_command(&self, ctx: &egui::Context, command: UiCommand) {
-        let windows = &self.ui_state;
+    pub(crate) fn handle_ui_command(&mut self, ctx: &egui::Context, command: UiCommand) {
         match command {
             UiCommand::OpenSettings => {
-                self.open_window(ctx, &windows.settings_open, vp_settings(), "settings");
+                self.open_window(ctx, &self.ui_state.settings_open, vp_settings(), "settings");
             }
             UiCommand::OpenDebug => {
-                self.open_window(ctx, &windows.debug_open, vp_debug(), "debug");
+                self.open_window(ctx, &self.ui_state.debug_open, vp_debug(), "debug");
             }
             UiCommand::OpenSync => {
-                self.open_window(ctx, &windows.sync_open, vp_sync(), "sync");
+                self.open_window(ctx, &self.ui_state.sync_open, vp_sync(), "sync");
             }
             UiCommand::OpenUploadHistory => self.open_window(
                 ctx,
-                &windows.upload_history_open,
+                &self.ui_state.upload_history_open,
                 vp_upload_history(),
                 "upload history",
             ),
             UiCommand::Exit => self.exit_requested.store(true, Ordering::Relaxed),
             UiCommand::UploadCurrentPattern => self.upload_current_pattern(ctx.clone()),
+            UiCommand::ScanRecords => {
+                *overmax_core::lock_or_recover(&self.sync_state.status) =
+                    crate::t!("status-scanning").to_string();
+                self.spawn_scan(ctx.clone());
+            }
+            UiCommand::UploadRecord(key) => {
+                if let Some(candidate) = self.sync_candidate(&key) {
+                    self.spawn_upload(candidate, false, ctx.clone());
+                }
+            }
+            UiCommand::DeleteRecord(key) => {
+                if let Some(candidate) = self.sync_candidate(&key) {
+                    self.delete_record(&candidate, ctx);
+                }
+            }
+            UiCommand::FetchRecords { v_id } => self.spawn_fetch(v_id, ctx.clone()),
             UiCommand::SetOverlayPosition { x, y } => {
                 self.save_overlay_position(x, y, None);
             }

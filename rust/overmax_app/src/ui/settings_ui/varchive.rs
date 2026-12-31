@@ -3,6 +3,7 @@
 use crate::ui::dialog_theme::{
     choice_row, field_row, section_card, setting_row, text_input_with_button, DialogTheme,
 };
+use crate::ui::ui_command::{send_command, UiCommand};
 use eframe::egui::{self, RichText};
 
 use super::{object_section_mut, user_entry_mut, SettingsUiContext};
@@ -133,6 +134,7 @@ fn auto_upload_rows(ui: &mut egui::Ui, draft: &mut Value) {
         auto.insert("delay_sec".to_string(), json!(delay));
     }
 }
+
 fn current_steam_label(ctx: &SettingsUiContext) -> String {
     if ctx.current_steam_id.is_empty() {
         "Steam: -".to_string()
@@ -166,9 +168,8 @@ fn v_archive_id_row(ui: &mut egui::Ui, draft: &mut Value, ctx: &SettingsUiContex
         let (changed, clicked) =
             text_input_with_button(ui, &mut text, "", crate::t!("sync-refresh"), has_id);
         if clicked {
-            let _ = ctx
-                .fetch_tx
-                .send((ctx.current_steam_id.clone(), text.trim().to_string(), 0));
+            let v_id = text.trim().to_string();
+            send_command(&ctx.commands, ui.ctx(), UiCommand::FetchRecords { v_id });
         }
         if changed {
             entry.insert("v_id".into(), json!(text.trim()));

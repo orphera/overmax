@@ -14,7 +14,7 @@ pub const BASE_WIDTH: f32 = 360.0;
 pub const BASE_HEIGHT: f32 = 380.0;
 pub const LITE_BASE_HEIGHT: f32 = 60.0;
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone)]
 pub struct OverlayActions {
     pub start_drag: bool,
     pub restore_game_focus: bool,

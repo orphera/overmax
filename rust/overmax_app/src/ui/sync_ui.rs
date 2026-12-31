@@ -1,38 +1,27 @@
 //! V-Archive sync window: list candidates and trigger scan / upload.
 
 use crate::ui::overlay_theme::{apply_secondary_window_style, Theme};
+use crate::ui::ui_command::{send_command, UiCommand};
 use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, RichText, Stroke, ViewportClass};
 use overmax_data::{matches_filter, RecordKey, SyncCandidate, SyncFilterSettings, LEVEL_LABELS};
+use std::sync::mpsc::Sender;
 
-pub struct SyncProps<'a, F1, F2, F3, F4>
-where
-    F1: Fn(),
-    F2: Fn(RecordKey) + Copy,
-    F3: Fn(RecordKey) + Copy,
-    F4: Fn(SyncFilterSettings) + Copy,
-{
+pub struct SyncProps<'a, F: Fn(SyncFilterSettings) + Copy> {
     pub steam_id: &'a mut String,
     pub status: &'a str,
     pub candidates: &'a [SyncCandidate],
     pub upload_results: &'a std::collections::HashMap<RecordKey, String>,
     pub steam_users: &'a std::collections::HashMap<String, crate::system::steam_session::SteamUser>,
     pub initial_filter: &'a SyncFilterSettings,
-    pub on_scan: F1,
-    pub on_upload: F2,
-    pub on_delete: F3,
-    pub on_filter_change: F4,
+    pub commands: &'a Sender<UiCommand>,
+    pub on_filter_change: F,
 }
 
-pub fn render_sync<F1, F2, F3, F4>(
+pub fn render_sync<F: Fn(SyncFilterSettings) + Copy>(
     ui: &mut egui::Ui,
     class: ViewportClass,
-    props: SyncProps<F1, F2, F3, F4>,
-) where
-    F1: Fn(),
-    F2: Fn(RecordKey) + Copy,
-    F3: Fn(RecordKey) + Copy,
-    F4: Fn(SyncFilterSettings) + Copy,
-{
+    props: SyncProps<F>,
+) {
     let mut body = |ui: &mut egui::Ui| {
         apply_secondary_window_style(ui.ctx());
 
@@ -65,7 +54,7 @@ pub fn render_sync<F1, F2, F3, F4>(
             props.steam_id,
             props.steam_users,
             props.status,
-            &props.on_scan,
+            props.commands,
         );
 
         ui.add_space(12.0);
@@ -89,7 +78,7 @@ pub fn render_sync<F1, F2, F3, F4>(
                 ui.style_mut().spacing.item_spacing.y = 12.0;
                 for c in sort_candidates(filtered_candidates, sort_mode) {
                     let result = props.upload_results.get(&c.key());
-                    candidate_row(ui, c, result, props.on_upload, props.on_delete);
+                    candidate_row(ui, c, result, props.commands);
                 }
             });
     };
@@ -108,12 +97,12 @@ pub fn render_sync<F1, F2, F3, F4>(
 }
 
 /// 상단 Steam 계정 카드: ID 표시/입력, 스캔 버튼, 상태 메시지.
-fn steam_account_card<F: Fn()>(
+fn steam_account_card(
     ui: &mut egui::Ui,
     steam_id: &mut String,
     steam_users: &std::collections::HashMap<String, crate::system::steam_session::SteamUser>,
     status: &str,
-    on_scan: F,
+    commands: &Sender<UiCommand>,
 ) {
     Frame::new()
         .fill(Theme::CARD)
@@ -154,7 +143,7 @@ fn steam_account_card<F: Fn()>(
                         .add_sized(egui::vec2(80.0, Theme::CONTROL_HEIGHT), scan_btn)
                         .clicked()
                     {
-                        on_scan();
+                        send_command(commands, ui.ctx(), UiCommand::ScanRecords);
                     }
 
                     ui.add_space(8.0);
@@ -670,12 +659,11 @@ fn dual_thumb_range_slider(
     changed
 }
 
-fn candidate_row<F: Fn(RecordKey), D: Fn(RecordKey)>(
+fn candidate_row(
     ui: &mut egui::Ui,
     c: &SyncCandidate,
     upload_result: Option<&String>,
-    on_upload: F,
-    on_delete: D,
+    commands: &Sender<UiCommand>,
 ) {
     Frame::new()
         .fill(Theme::ROW_BG)
@@ -735,7 +723,7 @@ fn candidate_row<F: Fn(RecordKey), D: Fn(RecordKey)>(
                     .stroke(Stroke::new(1.0_f32, Theme::STROKE))
                     .corner_radius(CornerRadius::same(Theme::R_SM));
                     if ui.add(upload_btn).clicked() {
-                        on_upload(c.key());
+                        send_command(commands, ui.ctx(), UiCommand::UploadRecord(c.key()));
                     }
 
                     ui.add_space(4.0);
@@ -748,7 +736,7 @@ fn candidate_row<F: Fn(RecordKey), D: Fn(RecordKey)>(
                     .stroke(Stroke::new(1.0_f32, Theme::STROKE))
                     .corner_radius(CornerRadius::same(Theme::R_SM));
                     if ui.add(del_btn).clicked() {
-                        on_delete(c.key());
+                        send_command(commands, ui.ctx(), UiCommand::DeleteRecord(c.key()));
                     }
                 });
             });

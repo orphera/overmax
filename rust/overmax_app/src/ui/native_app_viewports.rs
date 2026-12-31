@@ -12,6 +12,7 @@ use crate::ui::native_app::NativeApp;
 use crate::ui::platform;
 use crate::ui::settings_ui;
 use crate::ui::sync_ui;
+use crate::ui::ui_command::{send_command, UiCommand};
 use crate::ui::upload_history_ui;
 use overmax_data::config::varchive_account::varchive_user_id;
 
@@ -188,7 +189,7 @@ impl NativeApp {
                 .map(|g| g.clone())
                 .unwrap_or_default(),
             debug_open: self.ui_state.debug_open.clone(),
-            fetch_tx: self.sync_channels.fetch_req_tx.clone(),
+            commands: self.ui_cmd_tx.clone(),
             steam_users: self.sync_state.steam_users.clone(),
             log_lines: self.debug_state.log_lines.clone(),
             ipc_bound_port: self.ipc_bound_port.clone(),
@@ -251,11 +252,11 @@ impl NativeApp {
                                         let new_v_id = v_id();
                                         if new_v_id != prev_v_id {
                                             if let Some(v_id) = new_v_id {
-                                                let _ = settings_ctx.fetch_tx.send((
-                                                    settings_ctx.current_steam_id.clone(),
-                                                    v_id,
-                                                    0,
-                                                ));
+                                                send_command(
+                                                    &settings_ctx.commands,
+                                                    ui.ctx(),
+                                                    UiCommand::FetchRecords { v_id },
+                                                );
                                             }
                                         }
                                     }
@@ -334,9 +335,7 @@ impl NativeApp {
             return;
         }
         let open = self.ui_state.sync_open.clone();
-        let scan_pending = self.ui_state.scan_pending.clone();
-        let upload_tx = self.sync_channels.upload_req_tx.clone();
-        let delete_tx = self.sync_channels.delete_req_tx.clone();
+        let commands = self.ui_cmd_tx.clone();
         let sync_state = self.sync_state.clone();
         let settings = self.settings.clone();
         let app_settings = settings.get_merged();
@@ -362,15 +361,7 @@ impl NativeApp {
                         upload_results: &results,
                         steam_users: &users,
                         initial_filter: &filter,
-                        on_scan: || {
-                            scan_pending.store(true, Ordering::Relaxed);
-                        },
-                        on_upload: |key| {
-                            let _ = upload_tx.send(key);
-                        },
-                        on_delete: |key| {
-                            let _ = delete_tx.send(key);
-                        },
+                        commands: &commands,
                         on_filter_change: |new_filter| {
                             if let Err(error) = settings.set_sync_filter(&new_filter) {
                                 send_debug_log(format!("[Settings] save failed: {error}"));
@@ -474,15 +465,11 @@ impl NativeApp {
         if self.drain_ipc_commands() {
             ctx.request_repaint();
         }
-        self.poll_scan_requests(ctx);
-        self.poll_upload_requests(ctx);
-        self.poll_fetch_requests(ctx);
         self.poll_startup_cache();
         self.drain_sync_scan();
         self.drain_upload_results();
         self.tick_auto_upload(ctx);
         self.drain_fetch_results();
-        self.poll_delete_requests(ctx);
         self.drain_game_found_refresh_steam();
         let content_protected = self.settings.get_merged().screen_capture.content_protected;
         if self

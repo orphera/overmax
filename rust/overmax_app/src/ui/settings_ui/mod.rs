@@ -24,7 +24,7 @@ pub struct SettingsUiContext {
     pub paths: Arc<overmax_data::AppPaths>,
     pub current_steam_id: String,
     pub debug_open: Arc<AtomicBool>,
-    pub fetch_tx: Sender<(String, String, i32)>,
+    pub commands: Sender<crate::ui::ui_command::UiCommand>,
     pub steam_users:
         Arc<Mutex<std::collections::HashMap<String, crate::system::steam_session::SteamUser>>>,
     pub log_lines: crate::ui::debug_ui::LogLines,

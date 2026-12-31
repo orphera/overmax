@@ -196,7 +196,6 @@ pub struct PlatformState {
     pub drag_anchor: Option<(i32, i32, i32, i32)>,
     pub _tray: Option<TrayIcon>,
     pub win_cache: WindowsWindowCache,
-    pub last_painted_rect: Option<egui::Rect>,
 }
 
 #[link(name = "dwmapi")]
@@ -452,7 +451,6 @@ impl PlatformState {
                 cached_hwnd: initial_hwnd,
                 ..Default::default()
             },
-            last_painted_rect: None,
         })
     }
 
@@ -584,7 +582,7 @@ impl PlatformState {
     }
 }
 
-pub fn get_local_mouse_pos(ctx: &egui::Context, hwnd_opt: Option<isize>) -> Option<egui::Pos2> {
+fn get_local_mouse_pos(ctx: &egui::Context, hwnd_opt: Option<isize>) -> Option<egui::Pos2> {
     let hwnd_val = hwnd_opt?;
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
@@ -614,7 +612,7 @@ pub fn get_local_mouse_pos(ctx: &egui::Context, hwnd_opt: Option<isize>) -> Opti
     None
 }
 
-pub fn draw_custom_cursor(painter: &egui::Painter, p: egui::Pos2) {
+fn draw_custom_cursor(painter: &egui::Painter, p: egui::Pos2) {
     use egui::{Color32, Stroke};
     let len = 6.0;
 

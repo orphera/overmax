@@ -57,6 +57,13 @@ impl NativeApp {
         // Windows 전용: 오버레이 창 가시성 및 최상위 권한 적용 (게임 미실행 시 숨김 처리하여 까만 뷰포트 노출 차단)
         let game_hwnd = self.game_hwnd_cached();
         let is_active = self.determine_active_state(game_hwnd);
+        if self.state_tracker.prev_active.update(Some(is_active)) {
+            debug_ui::push_log(
+                &self.debug_state.log_lines,
+                self.max_log_lines(),
+                format!("[Win32] 포커스 상태 변경: Active={is_active}"),
+            );
+        }
         let found = self
             .platform
             .apply_overlay_visibility(overlay_on, is_active, force_topmost);
@@ -81,7 +88,6 @@ impl NativeApp {
         overlay_on: bool,
         overlay_on_changed: bool,
     ) -> bool {
-        let prev_overlay = *self.state_tracker.prev_overlay_on;
         let prev_scale_val = *self.state_tracker.prev_scale;
         let prev_lite = *self.state_tracker.prev_is_lite;
 
@@ -95,8 +101,7 @@ impl NativeApp {
                 &self.debug_state.log_lines,
                 1000,
                 format!(
-                    "[Overlay] 레이아웃 업데이트: ON={}->{}, Scale={:.2}->{:.2}, Lite={}->{} (Game: {}, Conf: {:.2})",
-                    prev_overlay,
+                    "[Overlay] 레이아웃 업데이트: ON={}, Scale={:.2}->{:.2}, Lite={}->{} (Game: {}, Conf: {:.2})",
                     overlay_on,
                     prev_scale_val,
                     scale,
@@ -116,8 +121,7 @@ impl NativeApp {
         }
 
         // 마우스가 오버레이 영역 위에 있을 때만 상호작용 가능하게 함 (보조창 조작을 위해)
-        let local_mouse =
-            crate::ui::platform::get_local_mouse_pos(ctx, self.platform.win_cache.cached_hwnd);
+        let local_mouse = super::get_local_mouse_pos(ctx, self.platform.win_cache.cached_hwnd);
 
         let is_over = local_mouse.is_some() || self.platform.is_dragging;
         let passthrough = !overlay_on || !is_over;
@@ -242,10 +246,8 @@ impl NativeApp {
         overlay_on: bool,
         force_topmost: &mut bool,
     ) {
-        let local_mouse =
-            crate::ui::platform::get_local_mouse_pos(ui.ctx(), self.platform.win_cache.cached_hwnd);
+        let local_mouse = super::get_local_mouse_pos(ui.ctx(), self.platform.win_cache.cached_hwnd);
         if !overlay_on {
-            self.platform.last_painted_rect = None;
             return;
         }
 
@@ -281,7 +283,6 @@ impl NativeApp {
                 varchive_account_configured: self.is_varchive_account_configured(),
                 lite_mode: height == overlay_ui::LITE_BASE_HEIGHT,
                 is_snap_manual: snap_position == "manual",
-                record_manager: &self.record_manager,
                 session_initial_record: self.runtime.record_before_result(&self.session),
                 toast: self.toast.as_ref(),
             },
@@ -295,7 +296,6 @@ impl NativeApp {
         }
 
         if let Some(rect) = actions.response_rect {
-            self.platform.last_painted_rect = Some(rect);
             let target_w = (overlay_ui::BASE_WIDTH * scale).ceil();
             let fit_h = rect.height().ceil();
             // 크기가 실제로 다를 때만 보낸다. 매 프레임 InnerSize를 보내면 SetWindowPos가
@@ -332,9 +332,8 @@ impl NativeApp {
         }
         if let Some(mouse_pos) = local_mouse {
             // 비활성 윈도우 마우스 커서 숨김 제약을 우회하기 위해 가상 커서를 마우스 위치에 직접 렌더링
-            crate::ui::platform::draw_custom_cursor(ui.painter(), mouse_pos);
+            super::draw_custom_cursor(ui.painter(), mouse_pos);
         }
-        self.platform.last_painted_rect = actions.response_rect;
     }
 
     pub(crate) fn determine_active_state(&self, game_hwnd: Option<HWND>) -> bool {
@@ -350,7 +349,7 @@ impl NativeApp {
             return false;
         }
 
-        let is_act = if fg == g_hwnd {
+        if fg == g_hwnd {
             true
         } else {
             unsafe {
@@ -359,24 +358,7 @@ impl NativeApp {
                 let my_pid = GetCurrentProcessId();
                 fg_pid == my_pid
             }
-        };
-
-        static mut PREV_ACTIVE: Option<bool> = None;
-        unsafe {
-            if PREV_ACTIVE != Some(is_act) {
-                debug_ui::push_log(
-                    &self.debug_state.log_lines,
-                    self.max_log_lines(),
-                    format!(
-                        "[Win32] 포커스 상태 변경: Active={} (FG HWND: {:?}, Game HWND: {:?})",
-                        is_act, fg, g_hwnd
-                    ),
-                );
-                PREV_ACTIVE = Some(is_act);
-            }
         }
-
-        is_act
     }
 
     fn game_hwnd_cached(&mut self) -> Option<HWND> {

@@ -8,7 +8,7 @@ use overmax_capture::{
     FocusState, GameGeometry, PresentationObservation, SharedPresentationObservation,
 };
 use overmax_core::{GameSessionState, RecordValue};
-use overmax_data::{RecommendResult, RecordManager};
+use overmax_data::RecommendResult;
 use overmax_frame::{WindowRect, WindowSnapshot};
 use raw_window_handle::{
     RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle,
@@ -84,7 +84,6 @@ pub struct LinuxOverlaySnapshot {
     pub always_visible: bool,
     pub snap: String,
     pub position: Option<(i32, i32)>,
-    pub record_manager: Arc<RecordManager>,
     pub session_initial_record: Option<RecordValue>,
     pub toast: Option<ToastMessage>,
     pub window_snapshot: Option<WindowSnapshot>,
@@ -224,7 +223,6 @@ fn same_display_snapshot(
         && previous.always_visible == next.always_visible
         && previous.snap == next.snap
         && previous.position == next.position
-        && Arc::ptr_eq(&previous.record_manager, &next.record_manager)
         && previous.session_initial_record == next.session_initial_record
         && previous.toast == next.toast
         && previous.window_snapshot == next.window_snapshot

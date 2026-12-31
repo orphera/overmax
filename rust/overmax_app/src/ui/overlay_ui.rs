@@ -91,7 +91,6 @@ pub struct OverlayProps<'a> {
     pub varchive_account_configured: bool,
     pub lite_mode: bool,
     pub is_snap_manual: bool,
-    pub record_manager: &'a overmax_data::RecordManager,
     pub session_initial_record: Option<overmax_data::RecordValue>,
     pub toast: Option<&'a crate::ui::components::ToastMessage>,
 }

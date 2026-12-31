@@ -7,7 +7,7 @@ use super::{
 };
 use overmax_capture::{FocusState, GameGeometry, PresentationObservation};
 use overmax_core::{GameSessionState, SceneType};
-use overmax_data::{RecommendResult, RecordDB, RecordManager};
+use overmax_data::RecommendResult;
 use overmax_frame::{WindowRect, WindowSnapshot};
 use std::io::Read as _;
 use std::os::unix::net::UnixStream;
@@ -157,8 +157,6 @@ fn parses_v1_focus_and_v2_fullscreen_states() {
 fn publish_skips_equal_display_state_and_tracks_atomic_values() {
     let settings_open = Arc::new(AtomicBool::new(false));
     let sync_open = Arc::new(AtomicBool::new(false));
-    let record_db = Arc::new(RecordDB::new("unused-record.db", None));
-    let record_manager = Arc::new(RecordManager::new(record_db));
     let snapshot = LinuxOverlaySnapshot {
         state: GameSessionState::detecting(),
         song_label: String::new(),
@@ -175,7 +173,6 @@ fn publish_skips_equal_display_state_and_tracks_atomic_values() {
         always_visible: false,
         snap: "manual".to_string(),
         position: None,
-        record_manager,
         session_initial_record: None,
         toast: None,
         window_snapshot: None,

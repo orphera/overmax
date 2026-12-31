@@ -147,12 +147,6 @@ impl PlatformState {
     }
 }
 
-pub fn get_local_mouse_pos(_ctx: &egui::Context, _hwnd_opt: Option<isize>) -> Option<egui::Pos2> {
-    None
-}
-
-pub fn draw_custom_cursor(_painter: &egui::Painter, _p: egui::Pos2) {}
-
 /// Detects the OS user interface language via POSIX environment variables.
 /// Checks LANGUAGE -> LC_ALL -> LC_MESSAGES -> LANG in standard priority order.
 /// Returns "ko", "ja", or "en" (fallback for other languages).

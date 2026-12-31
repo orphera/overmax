@@ -177,6 +177,7 @@ pub struct AppStateTracker {
     pub prev_is_lite: Changed<bool>,
     pub prev_passthrough: Changed<Option<bool>>,
     pub prev_protected: Changed<Option<bool>>,
+    pub prev_active: Changed<Option<bool>>,
     pub prev_mouse_pos: Changed<Option<egui::Pos2>>,
 }
 
@@ -197,6 +198,7 @@ impl AppStateTracker {
             prev_is_lite: Changed::new(false),
             prev_passthrough: Changed::new(None),
             prev_protected: Changed::new(None),
+            prev_active: Changed::new(None),
             prev_mouse_pos: Changed::new(None),
         }
     }
@@ -330,8 +332,6 @@ impl NativeApp {
 
         let sync_channels = SyncWorkerChannels::new();
         let (ui_cmd_tx, ui_cmd_rx) = mpsc::channel();
-        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        let _ = &ui_cmd_tx;
         let ctx_holder: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(Some(initial_ctx)));
 
         let game_window_title = app_settings.window_tracker.window_title.clone();

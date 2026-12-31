@@ -9,8 +9,3 @@ pub use windows::*;
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::*;
-
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
-mod fallback;
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
-pub use fallback::*;

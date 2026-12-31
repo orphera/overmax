@@ -17,7 +17,6 @@ pub(super) fn overlay_props(snapshot: &LinuxOverlaySnapshot) -> OverlayProps<'_>
         varchive_account_configured: snapshot.varchive_account_configured,
         lite_mode: snapshot.lite_mode,
         is_snap_manual: uses_manual_position(snapshot),
-        record_manager: snapshot.record_manager.as_ref(),
         session_initial_record: snapshot.session_initial_record,
         toast: snapshot.toast.as_ref(),
     }

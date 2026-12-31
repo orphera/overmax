@@ -253,8 +253,8 @@ fn parse_rate_text(text: &str) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::{
-        classify_rate_text, detect_score, match_mask, parse_rate_text, rate_from_hundredths,
-        rate_from_score, RateReading, OPEN_DIFF_MIN,
+        classify_rate_text, detect_rate, detect_score, match_mask, parse_rate_text,
+        rate_from_hundredths, rate_from_score, RateReading, OPEN_DIFF_MIN,
     };
 
     #[test]
@@ -310,23 +310,33 @@ mod tests {
         assert_eq!(rate_from_score(799_999), None);
     }
 
+    fn read_gray<T>(gray: &[u8], width: usize, read: fn(&overmax_frame::ImageView) -> T) -> T {
+        let bgra: Vec<u8> = gray.iter().flat_map(|&v| [v, v, v, 255]).collect();
+        read(&overmax_frame::ImageView {
+            data: &bgra,
+            width,
+            height: gray.len() / width,
+            stride: width * 4,
+            offset: 0,
+        })
+    }
+
     /// 1080p 화면을 1600x900으로 줄인 점수 칸. 템플릿의 몸통 높이가 제각각이면 8을 0으로 읽는다.
     #[test]
     fn an_8_is_not_a_0_on_a_900p_song_select_screen() {
         let freestyle = include_bytes!("digit/freestyle_900p-989800-086x020.gray");
         let open_match = include_bytes!("digit/open_match_900p-998400-088x016.gray");
-        let read = |gray: &[u8], width: usize, height: usize| {
-            let bgra: Vec<u8> = gray.iter().flat_map(|&v| [v, v, v, 255]).collect();
-            detect_score(&overmax_frame::ImageView {
-                data: &bgra,
-                width,
-                height,
-                stride: width * 4,
-                offset: 0,
-            })
-        };
-        assert_eq!(read(freestyle, 86, 20), Some(989_800));
-        assert_eq!(read(open_match, 88, 16), Some(998_400));
+        assert_eq!(read_gray(freestyle, 86, detect_score), Some(989_800));
+        assert_eq!(read_gray(open_match, 88, detect_score), Some(998_400));
+    }
+
+    /// 위와 같은 화면의 rate 칸
+    #[test]
+    fn the_rate_is_read_on_a_900p_song_select_screen() {
+        let freestyle = include_bytes!("digit/freestyle_900p_rate-9898-087x019.gray");
+        let open_match = include_bytes!("digit/open_match_900p_rate-9928-086x016.gray");
+        assert_eq!(read_gray(freestyle, 87, detect_rate), Some(98.98));
+        assert_eq!(read_gray(open_match, 86, detect_rate), Some(99.28));
     }
     #[test]
     fn masks_match_their_declared_size() {
